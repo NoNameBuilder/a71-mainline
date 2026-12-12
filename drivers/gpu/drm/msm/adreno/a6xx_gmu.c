@@ -782,6 +782,11 @@ static bool fw_block_mem(struct a6xx_gmu_bo *bo, const struct block_header *blk)
 	if (!in_range(blk->addr, bo->iova, bo->size))
 		return false;
 
+	/* ponytail: start-only range check let blk->size overrun the
+	 * BO (lane_gpu BUG-4). Require whole block fits. */
+	if (blk->size > bo->size - (blk->addr - bo->iova))
+		return false;
+
 	memcpy(bo->virt + blk->addr - bo->iova, blk->data, blk->size);
 	return true;
 }
@@ -821,15 +826,26 @@ static int a6xx_gmu_fw_load(struct a6xx_gmu *gmu)
 	for (blk = (const struct block_header *) fw_image->data;
 	     (const u8*) blk < fw_image->data + fw_image->size;
 	     blk = NEXT_BLK(blk)) {
+		/* ponytail: bounds before touching blk fields or its
+		 * payload (lane_gpu BUG-4); unreachable on A618 legacy
+		 * path, fail-safe for any non-legacy reuse. */
+		if ((const u8 *)blk + sizeof(*blk) > fw_image->data + fw_image->size ||
+		    blk->size > fw_image->size - ((const u8 *)blk + sizeof(*blk) - fw_image->data)) {
+			DRM_DEV_ERROR(gmu->dev, "GMU fw block out of bounds\n");
+			return -EINVAL;
+		}
+
 		if (blk->size == 0)
 			continue;
 
-		if (in_range(blk->addr, itcm_base, SZ_16K)) {
+		if (in_range(blk->addr, itcm_base, SZ_16K) &&
+		    blk->size <= SZ_16K - (blk->addr - itcm_base)) {
 			reg_offset = (blk->addr - itcm_base) >> 2;
 			gmu_write_bulk(gmu,
 				REG_A6XX_GMU_CM3_ITCM_START + reg_offset,
 				blk->data, blk->size);
-		} else if (in_range(blk->addr, dtcm_base, SZ_16K)) {
+		} else if (in_range(blk->addr, dtcm_base, SZ_16K) &&
+			   blk->size <= SZ_16K - (blk->addr - dtcm_base)) {
 			reg_offset = (blk->addr - dtcm_base) >> 2;
 			gmu_write_bulk(gmu,
 				REG_A6XX_GMU_CM3_DTCM_START + reg_offset,

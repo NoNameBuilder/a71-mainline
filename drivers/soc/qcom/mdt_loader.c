@@ -197,6 +197,14 @@ void *qcom_mdt_read_metadata(const struct firmware *fw, size_t *data_len,
 	ehdr_size = phdrs[0].p_filesz;
 	hash_size = phdrs[hash_segment].p_filesz;
 
+	/* ponytail: header-valid only bounds the phdr table, not
+	 * phdr0 p_filesz; a claimed ehdr larger than the firmware
+	 * over-reads in the memcpy below (lane_gpu BUG-3). */
+	if (ehdr_size > fw->size || hash_size > fw->size) {
+		dev_err(dev, "invalid metadata sizes in %s\n", fw_name);
+		return ERR_PTR(-EINVAL);
+	}
+
 	data = kmalloc(ehdr_size + hash_size, GFP_KERNEL);
 	if (!data)
 		return ERR_PTR(-ENOMEM);

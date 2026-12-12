@@ -1391,7 +1391,7 @@
 	/* Stock nfc_int (gpio37) + nfc_enable (gpio12 ven, gpio36
 	 * firm): pull-up, drive 2, both active and suspend. */
 	nfc_default: nfc-default-state {
-		pins = "gpio12", "gpio36", "gpio37";
+		pins = "gpio12", "gpio36", "gpio37", "gpio65";
 		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-up;
@@ -1959,12 +1959,17 @@
 };
 
 &qupv3_se6_spi {
-	pinctrl-names = "default", "sleep";
-	pinctrl-0 = <&qup_spi6_default>;
-	pinctrl-1 = <&qup_spi6_sleep>;
-	/* Disabled: probe hangs in pinctrl_bind_pins (boot EOF 2.596s twice),
-	 * blocks deferred queue before mdss/panel. Re-enable once diagnosed. */
-	status = "disabled";
+	/* ponytail: B1 (lane_fp proven). Stock pinctrl driver has a
+	 * secure guard: it never RMWs pins 59-62, they stay at the
+	 * bootloader qup10 mux. Mainline pinctrl_bind_pins on SE6
+	 * hung probe twice (boot EOF 2.596s). Drop our pinctrl refs,
+	 * rely on retained bootloader mux, enable SE6. Falsifier:
+	 * ET713 type check ok in log; garbage reads = mux wrong,
+	 * not hang. Orphaned spi6 states stay inert. */
+	/delete-property/pinctrl-names;
+	/delete-property/pinctrl-0;
+	/delete-property/pinctrl-1;
+	status = "okay";
 
 	etspi-spi@0 {
 		compatible = "egis,et713";
@@ -2125,6 +2130,9 @@
 		/* pn547,ven-gpio / pn547,firm-gpio (stock). */
 		enable-gpios = <&tlmm 12 GPIO_ACTIVE_HIGH>;
 		firmware-gpios = <&tlmm 36 GPIO_ACTIVE_HIGH>;
+		/* PVDD switch (TLMM65): downstream asserts high at
+		 * probe; without it chip may stay unpowered (lane_nfc). */
+		pvdd-gpios = <&tlmm 65 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&nfc_default>;
 	};

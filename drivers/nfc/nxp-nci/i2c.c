@@ -36,6 +36,7 @@ struct nxp_nci_i2c_phy {
 
 	struct gpio_desc *gpiod_en;
 	struct gpio_desc *gpiod_fw;
+	struct gpio_desc *gpiod_pvdd;
 
 	int hard_fault; /*
 			 * < 0 if hardware error occurred (e.g. i2c err)
@@ -298,6 +299,15 @@ static int nxp_nci_i2c_probe(struct i2c_client *client)
 	if (IS_ERR(phy->gpiod_fw)) {
 		nfc_err(dev, "Failed to get FW gpio\n");
 		return PTR_ERR(phy->gpiod_fw);
+	}
+
+	/* ponytail: A71 NFCC PVDD is switched by TLMM65, asserted
+	 * high at probe downstream (pn547.c:1614). Optional here;
+	 * held for device lifetime via devm. */
+	phy->gpiod_pvdd = devm_gpiod_get_optional(dev, "pvdd", GPIOD_OUT_HIGH);
+	if (IS_ERR(phy->gpiod_pvdd)) {
+		nfc_err(dev, "Failed to get PVDD gpio\n");
+		return PTR_ERR(phy->gpiod_pvdd);
 	}
 
 	r = nxp_nci_probe(phy, &client->dev, &i2c_phy_ops,
