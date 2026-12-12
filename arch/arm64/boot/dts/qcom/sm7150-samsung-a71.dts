@@ -1563,10 +1563,25 @@
 &ufs_mem_hc {
 	vcc-supply = <&pm6150_l19>;
 	vccq2-supply = <&pm6150_l12>;
+	/* Stock overlay values; silences ufshcd_populate_vreg warnings. */
+	vcc-max-microamp = <0x927c0>;
+	vccq2-max-microamp = <0x927c0>;
 	/* Stock dev-reset-assert/deassert pinctrl states drive this pin
 	 * low/high; mainline is the optional "reset" gpio instead. */
 	reset-gpios = <&tlmm 119 GPIO_ACTIVE_LOW>;
 	status = "okay";
+};
+
+/* Venus firmware not harvested yet (needs apnhlos pull); disabled stops
+ * repeated firmware-load defer loop. Re-enable with firmware staged. */
+&venus {
+	status = "disabled";
+};
+
+/* ETR access is TZ-denied from non-secure (-EACCES in tmc_etr_setup_caps);
+ * disabled until a non-secure sink path exists. */
+&etr {
+	status = "disabled";
 };
 
 &ufs_mem_phy {
