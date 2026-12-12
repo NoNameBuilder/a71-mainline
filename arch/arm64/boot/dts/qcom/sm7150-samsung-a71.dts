@@ -1237,12 +1237,15 @@
 	 * the Bluetooth UART set (38/39/40/41: SE3 qup03
 	 * CTS/RTS/TX/RX, gpio41 is also the HCI wakeup IRQ) and the
 	 * FLED set (22/24: S2MU107 flash/torch EN; node stays disabled
-	 * pending the 0x3a vs 0x74 bus scan).
+	 * pending the 0x3a vs 0x74 bus scan) and grip i2c@17 set
+	 * (25/26: A96T356 grip SDA/SCL; lane_ssc proven - driver
+	 * side south groups fine, mask exclusion caused -517 loop).
 	 * Trailing duplicate 119 keeps the u16 count odd: an even
 	 * count makes the byte length a multiple of 4 and dtbs_check
 	 * then misreads this mask as a gpio-specifier phandle list.
 	 */
-	gpios = /bits/ 16 <4 5 6 7 8 9 10 11 12 17 18 22 24 29 31 32 33 34
+	gpios = /bits/ 16 <4 5 6 7 8 9 10 11 12 17 18 22 24 25 26 29 31 32
+		 33 34
 		 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53
 		 54 55 56 57 58 59 60 61 62 63 64 65
 		 66 67 68 69 70 71 72 73 74 75 76 77
