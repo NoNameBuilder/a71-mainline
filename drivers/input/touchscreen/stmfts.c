@@ -601,8 +601,12 @@ static void stmfts_power_off(void *data)
 	struct stmfts_data *sdata = data;
 
 	disable_irq(sdata->client->irq);
+	/* TLMM8 is the shared touch-reset net across A71 touch variants
+	 * (and tas2562). A failed-probe cleanup must not leave it driven
+	 * low: that holds the populated SEC IC in reset. Release high;
+	 * regulators are disabled right below either way. */
 	if (sdata->reset_gpio)
-		gpiod_set_value_cansleep(sdata->reset_gpio, 0);
+		gpiod_set_value_cansleep(sdata->reset_gpio, 1);
 	regulator_bulk_disable(ARRAY_SIZE(sdata->regulators),
 						sdata->regulators);
 }

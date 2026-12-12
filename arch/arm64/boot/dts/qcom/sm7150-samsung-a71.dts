@@ -1979,6 +1979,8 @@
 		reg = <0x48>;
 		interrupt-parent = <&tlmm>;
 		interrupts = <9 IRQ_TYPE_LEVEL_LOW>;
+		/* Shared touch-reset net (TLMM8), same pin as stmfts@49. */
+		reset-gpios = <&tlmm 8 GPIO_ACTIVE_HIGH>;
 		vdd-supply = <&tsp_dvdd>;
 		avdd-supply = <&tsp_ldo_avdd>;
 		pinctrl-names = "default";
