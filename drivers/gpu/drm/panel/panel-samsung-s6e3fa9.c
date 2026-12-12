@@ -35,8 +35,6 @@ struct s6e3fa9_panel {
 	struct regulator_bulk_data supplies[2];
 	u16 brightness;
 	bool is_uk01;
-	struct delayed_work display_on_work;
-	bool display_on_pending;
 };
 
 static inline struct s6e3fa9_panel *to_s6e3fa9_panel(struct drm_panel *panel)
@@ -157,9 +155,6 @@ static int s6e3fa9_panel_unprepare(struct drm_panel *panel)
 {
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
 
-	ctx->display_on_pending = false;
-	cancel_delayed_work_sync(&ctx->display_on_work);
-
 	/* Stock off-reset delay (usleep 1000) before reset-low. */
 	usleep_range(1000, 1100);
 	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
@@ -173,9 +168,6 @@ static int s6e3fa9_panel_disable(struct drm_panel *panel)
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
 	struct mipi_dsi_device *dsi = ctx->dsi;
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = dsi };
-
-	ctx->display_on_pending = false;
-	cancel_delayed_work_sync(&ctx->display_on_work);
 
 	/* UM06 off-command-state is dsi_lp_mode; UK01 is dsi_hs_mode. */
 	if (!ctx->is_uk01)
@@ -269,29 +261,6 @@ static int s6e3fa9_panel_get_modes(struct drm_panel *panel,
 }
 
 static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl);
-
-/* Stock defers display-on (0x29) to the first post-commit frame-update
- * event; ML .enable runs before the first frame is kicked off, so send
- * 0x29 from delayed work (50 ms, ~3 TE periods) after .enable instead.
- */
-static void s6e3fa9_panel_display_on_work(struct work_struct *work)
-{
-	struct s6e3fa9_panel *ctx =
-		container_of(to_delayed_work(work),
-			     struct s6e3fa9_panel, display_on_work);
-	int ret;
-
-	if (!ctx->display_on_pending)
-		return;
-
-	ret = mipi_dsi_dcs_set_display_on(ctx->dsi);
-	if (ret < 0)
-		dev_warn(&ctx->dsi->dev,
-			 "deferred display-on failed: %d\n", ret);
-	else
-		dev_info(&ctx->dsi->dev, "deferred display-on sent\n");
-	ctx->display_on_pending = false;
-}
 
 /* UM06 self-mask side-memory image: stock self_mask_img_data
  * (ss_dsi_panel_S6E3FA9_AMB667UM06.h, checksum 0xb385a930).
@@ -1039,9 +1008,23 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 			return dsi_ctx.accum_err;
 	}
 
-	dev_info(&ctx->dsi->dev, "panel post-FFC, display-on deferred\n"); /* hang breadcrumb (FQ) */
-	ctx->display_on_pending = true;
-	schedule_delayed_work(&ctx->display_on_work, msecs_to_jiffies(50));
+	/*
+	 * Display-on (0x29) is sent synchronously here, still in HS
+	 * (LPM cleared above). Stock defers 0x29 to the first
+	 * post-commit frame-update event so it cannot land inside a
+	 * frame DMA; in the DRM modeset path .enable likewise runs
+	 * before the first kickoff, so no frame DMA can be in flight
+	 * yet. The previous blind 50 ms delayed-work timer could fire
+	 * mid-DMA (cmd-mode host transfers do not wait for the MDP
+	 * frame engine), interleaving a DCS command with pixel data.
+	 */
+	dev_info(&ctx->dsi->dev, "panel post-FFC, sending display-on\n"); /* hang breadcrumb (FQ) */
+	ret = mipi_dsi_dcs_set_display_on(ctx->dsi);
+	if (ret < 0) {
+		dev_err(&ctx->dsi->dev, "display-on failed: %d\n", ret);
+		return ret;
+	}
+	dev_info(&ctx->dsi->dev, "display-on sent\n");
 	return 0;
 }
 
@@ -1333,8 +1316,6 @@ static int s6e3fa9_panel_probe(struct mipi_dsi_device *dsi)
 	dev_info(dev, "DI panel reset gpio get done\n"); /* hang breadcrumb (DI) */
 
 	ctx->dsi = dsi;
-	INIT_DELAYED_WORK(&ctx->display_on_work,
-			  s6e3fa9_panel_display_on_work);
 	mipi_dsi_set_drvdata(dsi, ctx);
 
 	dsi->lanes = 4;
@@ -1376,9 +1357,6 @@ static void s6e3fa9_panel_remove(struct mipi_dsi_device *dsi)
 {
 	struct s6e3fa9_panel *ctx = mipi_dsi_get_drvdata(dsi);
 	int ret;
-
-	ctx->display_on_pending = false;
-	cancel_delayed_work_sync(&ctx->display_on_work);
 
 	ret = mipi_dsi_detach(dsi);
 	if (ret < 0)

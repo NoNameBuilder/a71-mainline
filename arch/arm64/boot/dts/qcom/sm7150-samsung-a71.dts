@@ -692,27 +692,6 @@
 	 * Both DSI PHYs run from the shared PM6150 0.9 V rail (pm6150_l4),
 	 * as in the stock DTB.
 	 */
-	gpio-keys {
-		compatible = "gpio-keys";
-		/* ABL overlay creates /soc@0/gpio_keys with the same
-		 * vol-up key (pm6150l gpio2); both pinmux the same pin
-		 * and the second probe loses (build102 pstore:417-421).
-		 * Disabled here; the ABL node provides vol-up. */
-		status = "disabled";
-
-		pinctrl-names = "default";
-		pinctrl-0 = <&vol_up_n>;
-
-		key-vol-up {
-			label = "volume_up";
-			gpios = <&pm6150l_gpios 2 GPIO_ACTIVE_LOW>;
-			linux,code = <KEY_VOLUMEUP>;
-			linux,can-disable;
-			debounce-interval = <15>;
-			wakeup-source;
-		};
-	};
-
 	gpio-hall-sensor {
 		compatible = "gpio-keys";
 
@@ -755,6 +734,22 @@
 };
 
 &soc {
+	gpio_keys {
+		compatible = "gpio-keys";
+		status = "okay";
+		pinctrl-names = "default";
+		pinctrl-0 = <&vol_up_n>;
+
+		vol_up {
+			label = "volume_up";
+			gpios = <&pm6150l_gpios 2 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEUP>;
+			linux,can-disable;
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+	};
+
 	/*
 	 * Panel OCTA rails. Stock models these as GPIO-controlled fixed
 	 * regulators (TLMM69 = vddi, TLMM64 = vddr) without voltages;
@@ -1101,7 +1096,6 @@
 			regulator-min-microvolt = <1050000>;
 			regulator-max-microvolt = <1304000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-			status = "disabled";
 		};
 
 		/* Stock rail, unused on mainline (ABL overlay symbol). */
@@ -1131,7 +1125,6 @@
 			regulator-min-microvolt = <2424000>;
 			regulator-max-microvolt = <3304000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-			status = "disabled";
 		};
 	};
 
@@ -1194,7 +1187,6 @@
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1900000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-			status = "disabled";
 		};
 
 		/* Stock rail, unused on mainline (ABL overlay symbol). */
@@ -1202,7 +1194,6 @@
 			regulator-min-microvolt = <2950000>;
 			regulator-max-microvolt = <3400000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-			status = "disabled";
 		};
 	};
 };

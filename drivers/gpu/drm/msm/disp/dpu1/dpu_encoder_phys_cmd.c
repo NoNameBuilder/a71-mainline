@@ -163,6 +163,9 @@ static void dpu_encoder_phys_cmd_atomic_mode_set(
 	phys_enc->irq[INTR_IDX_UNDERRUN] = phys_enc->hw_intf->cap->intr_underrun;
 }
 
+static void _dpu_encoder_phys_cmd_connect_te(
+		struct dpu_encoder_phys *phys_enc, bool enable);
+
 static int _dpu_encoder_phys_cmd_handle_ppdone_timeout(
 		struct dpu_encoder_phys *phys_enc)
 {
@@ -178,8 +181,20 @@ static int _dpu_encoder_phys_cmd_handle_ppdone_timeout(
 	drm_enc = phys_enc->parent;
 
 	cmd_enc->pp_timeout_report_cnt++;
-	if (cmd_enc->pp_timeout_report_cnt == PP_TIMEOUT_MAX_TRIALS)
+	if (cmd_enc->pp_timeout_report_cnt == PP_TIMEOUT_MAX_TRIALS) {
 		do_log = true;
+		/*
+		 * External TE (hw_vsync_mode=1, height 0xFFF0) never
+		 * paced a completed frame in 10 kickoff windows: the
+		 * panel TE pin is dead or not toggling. Drop to the
+		 * internal counter so frames still progress instead
+		 * of timing out forever. Frames will be slow (height
+		 * stays 0xFFF0); tearcheck_config rewrites
+		 * hw_vsync_mode=1 on the next modeset, restoring
+		 * external TE. DRAFT: needs on-device validation.
+		 */
+		_dpu_encoder_phys_cmd_connect_te(phys_enc, false);
+	}
 	else if (cmd_enc->pp_timeout_report_cnt == 1) {
 		do_log = true;
 	}
