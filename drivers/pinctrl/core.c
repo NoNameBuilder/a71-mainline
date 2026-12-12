@@ -1179,11 +1179,17 @@ static void pinctrl_free_setting(bool disable_setting,
 
 static void pinctrl_free(struct pinctrl *p, bool inlist)
 {
+	LIST_HEAD(states);
 	struct pinctrl_state *state, *n1;
 	struct pinctrl_setting *setting, *n2;
 
 	mutex_lock(&pinctrl_list_mutex);
-	list_for_each_entry_safe(state, n1, &p->states, node) {
+	list_splice_init(&p->states, &states);
+	if (inlist)
+		list_del(&p->node);
+	mutex_unlock(&pinctrl_list_mutex);
+
+	list_for_each_entry_safe(state, n1, &states, node) {
 		list_for_each_entry_safe(setting, n2, &state->settings, node) {
 			pinctrl_free_setting(state == p->state, setting);
 			list_del(&setting->node);
@@ -1195,10 +1201,7 @@ static void pinctrl_free(struct pinctrl *p, bool inlist)
 
 	pinctrl_dt_free_maps(p);
 
-	if (inlist)
-		list_del(&p->node);
 	kfree(p);
-	mutex_unlock(&pinctrl_list_mutex);
 }
 
 /**

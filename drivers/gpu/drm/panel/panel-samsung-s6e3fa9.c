@@ -20,18 +20,13 @@
 #include <linux/regulator/consumer.h>
 #include <linux/string.h>
 #include <linux/workqueue.h>
-#include <linux/completion.h>
 #include <linux/gpio.h>
-#include <linux/interrupt.h>
 
 #include <video/mipi_display.h>
 
 #include <drm/drm_mipi_dsi.h>
 #include <drm/drm_modes.h>
 #include <drm/drm_panel.h>
-
-/* Defined in dpu_kms.c; local prototype avoids pulling msm_drv.h here. */
-void dpu_kms_panel_esd_register(int (*cb)(void *), void *ctx);
 
 struct s6e3fa9_panel {
 	struct drm_panel panel;
@@ -42,9 +37,6 @@ struct s6e3fa9_panel {
 	bool is_uk01;
 	struct delayed_work display_on_work;
 	bool display_on_pending;
-	struct completion esd_te_gate;
-	int te_irq;			/* -1 when no TE gpio */
-	bool panel_dead;
 };
 
 static inline struct s6e3fa9_panel *to_s6e3fa9_panel(struct drm_panel *panel)
@@ -146,7 +138,6 @@ static int s6e3fa9_panel_prepare(struct drm_panel *panel)
 		return ret;
 	}
 	dev_info(&ctx->dsi->dev, "panel regulators on\n"); /* hang breadcrumb (CT) */
-	ctx->panel_dead = false;
 
 	s6e3fa9_panel_reset(ctx);
 
@@ -168,11 +159,6 @@ static int s6e3fa9_panel_unprepare(struct drm_panel *panel)
 
 	ctx->display_on_pending = false;
 	cancel_delayed_work_sync(&ctx->display_on_work);
-	if (ctx->te_irq >= 0) {
-		disable_irq(ctx->te_irq);
-		synchronize_irq(ctx->te_irq);
-	}
-	dpu_kms_panel_esd_register(NULL, ctx);
 
 	/* Stock off-reset delay (usleep 1000) before reset-low. */
 	usleep_range(1000, 1100);
@@ -190,7 +176,6 @@ static int s6e3fa9_panel_disable(struct drm_panel *panel)
 
 	ctx->display_on_pending = false;
 	cancel_delayed_work_sync(&ctx->display_on_work);
-	dpu_kms_panel_esd_register(NULL, ctx);
 
 	/* UM06 off-command-state is dsi_lp_mode; UK01 is dsi_hs_mode. */
 	if (!ctx->is_uk01)
@@ -284,40 +269,6 @@ static int s6e3fa9_panel_get_modes(struct drm_panel *panel,
 }
 
 static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl);
-
-/* DS 60ms TE gate, masked steady-state */
-static int s6e3fa9_esd_check_te(struct s6e3fa9_panel *ctx)
-{
-	int ret;
-
-	if (ctx->te_irq < 0)
-		return 1;
-
-	reinit_completion(&ctx->esd_te_gate);
-	enable_irq(ctx->te_irq);
-	ret = wait_for_completion_timeout(&ctx->esd_te_gate,
-					  msecs_to_jiffies(60));
-	disable_irq(ctx->te_irq);
-
-	return ret ? 1 : -ETIMEDOUT;
-}
-
-/* dpu_kms callback: <=0 only on confirmed TE absence */
-static int s6e3fa9_esd_check_te_cb(void *data)
-{
-	struct s6e3fa9_panel *ctx = data;
-	int ret;
-
-	/* pre-display-on: TE legitimately absent until 0x29 sent */
-	if (ctx->te_irq < 0 || ctx->display_on_pending)
-		return 1;
-
-	ret = s6e3fa9_esd_check_te(ctx);
-	if (ret <= 0)
-		ctx->panel_dead = true;
-
-	return ret;
-}
 
 /* Stock defers display-on (0x29) to the first post-commit frame-update
  * event; ML .enable runs before the first frame is kicked off, so send
@@ -1091,7 +1042,6 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 	dev_info(&ctx->dsi->dev, "panel post-FFC, display-on deferred\n"); /* hang breadcrumb (FQ) */
 	ctx->display_on_pending = true;
 	schedule_delayed_work(&ctx->display_on_work, msecs_to_jiffies(50));
-	dpu_kms_panel_esd_register(s6e3fa9_esd_check_te_cb, ctx);
 	return 0;
 }
 
@@ -1382,8 +1332,6 @@ static int s6e3fa9_panel_probe(struct mipi_dsi_device *dsi)
 				     "Failed to get reset-gpios\n");
 	dev_info(dev, "DI panel reset gpio get done\n"); /* hang breadcrumb (DI) */
 
-	ctx->te_irq = -1; /* no TE irq: requesting it re-muxes TLMM10 to gpio, kills DPU TE */
-
 	ctx->dsi = dsi;
 	INIT_DELAYED_WORK(&ctx->display_on_work,
 			  s6e3fa9_panel_display_on_work);
@@ -1431,11 +1379,6 @@ static void s6e3fa9_panel_remove(struct mipi_dsi_device *dsi)
 
 	ctx->display_on_pending = false;
 	cancel_delayed_work_sync(&ctx->display_on_work);
-	if (ctx->te_irq >= 0) {
-		disable_irq(ctx->te_irq);
-		synchronize_irq(ctx->te_irq);
-	}
-	dpu_kms_panel_esd_register(NULL, ctx);
 
 	ret = mipi_dsi_detach(dsi);
 	if (ret < 0)

@@ -226,6 +226,7 @@ static int ath10k_qmi_msa_ready_send_sync_msg(struct ath10k_qmi *qmi)
 	if (resp.resp.result != QMI_RESULT_SUCCESS_V01) {
 		ath10k_err(ar, "msa ready request rejected: %d\n", resp.resp.error);
 		ret = -EINVAL;
+		goto out;
 	}
 
 	ath10k_dbg(ar, ATH10K_DBG_QMI, "qmi msa mem ready request completed\n");

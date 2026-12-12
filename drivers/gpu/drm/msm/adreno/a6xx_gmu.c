@@ -447,7 +447,7 @@ int a6xx_sptprac_enable(struct a6xx_gmu *gmu)
 			gmu_read(gmu, REG_A6XX_GMU_SPTPRAC_PWR_CLK_STATUS));
 	}
 
-	return 0;
+	return ret;
 }
 
 /* Disable CPU control of SPTP power power collapse */
@@ -806,7 +806,7 @@ static int a6xx_gmu_fw_load(struct a6xx_gmu *gmu)
 
 	if (gmu->legacy) {
 		/* Sanity check the size of the firmware that was loaded */
-		if (fw_image->size > 0x8000) {
+		if (!fw_image->size || fw_image->size > 0x8000) {
 			DRM_DEV_ERROR(gmu->dev,
 				"GMU firmware is bigger than the available region\n");
 			return -EINVAL;
@@ -871,7 +871,7 @@ static int a6xx_gmu_fw_start(struct a6xx_gmu *gmu, unsigned int state)
 	if (adreno_is_a7xx(adreno_gpu))
 		a6xx_llc_write(a6xx_gpu, REG_A7XX_CX_MISC_TCM_RET_CNTL, 1);
 	else
-		gmu_write(gmu, REG_A6XX_GMU_GENERAL_7, 1);
+		/* written after successful fw load below */;
 
 	ret = a6xx_rpmh_start(gmu);
 	if (ret)
@@ -885,6 +885,8 @@ static int a6xx_gmu_fw_start(struct a6xx_gmu *gmu, unsigned int state)
 		ret = a6xx_gmu_fw_load(gmu);
 		if (ret)
 			return ret;
+		if (!adreno_is_a7xx(adreno_gpu))
+			gmu_write(gmu, REG_A6XX_GMU_GENERAL_7, 1);
 	}
 
 	/* Clear init result to make sure we are getting a fresh value */
@@ -1107,7 +1109,11 @@ int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
 	gmu->hung = false;
 
 	/* Turn on the resources */
-	pm_runtime_get_sync(gmu->dev);
+	ret = pm_runtime_get_sync(gmu->dev);
+	if (ret) {
+		pm_runtime_put_noidle(gmu->dev);
+		return ret;
+	}
 
 	/*
 	 * "enable" the GX power domain which won't actually do anything but it
@@ -1115,7 +1121,14 @@ int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
 	 * bring down the GX after a GMU failure
 	 */
 	if (!IS_ERR_OR_NULL(gmu->gxpd))
-		pm_runtime_get_sync(gmu->gxpd);
+	{
+		ret = pm_runtime_get_sync(gmu->gxpd);
+		if (ret) {
+			pm_runtime_put_noidle(gmu->gxpd);
+			pm_runtime_put(gmu->dev);
+			return ret;
+		}
+	}
 
 	/* Use a known rate to bring up the GMU */
 	clk_set_rate(gmu->core_clk, 200000000);
@@ -1123,7 +1136,8 @@ int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
 		     200000000 : 150000000);
 	ret = clk_bulk_prepare_enable(gmu->nr_clocks, gmu->clocks);
 	if (ret) {
-		pm_runtime_put(gmu->gxpd);
+		if (!IS_ERR_OR_NULL(gmu->gxpd))
+			pm_runtime_put(gmu->gxpd);
 		pm_runtime_put(gmu->dev);
 		return ret;
 	}
@@ -1171,8 +1185,7 @@ int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
 	a6xx_gmu_set_initial_freq(gpu, gmu);
 
 	if (refcount_read(&gpu->sysprof_active) > 1) {
-		ret = a6xx_gmu_set_oob(gmu, GMU_OOB_PERFCOUNTER_SET);
-		if (!ret)
+		if (!a6xx_gmu_set_oob(gmu, GMU_OOB_PERFCOUNTER_SET))
 			set_bit(GMU_STATUS_OOB_PERF_SET, &gmu->status);
 	}
 out:
@@ -1180,7 +1193,9 @@ out:
 	if (ret) {
 		disable_irq(gmu->gmu_irq);
 		a6xx_rpmh_stop(gmu);
-		pm_runtime_put(gmu->gxpd);
+		clk_bulk_disable_unprepare(gmu->nr_clocks, gmu->clocks);
+		if (!IS_ERR_OR_NULL(gmu->gxpd))
+			pm_runtime_put(gmu->gxpd);
 		pm_runtime_put(gmu->dev);
 	}
 
@@ -2194,7 +2209,9 @@ int a6xx_gmu_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
 	gmu->gxpd = dev_pm_domain_attach_by_name(gmu->dev, "gx");
 
 	/* Get the power levels for the GMU and GPU */
-	a6xx_gmu_pwrlevels_probe(gmu);
+	ret = a6xx_gmu_pwrlevels_probe(gmu);
+	if (ret)
+		goto detach_gxpd;
 
 	ret = a6xx_gmu_acd_probe(gmu);
 	if (ret)

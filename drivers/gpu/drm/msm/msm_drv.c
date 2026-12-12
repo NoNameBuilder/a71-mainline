@@ -199,17 +199,23 @@ err_put_dev:
  * DRM operations:
  */
 
-static void load_gpu(struct drm_device *dev)
+static int load_gpu(struct drm_device *dev)
 {
 	static DEFINE_MUTEX(init_lock);
 	struct msm_drm_private *priv = dev->dev_private;
+	int ret = 0;
 
 	mutex_lock(&init_lock);
 
-	if (!priv->gpu)
+	if (!priv->gpu) {
 		priv->gpu = adreno_load_gpu(dev);
+		if (!priv->gpu)
+			ret = -ENODEV;
+	}
 
 	mutex_unlock(&init_lock);
+
+	return ret;
 }
 
 /**
@@ -249,6 +255,7 @@ static int context_init(struct drm_device *dev, struct drm_file *file)
 {
 	static atomic_t ident = ATOMIC_INIT(0);
 	struct msm_context *ctx;
+	int ret;
 
 	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
 	if (!ctx)
@@ -258,7 +265,11 @@ static int context_init(struct drm_device *dev, struct drm_file *file)
 	rwlock_init(&ctx->queuelock);
 
 	kref_init(&ctx->ref);
-	msm_submitqueue_init(dev, ctx);
+	ret = msm_submitqueue_init(dev, ctx);
+	if (ret) {
+		kfree(ctx);
+		return ret;
+	}
 
 	file->driver_priv = ctx;
 
@@ -269,10 +280,14 @@ static int context_init(struct drm_device *dev, struct drm_file *file)
 
 static int msm_open(struct drm_device *dev, struct drm_file *file)
 {
+	int ret;
+
 	/* For now, load gpu on open.. to avoid the requirement of having
 	 * firmware in the initrd.
 	 */
-	load_gpu(dev);
+	ret = load_gpu(dev);
+	if (ret)
+		return ret;
 
 	return context_init(dev, file);
 }
@@ -718,7 +733,7 @@ static int msm_ioctl_wait_fence(struct drm_device *dev, void *data,
 	}
 
 	if (!priv->gpu)
-		return 0;
+		return -ENXIO;
 
 	queue = msm_submitqueue_get(file->driver_priv, args->queueid);
 	if (!queue)

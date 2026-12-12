@@ -1075,6 +1075,9 @@ static int a6xx_ucode_load(struct msm_gpu *gpu)
 	struct a6xx_gpu *a6xx_gpu = to_a6xx_gpu(adreno_gpu);
 
 	if (!a6xx_gpu->sqe_bo) {
+		if (adreno_gpu->fw[ADRENO_FW_SQE]->size < 16)
+			return -EINVAL;
+
 		a6xx_gpu->sqe_bo = adreno_fw_create_bo(gpu,
 			adreno_gpu->fw[ADRENO_FW_SQE], &a6xx_gpu->sqe_iova);
 
@@ -1115,6 +1118,9 @@ static int a6xx_ucode_load(struct msm_gpu *gpu)
 
 		msm_gem_object_set_name(a6xx_gpu->shadow_bo, "shadow");
 	}
+
+	if (a6xx_gpu->pwrup_reglist_bo)
+		return 0;
 
 	a6xx_gpu->pwrup_reglist_ptr = msm_gem_kernel_new(gpu->dev, PAGE_SIZE,
 							 MSM_BO_WC  | MSM_BO_MAP_PRIV,
@@ -1501,7 +1507,10 @@ static int hw_init(struct msm_gpu *gpu)
 
 		a6xx_flush(gpu, gpu->rb[0]);
 		if (!a6xx_idle(gpu, gpu->rb[0]))
-			return -EINVAL;
+		{
+			ret = -EINVAL;
+			goto out;
+		}
 	} else if (ret == -ENODEV) {
 		/*
 		 * This device does not use zap shader (but print a warning
@@ -1514,7 +1523,7 @@ static int hw_init(struct msm_gpu *gpu)
 		gpu_write(gpu, REG_A6XX_RBBM_SECVID_TRUST_CNTL, 0x0);
 		ret = 0;
 	} else {
-		return ret;
+		goto out;
 	}
 
 out:
@@ -2709,7 +2718,9 @@ struct msm_gpu *a6xx_gpu_init(struct drm_device *dev)
 	}
 
 	dev_info(&pdev->dev, "gpu init: enter adreno_gpu_init\n"); /* hang breadcrumb (CS) */
-	if ((enable_preemption == 1) || (enable_preemption == -1 &&
+	if ((enable_preemption == 1 && (is_a7xx ||
+	    (config->info->quirks & ADRENO_QUIRK_PREEMPTION))) ||
+	    (enable_preemption == -1 &&
 	    (config->info->quirks & ADRENO_QUIRK_PREEMPTION)))
 		ret = adreno_gpu_init(dev, pdev, adreno_gpu, &funcs_a7xx, 4);
 	else if (is_a7xx)

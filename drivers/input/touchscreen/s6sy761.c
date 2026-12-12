@@ -77,6 +77,10 @@
 #define S6SY761_TS_MOVE			0x02
 #define S6SY761_TS_RELEASE		0x03
 
+/* touch types (byte6 MSB, byte7 LSB; downstream SEC_TS_TOUCHTYPE_*) */
+#define S6SY761_TOUCHTYPE_NORMAL	0
+#define S6SY761_TOUCHTYPE_PALM		5
+
 /* application modes */
 #define S6SY761_APP_NORMAL		0x0
 #define S6SY761_APP_LOW_POWER		0x1
@@ -174,6 +178,7 @@ static void s6sy761_handle_coordinates(struct s6sy761_data *sdata, u8 *event)
 {
 	u8 tid;
 	u8 touch_state;
+	u8 touch_type;
 
 	if (unlikely(!(event[0] & S6SY761_MASK_TID)))
 		return;
@@ -182,6 +187,8 @@ static void s6sy761_handle_coordinates(struct s6sy761_data *sdata, u8 *event)
 	if (tid >= S6SY761_MAX_FINGERS)
 		return;
 	touch_state = (event[0] & S6SY761_MASK_TOUCH_STATE) >> 6;
+	touch_type = (((event[6] & S6SY761_MASK_TOUCH_TYPE) >> 6) << 2) |
+		     ((event[7] & S6SY761_MASK_TOUCH_TYPE) >> 6);
 
 	switch (touch_state) {
 
@@ -192,7 +199,10 @@ static void s6sy761_handle_coordinates(struct s6sy761_data *sdata, u8 *event)
 		break;
 	case S6SY761_TS_PRESS:
 	case S6SY761_TS_MOVE:
-		s6sy761_report_coordinates(sdata, event, tid);
+		if (touch_type == S6SY761_TOUCHTYPE_PALM)
+			s6sy761_report_release(sdata, event, tid);
+		else
+			s6sy761_report_coordinates(sdata, event, tid);
 		break;
 	}
 }
@@ -205,8 +215,11 @@ static void s6sy761_handle_events(struct s6sy761_data *sdata, u8 n_events)
 		u8 *event = &sdata->data[i * S6SY761_EVENT_SIZE];
 		u8 event_id = event[0] & S6SY761_MASK_EID;
 
+		/* Skip empty padding event; abandoning the batch here
+		 * would eat later releases and stick fingers down.
+		 */
 		if (!event[0])
-			return;
+			continue;
 
 		switch (event_id) {
 
@@ -221,6 +234,29 @@ static void s6sy761_handle_events(struct s6sy761_data *sdata, u8 n_events)
 			break;
 		}
 	}
+}
+
+static void s6sy761_release_all(struct s6sy761_data *sdata)
+{
+	int tid;
+
+	for (tid = 0; tid < sdata->tx_channel; tid++) {
+		input_mt_slot(sdata->input, tid);
+		input_mt_report_slot_state(sdata->input, MT_TOOL_FINGER, false);
+		input_sync(sdata->input);
+	}
+}
+
+static void s6sy761_clear_and_release(struct s6sy761_data *sdata)
+{
+	int ret;
+
+	ret = i2c_smbus_write_byte(sdata->client,
+				   S6SY761_CLEAR_EVENT_STACK);
+	if (ret)
+		dev_err(&sdata->client->dev, "failed to clear event stack\n");
+
+	s6sy761_release_all(sdata);
 }
 
 static irqreturn_t s6sy761_irq_handler(int irq, void *dev)
@@ -241,9 +277,18 @@ static irqreturn_t s6sy761_irq_handler(int irq, void *dev)
 	if (!sdata->data[0])
 		return IRQ_HANDLED;
 
-	n_events = sdata->data[7] & S6SY761_MASK_LEFT_EVENTS;
-	if (unlikely(n_events > S6SY761_EVENT_COUNT - 1))
+	if ((sdata->data[0] & S6SY761_MASK_EID) == 0x03) {
+		dev_err(&sdata->client->dev, "invalid event, clearing stack\n");
+		s6sy761_clear_and_release(sdata);
 		return IRQ_HANDLED;
+	}
+
+	n_events = sdata->data[7] & S6SY761_MASK_LEFT_EVENTS;
+	if (unlikely(n_events > S6SY761_EVENT_COUNT - 2)) {
+		dev_err(&sdata->client->dev, "event buffer overflow\n");
+		s6sy761_clear_and_release(sdata);
+		return IRQ_HANDLED;
+	}
 
 	if (n_events) {
 		ret = s6sy761_read_events(sdata, n_events);
@@ -293,9 +338,10 @@ ATTRIBUTE_GROUPS(s6sy761_sysfs);
 
 static int s6sy761_wait_boot_ready(struct s6sy761_data *sdata)
 {
-	u8 buffer[S6SY761_EVENT_SIZE];
+	u8 buffer[S6SY761_EVENT_SIZE] = { 0 };
 	u8 event;
 	int retry;
+	int errors = 0;
 	int ret;
 
 	/* Samsung sec_ts_wait_for_ready: poll, hard-fail on timeout. */
@@ -304,8 +350,17 @@ static int s6sy761_wait_boot_ready(struct s6sy761_data *sdata)
 						    S6SY761_READ_ONE_EVENT,
 						    S6SY761_EVENT_SIZE,
 						    buffer);
-		if (ret < 0)
-			return ret;
+		if (ret < 0) {
+			/* GENI-GPI absent-slave reads hang ~1s each; bound error
+			 * retries instead of downstream's unbounded-on-error loop,
+			 * otherwise a loser probe on ST units takes ~100s.
+			 */
+			if (++errors >= 3)
+				return ret;
+			msleep(20);
+			continue;
+		}
+		errors = 0;
 		if (ret >= 0) {
 			event = (buffer[0] >> 2) & 0xf;
 			if ((event == S6SY761_EVENT_INFO ||
@@ -345,7 +400,9 @@ static int s6sy761_power_on(struct s6sy761_data *sdata)
 	/* enable touch functionality */
 	ret = i2c_smbus_write_word_data(sdata->client,
 					S6SY761_TOUCH_FUNCTION,
-					S6SY761_MASK_TOUCH);
+					S6SY761_MASK_TOUCH |
+					S6SY761_MASK_PALM |
+					S6SY761_MASK_WET);
 	if (ret)
 		return ret;
 
@@ -548,6 +605,7 @@ static const struct dev_pm_ops s6sy761_pm_ops = {
 #ifdef CONFIG_OF
 static const struct of_device_id s6sy761_of_match[] = {
 	{ .compatible = "samsung,s6sy761", },
+	{ .compatible = "sec,sec_ts", },
 	{ },
 };
 MODULE_DEVICE_TABLE(of, s6sy761_of_match);

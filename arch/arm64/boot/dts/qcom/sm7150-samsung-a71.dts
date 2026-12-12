@@ -48,18 +48,6 @@
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
-
-		/* Bootloader splash (cont_splash_mem), claimed by simpledrm
-		 * until the first DPU modeset; peer Samsung pattern.
-		 */
-		framebuffer@9c000000 {
-			compatible = "simple-framebuffer";
-			reg = <0x0 0x9c000000 0x0 0x1700000>;
-			width = <1080>;
-			height = <2400>;
-			stride = <(1080 * 4)>;
-			format = "a8r8g8b8";
-		};
 	};
 
 	/* ABL ufdt overlay symbol (downstream vbmeta node); inert stub. */
