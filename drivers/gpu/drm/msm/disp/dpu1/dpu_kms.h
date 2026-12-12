@@ -114,6 +114,10 @@ struct vsync_info {
 
 #define to_dpu_kms(x) container_of(x, struct dpu_kms, base)
 
+void dpu_kms_panel_esd_register(int (*cb)(void *), void *ctx);
+/* >0 TE alive, 0 none registered, <0 confirmed TE absence */
+int dpu_kms_panel_esd_run(void);
+
 #define to_dpu_global_state(x) container_of(x, struct dpu_global_state, base)
 
 /* Global private object state for tracking resources that are shared across

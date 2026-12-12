@@ -1924,15 +1924,19 @@ static int s2mu106_fuelgauge_probe(struct i2c_client *client)
 				NULL, s2mu106_fg_irq_thread, IRQF_ONESHOT,
 				"fuelgauge-irq", fuelgauge);
 			if (ret) {
-				dev_err(&client->dev, "%s: Failed to Request IRQ\n", __func__);
-				return ret;
+				/* Fail-soft: fuel alerts are log-only; never
+				 * abort FG probe (deferred-requeue stall) for IRQ.
+				 * Matches fuelalert_init-ignored severity above. */
+				dev_warn(&client->dev,
+					 "%s: Request IRQ failed (%d), continuing without fuel alerts\n",
+					 __func__, ret);
+			} else {
+				ret = enable_irq_wake(client->irq);
+				if (ret < 0)
+					dev_err(&client->dev,
+						"%s: Failed to Enable Wakeup Source(%d)\n",
+						__func__, ret);
 			}
-
-			ret = enable_irq_wake(client->irq);
-			if (ret < 0)
-				dev_err(&client->dev,
-					"%s: Failed to Enable Wakeup Source(%d)\n",
-					__func__, ret);
 		}
 	}
 

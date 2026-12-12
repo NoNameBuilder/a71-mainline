@@ -2207,6 +2207,7 @@
 		reg = <0>;
 
 		reset-gpios = <&tlmm 11 GPIO_ACTIVE_HIGH>;
+		te-gpios = <&tlmm 10 GPIO_ACTIVE_HIGH>;
 		vddi-supply = <&panel_vddi>;
 		vddr-supply = <&panel_vddr>;
 

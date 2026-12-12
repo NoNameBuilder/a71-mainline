@@ -178,8 +178,23 @@ static int _dpu_encoder_phys_cmd_handle_ppdone_timeout(
 	drm_enc = phys_enc->parent;
 
 	cmd_enc->pp_timeout_report_cnt++;
+	/* ESD piggyback: DS checks TE on every pp-done timeout.
+	 * Sleepable here: sole caller is wait_for_idle from
+	 * prepare_for_kickoff (commit-thread ctx). */
+	{
+		int esd_ret = dpu_kms_panel_esd_run();
+
+		if (esd_ret < 0) {
+			frame_event |= DPU_ENCODER_FRAME_EVENT_PANEL_DEAD;
+			do_log = true;
+		}
+		if (cmd_enc->pp_timeout_report_cnt == PP_TIMEOUT_MAX_TRIALS &&
+		    !esd_ret)
+			frame_event |= DPU_ENCODER_FRAME_EVENT_PANEL_DEAD;
+	}
 	if (cmd_enc->pp_timeout_report_cnt == PP_TIMEOUT_MAX_TRIALS) {
-		frame_event |= DPU_ENCODER_FRAME_EVENT_PANEL_DEAD;
+		/* TE-alive (check above): live panel never latches dead
+		 * on count alone; legacy no-callback keeps cnt==10 */
 		do_log = true;
 	} else if (cmd_enc->pp_timeout_report_cnt == 1) {
 		do_log = true;

@@ -1552,6 +1552,28 @@ static struct platform_driver dpu_driver = {
 	},
 };
 
+/* Panel ESD TE check (s6e3fa9), run from phys_cmd pp-done timeout.
+ * Single static registry: one mdss/one panel on this platform, and
+ * drm_panel in 6.18 carries no connector/drm_device backlink for the
+ * panel driver to register through. */
+static int (*panel_esd_check_cb)(void *ctx);
+static void *panel_esd_cb_ctx;
+
+void dpu_kms_panel_esd_register(int (*cb)(void *), void *ctx)
+{
+	if (!cb && panel_esd_cb_ctx != ctx)
+		return;
+	panel_esd_check_cb = cb;
+	panel_esd_cb_ctx = cb ? ctx : NULL;
+}
+
+int dpu_kms_panel_esd_run(void)
+{
+	if (!panel_esd_check_cb)
+		return 0;
+	return panel_esd_check_cb(panel_esd_cb_ctx);
+}
+
 void __init msm_dpu_register(void)
 {
 	platform_driver_register(&dpu_driver);
