@@ -865,8 +865,11 @@ int drm_client_modeset_probe(struct drm_client_dev *client, unsigned int width, 
 	mutex_lock(&client->modeset_mutex);
 
 	mutex_lock(&dev->mode_config.mutex);
-	for (i = 0; i < connector_count; i++)
+	for (i = 0; i < connector_count; i++) {
+		dev_info(dev->dev, "fill_modes begin conn=%d\n", i); /* hang breadcrumb (EK) */
 		total_modes_count += connectors[i]->funcs->fill_modes(connectors[i], width, height);
+		dev_info(dev->dev, "fill_modes done conn=%d\n", i); /* hang breadcrumb (EK) */
+	}
 	if (!total_modes_count)
 		drm_dbg_kms(dev, "No connectors reported connected with modes\n");
 	drm_client_connectors_enabled(connectors, connector_count, enabled);
@@ -930,7 +933,8 @@ int drm_client_modeset_probe(struct drm_client_dev *client, unsigned int width, 
 	mutex_unlock(&client->modeset_mutex);
 out:
 	kfree(crtcs);
-	modes_destroy(dev, modes, connector_count);
+	if (modes)
+		modes_destroy(dev, modes, connector_count);
 	kfree(modes);
 	kfree(offsets);
 	kfree(enabled);

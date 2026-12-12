@@ -2990,6 +2990,7 @@ static int gcc_sm7150_probe(struct platform_device *pdev)
 	struct regmap *regmap;
 	int ret;
 
+	dev_info(&pdev->dev, "probe start\n"); /* hang breadcrumb (CZ) */
 	regmap = qcom_cc_map(pdev, &gcc_sm7150_desc);
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);

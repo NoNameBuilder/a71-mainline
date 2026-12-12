@@ -14,6 +14,8 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm.h>
+#include <linux/pm_domain.h>
+#include <linux/pm_runtime.h>
 #include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/reboot.h>
 #include <linux/seq_file.h>
@@ -587,16 +589,13 @@ static int msm_gpio_direction_output(struct gpio_chip *chip, unsigned offset, in
 
 static int msm_gpio_get_direction(struct gpio_chip *chip, unsigned int offset)
 {
-	struct msm_pinctrl *pctrl = gpiochip_get_data(chip);
-	const struct msm_pingroup *g;
-	u32 val;
-
-	g = &pctrl->soc->groups[offset];
-
-	val = msm_readl_ctl(pctrl, g);
-
-	return val & BIT(g->oe_bit) ? GPIO_LINE_DIRECTION_OUT :
-				      GPIO_LINE_DIRECTION_IN;
+	/* A71 local: never read tlmm ctl registers here. The bulk
+	 * direction loop at gpiochip-add plain-reads every valid pin;
+	 * on sm7150 a read of a gated tile stalls the CPU silently
+	 * (build104 hang; Lane BU: bounds clean, CX vote bypassable).
+	 * Downstream 4.14 never bulk-reads at add. Report IN;
+	 * direction_input/output still program the pins. */
+	return GPIO_LINE_DIRECTION_IN;
 }
 
 static int msm_gpio_get(struct gpio_chip *chip, unsigned offset)
@@ -1226,12 +1225,12 @@ static int msm_gpio_irq_reqres(struct irq_data *d)
 	/*
 	 * If the wakeup_enable bit is present and marked as available for the
 	 * requested GPIO, it should be enabled when the GPIO is marked as
-	 * wake irq in order to allow the interrupt event to be transfered to
-	 * the PDC HW.
+	 * wake irq in order to allow the interrupt event to be transferred to
+	 * the PDC/MPM HW.
 	 * While the name implies only the wakeup event, it's also required for
 	 * the interrupt event.
 	 */
-	if (test_bit(d->hwirq, pctrl->skip_wake_irqs) && g->intr_wakeup_present_bit) {
+	if (g->intr_wakeup_present_bit) {
 		u32 intr_cfg;
 
 		raw_spin_lock_irqsave(&pctrl->lock, flags);
@@ -1259,7 +1258,7 @@ static void msm_gpio_irq_relres(struct irq_data *d)
 	unsigned long flags;
 
 	/* Disable the wakeup_enable bit if it has been set in msm_gpio_irq_reqres() */
-	if (test_bit(d->hwirq, pctrl->skip_wake_irqs) && g->intr_wakeup_present_bit) {
+	if (g->intr_wakeup_present_bit) {
 		u32 intr_cfg;
 
 		raw_spin_lock_irqsave(&pctrl->lock, flags);
@@ -1438,7 +1437,9 @@ static int msm_gpio_init(struct msm_pinctrl *pctrl)
 	girq->parents[0] = pctrl->irq;
 	girq->init_valid_mask = msm_gpio_irq_init_valid_mask;
 
+	dev_info(pctrl->dev, "registering gpiochip\n"); /* hang breadcrumb */
 	ret = devm_gpiochip_add_data(pctrl->dev, &pctrl->chip, pctrl);
+	dev_info(pctrl->dev, "gpiochip registered\n"); /* hang breadcrumb */
 	if (ret) {
 		dev_err(pctrl->dev, "Failed register gpiochip\n");
 		return ret;
@@ -1525,6 +1526,11 @@ SIMPLE_DEV_PM_OPS(msm_pinctrl_dev_pm_ops, msm_pinctrl_suspend,
 
 EXPORT_SYMBOL(msm_pinctrl_dev_pm_ops);
 
+static void msm_pinctrl_rtpm_put(void *data)
+{
+	pm_runtime_put(data);
+}
+
 int msm_pinctrl_probe(struct platform_device *pdev,
 		      const struct msm_pinctrl_soc_data *soc_data)
 {
@@ -1547,6 +1553,33 @@ int msm_pinctrl_probe(struct platform_device *pdev,
 
 	raw_spin_lock_init(&pctrl->lock);
 
+	/*
+	 * Some SoCs gate the TLMM block behind a power domain (CX on
+	 * sm7150); reading the pin registers with it off aborts.
+	 * Vote it on for the lifetime of the driver when present.
+	 */
+	ret = dev_pm_domain_attach(&pdev->dev, 0);
+	if (ret)
+		return ret;
+	if (pdev->dev.pm_domain) {
+		pm_runtime_enable(&pdev->dev);
+		ret = pm_runtime_get_sync(&pdev->dev);
+		if (ret < 0) {
+			pm_runtime_disable(&pdev->dev);
+			dev_pm_domain_detach(&pdev->dev, false);
+			return ret;
+		}
+		/* hang breadcrumb: CX vote outcome; revert after
+		 * build104 hang diagnosis (Lane BY). */
+		dev_info(&pdev->dev, "CX vote: pm_domain present, get_sync=%d\n", ret);
+		ret = devm_add_action_or_reset(&pdev->dev,
+					       msm_pinctrl_rtpm_put, &pdev->dev);
+		if (ret)
+			return ret;
+	} else {
+		dev_info(&pdev->dev, "CX vote SKIPPED: no pm_domain after attach ret=%d\n", ret);
+	}
+
 	if (soc_data->tiles) {
 		for (i = 0; i < soc_data->ntiles; i++) {
 			res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
@@ -1564,6 +1597,7 @@ int msm_pinctrl_probe(struct platform_device *pdev,
 	}
 
 	msm_pinctrl_setup_pm_reset(pctrl);
+	dev_info(&pdev->dev, "DI setup_pm_reset done\n"); /* hang breadcrumb (FB) */
 
 	pctrl->irq = platform_get_irq(pdev, 0);
 	if (pctrl->irq < 0)

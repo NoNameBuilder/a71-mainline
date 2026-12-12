@@ -300,6 +300,8 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 		return ret;
 
 	platform_set_drvdata(pdev, wdt);
+	dev_info(dev, "watchdog registered, timeout=%u hw_running=%d\n",
+		 wdt->wdd.timeout, watchdog_hw_running(&wdt->wdd)); /* hang breadcrumb (EV) */
 	return 0;
 }
 

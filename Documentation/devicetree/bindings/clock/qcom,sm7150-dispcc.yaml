@@ -39,6 +39,12 @@ properties:
     description:
       CX power domain.
 
+  required-opps:
+    description:
+      CX performance level to vote when the domain is powered. This
+      controller is in the RPMh CX domain, so the vote is expressed as
+      an OPP of the RPMhPD provider.
+
 required:
   - compatible
   - clocks

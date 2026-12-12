@@ -41,7 +41,6 @@
  * @addr:		Resource address as looped up using resource name from
  *			cmd-db
  * @state_synced:	Indicator that sync_state has been invoked for the rpmhpd resource
- * @skip_retention_level: Indicate that retention level should not be used for the power domain
  */
 struct rpmhpd {
 	struct device	*dev;
@@ -58,7 +57,6 @@ struct rpmhpd {
 	const char	*res_name;
 	u32		addr;
 	bool		state_synced;
-	bool            skip_retention_level;
 };
 
 struct rpmhpd_desc {
@@ -176,7 +174,6 @@ static struct rpmhpd mxc = {
 	.pd = { .name = "mxc", },
 	.peer = &mxc_ao,
 	.res_name = "mxc.lvl",
-	.skip_retention_level = true,
 };
 
 static struct rpmhpd mxc_ao = {
@@ -184,7 +181,6 @@ static struct rpmhpd mxc_ao = {
 	.active_only = true,
 	.peer = &mxc,
 	.res_name = "mxc.lvl",
-	.skip_retention_level = true,
 };
 
 static struct rpmhpd nsp = {
@@ -246,6 +242,8 @@ static struct rpmhpd *sa8540p_rpmhpds[] = {
 	[SC8280XP_MMCX_AO] = &mmcx_ao,
 	[SC8280XP_MX] = &mx,
 	[SC8280XP_MX_AO] = &mx_ao,
+	[SC8280XP_MXC] = &mxc,
+	[SC8280XP_MXC_AO] = &mxc_ao,
 	[SC8280XP_NSP] = &nsp,
 };
 
@@ -675,6 +673,8 @@ static struct rpmhpd *sc8280xp_rpmhpds[] = {
 	[SC8280XP_MMCX_AO] = &mmcx_ao,
 	[SC8280XP_MX] = &mx,
 	[SC8280XP_MX_AO] = &mx_ao,
+	[SC8280XP_MXC] = &mxc,
+	[SC8280XP_MXC_AO] = &mxc_ao,
 	[SC8280XP_NSP] = &nsp,
 	[SC8280XP_QPHY] = &qphy,
 };
@@ -966,11 +966,19 @@ static int rpmhpd_update_level_mapping(struct rpmhpd *rpmhpd)
 	/* 2 bytes used for each command DB aux data entry */
 	rpmhpd->level_count >>= 1;
 
-	if (rpmhpd->level_count > RPMH_ARC_MAX_LEVELS)
+	if (!rpmhpd->level_count || rpmhpd->level_count > RPMH_ARC_MAX_LEVELS)
 		return -EINVAL;
 
 	for (i = 0; i < rpmhpd->level_count; i++) {
-		if (rpmhpd->skip_retention_level && buf[i] == RPMH_REGULATOR_LEVEL_RETENTION)
+		/*
+		 * Most HW won't function properly at Retention. The minimum
+		 * operational level is the first level above Retention. The
+		 * small subset of HW that can operate at Retention isn't
+		 * controlled by HLOS. Skip the Retention level to avoid HW
+		 * failures when the PD is enabled without first having an
+		 * explicit OPP level set.
+		 */
+		if (buf[i] == RPMH_REGULATOR_LEVEL_RETENTION)
 			continue;
 
 		rpmhpd->level[i] = buf[i];
@@ -1007,6 +1015,10 @@ static int rpmhpd_probe(struct platform_device *pdev)
 	if (!desc)
 		return -EINVAL;
 
+	ret = cmd_db_ready();
+	if (ret)
+		return dev_err_probe(dev, ret, "Command DB not available\n");
+
 	rpmhpds = desc->rpmhpds;
 	num_pds = desc->num_pds;
 
@@ -1035,18 +1047,24 @@ static int rpmhpd_probe(struct platform_device *pdev)
 
 		ret = cmd_db_read_slave_id(rpmhpds[i]->res_name);
 		if (ret != CMD_DB_HW_ARC) {
-			dev_err(dev, "RPMh slave ID mismatch\n");
+			dev_err(dev, "RPMh slave ID mismatch for resource %s\n",
+				rpmhpds[i]->res_name);
 			return -EINVAL;
 		}
 
 		ret = rpmhpd_update_level_mapping(rpmhpds[i]);
-		if (ret)
+		if (ret) {
+			dev_err(dev, "Failed to get level mapping for %s: %d\n",
+				rpmhpds[i]->res_name, ret);
 			return ret;
+		}
 
 		rpmhpds[i]->pd.power_off = rpmhpd_power_off;
 		rpmhpds[i]->pd.power_on = rpmhpd_power_on;
 		rpmhpds[i]->pd.set_performance_state = rpmhpd_set_performance_state;
-		pm_genpd_init(&rpmhpds[i]->pd, NULL, true);
+		ret = pm_genpd_init(&rpmhpds[i]->pd, NULL, true);
+		if (ret)
+			return ret;
 
 		data->domains[i] = &rpmhpds[i]->pd;
 	}
@@ -1055,9 +1073,12 @@ static int rpmhpd_probe(struct platform_device *pdev)
 	for (i = 0; i < num_pds; i++) {
 		if (!rpmhpds[i])
 			continue;
-		if (rpmhpds[i]->parent)
-			pm_genpd_add_subdomain(rpmhpds[i]->parent,
-					       &rpmhpds[i]->pd);
+		if (rpmhpds[i]->parent) {
+			ret = pm_genpd_add_subdomain(rpmhpds[i]->parent,
+						     &rpmhpds[i]->pd);
+			if (ret)
+				return ret;
+		}
 	}
 
 	return of_genpd_add_provider_onecell(pdev->dev.of_node, data);
@@ -1071,6 +1092,8 @@ static void rpmhpd_sync_state(struct device *dev)
 	struct rpmhpd *pd;
 	unsigned int i;
 	int ret;
+
+	dev_info(dev, "rpmhpd sync_state entry\n"); /* hang breadcrumb (ET) */
 
 	of_genpd_sync_state(dev->of_node);
 

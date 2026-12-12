@@ -320,6 +320,8 @@ static void qcom_get_related_cpus(int index, struct cpumask *m)
 
 		if (index == args.args[0])
 			cpumask_set_cpu(cpu, m);
+
+		of_node_put(args.np);
 	}
 }
 
@@ -436,7 +438,7 @@ static int qcom_cpufreq_hw_lmh_init(struct cpufreq_policy *policy, int index)
 	 * if there is an error, allow cpufreq to be enabled as usual.
 	 */
 	data->throttle_irq = platform_get_irq_optional(pdev, index);
-	if (data->throttle_irq == -ENXIO)
+	if (data->throttle_irq == -ENXIO || data->throttle_irq == -EPROBE_DEFER)
 		return 0;
 	if (data->throttle_irq < 0)
 		return data->throttle_irq;
@@ -519,6 +521,7 @@ static int qcom_cpufreq_hw_cpu_init(struct cpufreq_policy *policy)
 	struct qcom_cpufreq_data *data;
 	int ret, index;
 
+	dev_info(dev, "cpu_init cpu%d\n", policy->cpu); /* hang breadcrumb (CG) */
 	cpu_dev = get_cpu_device(policy->cpu);
 	if (!cpu_dev) {
 		pr_err("%s: failed to get cpu%d device\n", __func__,
@@ -537,6 +540,7 @@ static int qcom_cpufreq_hw_cpu_init(struct cpufreq_policy *policy)
 		return ret;
 
 	index = args.args[0];
+	of_node_put(args.np);
 	data = &qcom_cpufreq.data[index];
 
 	/* HW should be in enabled state to proceed */
@@ -565,8 +569,11 @@ static int qcom_cpufreq_hw_cpu_init(struct cpufreq_policy *policy)
 		dev_err(cpu_dev, "Failed to add OPPs\n");
 		return -ENODEV;
 	}
+	dev_info(dev, "cpu_init cpu%d domain%d ok opps=%d\n", policy->cpu, index, ret); /* hang breadcrumb (CG) */
 
-	return qcom_cpufreq_hw_lmh_init(policy, index);
+	ret = qcom_cpufreq_hw_lmh_init(policy, index);
+	dev_info(dev, "cpu_init cpu%d domain%d lmh_init ret=%d irq=%d\n", policy->cpu, index, ret, data->throttle_irq); /* hang breadcrumb (CV) */
+	return ret;
 }
 
 static void qcom_cpufreq_hw_cpu_exit(struct cpufreq_policy *policy)
@@ -578,13 +585,14 @@ static void qcom_cpufreq_hw_cpu_exit(struct cpufreq_policy *policy)
 	dev_pm_opp_of_cpumask_remove_table(policy->related_cpus);
 	qcom_cpufreq_hw_lmh_exit(data);
 	kfree(policy->freq_table);
-	kfree(data);
 }
 
 static void qcom_cpufreq_ready(struct cpufreq_policy *policy)
 {
 	struct qcom_cpufreq_data *data = policy->driver_data;
+	struct platform_device *pdev = cpufreq_get_driver_data();
 
+	dev_info(&pdev->dev, "policy cpu%d ready\n", policy->cpu); /* hang breadcrumb (CG) */
 	if (data->throttle_irq >= 0)
 		enable_irq(data->throttle_irq);
 }
@@ -639,6 +647,7 @@ static int qcom_cpufreq_hw_driver_probe(struct platform_device *pdev)
 	struct clk *clk;
 	int ret, i, num_domains;
 
+	dev_info(dev, "probe start\n"); /* hang breadcrumb (CC) */
 	clk = clk_get(dev, "xo");
 	if (IS_ERR(clk))
 		return PTR_ERR(clk);
@@ -652,6 +661,7 @@ static int qcom_cpufreq_hw_driver_probe(struct platform_device *pdev)
 
 	cpu_hw_rate = clk_get_rate(clk) / CLK_HW_DIV;
 	clk_put(clk);
+	dev_info(dev, "clks ok xo=%lu hw=%lu\n", xo_rate, cpu_hw_rate); /* hang breadcrumb (CG) */
 
 	cpufreq_qcom_hw_driver.driver_data = pdev;
 
@@ -713,6 +723,7 @@ static int qcom_cpufreq_hw_driver_probe(struct platform_device *pdev)
 		}
 
 		clk_data->hws[i] = &data->cpu_clk;
+		dev_info(dev, "domain %d clk registered\n", i); /* hang breadcrumb (CG) */
 		kfree(clk_init.name);
 	}
 
@@ -726,7 +737,7 @@ static int qcom_cpufreq_hw_driver_probe(struct platform_device *pdev)
 	if (ret)
 		dev_err(dev, "CPUFreq HW driver failed to register\n");
 	else
-		dev_dbg(dev, "QCOM CPUFreq HW driver initialized\n");
+		dev_info(dev, "QCOM CPUFreq HW driver initialized\n"); /* hang breadcrumb (CC) */
 
 	return ret;
 }

@@ -724,6 +724,7 @@ static void ufs_qcom_device_reset_ctrl(struct ufs_hba *hba, bool asserted)
 	if (!host->device_reset)
 		return;
 
+	dev_info(hba->dev, "device_reset set=%d\n", asserted); /* hang breadcrumb (CX) */
 	gpiod_set_value_cansleep(host->device_reset, asserted);
 }
 
@@ -1299,6 +1300,7 @@ static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
 	 * device. Ideally, a minimal interconnect vote would suffice for the
 	 * initialization, but a max vote would allow faster initialization.
 	 */
+	dev_info(dev, "icc_init: MAX vote next\n"); /* hang breadcrumb (EQ) */
 	ret = ufs_qcom_icc_set_bw(host, ufs_qcom_bw_table[MODE_MAX][0][0].mem_bw,
 				  ufs_qcom_bw_table[MODE_MAX][0][0].cfg_bw);
 	if (ret < 0)
@@ -1364,6 +1366,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 
 	host->device_reset = devm_gpiod_get_optional(dev, "reset",
 						     GPIOD_OUT_HIGH);
+	dev_info(dev, "device_reset gpio get done\n"); /* hang breadcrumb (CX) */
 	if (IS_ERR(host->device_reset)) {
 		err = dev_err_probe(dev, PTR_ERR(host->device_reset),
 				    "Failed to acquire device reset gpio\n");
@@ -2245,6 +2248,7 @@ static int ufs_qcom_probe(struct platform_device *pdev)
 	int err;
 	struct device *dev = &pdev->dev;
 
+	dev_info(dev, "probe start\n"); /* hang breadcrumb */
 	/* Perform generic probe */
 	err = ufshcd_pltfrm_init(pdev, &ufs_hba_qcom_vops);
 	if (err)

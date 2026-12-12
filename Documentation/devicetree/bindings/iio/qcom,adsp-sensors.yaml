@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/iio/qcom,adsp-sensors.yaml#
+$schema: http://devicetree.org/schemas/core.yaml#
+
+title: Qualcomm ADSP sensors PD child
+
+maintainers:
+  - A71 mainline contributors
+
+description: |
+  Child of the ADSP fastrpc node tracking the sensor protection domain
+  (msm/adsp/sensor_pd) via PDR. E0 skeleton: no properties.
+
+properties:
+  compatible:
+    const: qcom,adsp-sensors
+
+additionalProperties: false

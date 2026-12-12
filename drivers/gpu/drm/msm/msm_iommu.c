@@ -677,7 +677,7 @@ static int msm_iommu_map(struct msm_mmu *mmu, uint64_t iova,
 			 int prot)
 {
 	struct msm_iommu *iommu = to_msm_iommu(mmu);
-	size_t ret;
+	ssize_t ret;
 
 	WARN_ON(off != 0);
 
@@ -686,7 +686,8 @@ static int msm_iommu_map(struct msm_mmu *mmu, uint64_t iova,
 		iova |= GENMASK_ULL(63, 49);
 
 	ret = iommu_map_sgtable(iommu->domain, iova, sgt, prot);
-	WARN_ON(!ret);
+	if (ret < 0)
+		return ret;
 
 	return (ret == len) ? 0 : -EINVAL;
 }
@@ -745,7 +746,9 @@ struct msm_mmu *msm_iommu_new(struct device *dev, unsigned long quirks)
 
 	mutex_init(&iommu->init_lock);
 
+	dev_info(dev, "msm_iommu attach begin\n"); /* hang breadcrumb (DE) */
 	ret = iommu_attach_device(iommu->domain, dev);
+	dev_info(dev, "msm_iommu attach done ret=%d\n", ret); /* hang breadcrumb (DE) */
 	if (ret) {
 		iommu_domain_free(domain);
 		kfree(iommu);

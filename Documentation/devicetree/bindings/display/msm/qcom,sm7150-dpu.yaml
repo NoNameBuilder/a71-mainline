@@ -43,6 +43,12 @@ properties:
       - const: core
       - const: vsync
 
+  interconnects:
+    maxItems: 1
+
+  interconnect-names:
+    const: mdp0-mem
+
 required:
   - compatible
   - reg

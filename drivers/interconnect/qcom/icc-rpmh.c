@@ -130,9 +130,7 @@ int qcom_icc_set(struct icc_node *src, struct icc_node *dst)
 
 	qp = to_qcom_provider(node->provider);
 
-	qcom_icc_bcm_voter_commit(qp->voter);
-
-	return 0;
+	return qcom_icc_bcm_voter_commit(qp->voter);
 }
 EXPORT_SYMBOL_GPL(qcom_icc_set);
 
@@ -167,7 +165,7 @@ int qcom_icc_bcm_init(struct qcom_icc_bcm *bcm, struct device *dev)
 			bcm->name, PTR_ERR(data));
 		return PTR_ERR(data);
 	}
-	if (!data_count) {
+	if (data_count < sizeof(*data)) {
 		dev_err(dev, "%s command db missing or partial aux data\n",
 			bcm->name);
 		return -EINVAL;
@@ -267,6 +265,10 @@ int qcom_icc_rpmh_probe(struct platform_device *pdev)
 	qp->nodes = desc->nodes;
 	qp->num_bcms = desc->num_bcms;
 	qp->num_nodes = desc->num_nodes;
+
+	ret = cmd_db_ready();
+	if (ret)
+		return dev_err_probe(dev, ret, "Command DB not available\n");
 
 	qp->voter = of_bcm_voter_get(qp->dev, NULL);
 	if (IS_ERR(qp->voter))

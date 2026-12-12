@@ -68,7 +68,7 @@
 #define S6SY761_MASK_X			0xf0 /* byte 3 */
 #define S6SY761_MASK_Y			0x0f
 #define S6SY761_MASK_Z			0x3f /* byte 6 */
-#define S6SY761_MASK_LEFT_EVENTS	0x3f /* byte 7 */
+#define S6SY761_MASK_LEFT_EVENTS	0x1f /* byte 7, bits 0-4 (Samsung sec_ts) */
 #define S6SY761_MASK_TOUCH_TYPE		0xc0 /* MSB in byte 6, LSB in byte 7 */
 
 /* event touch state values */
@@ -84,7 +84,7 @@
 #define S6SY761_APP_FLASH		0x3
 #define S6SY761_APP_SLEEP		0x4
 
-#define S6SY761_EVENT_SIZE		8
+#define S6SY761_EVENT_SIZE		16 /* Samsung sec_ts stride */
 #define S6SY761_EVENT_COUNT		32
 #define S6SY761_DEVID_SIZE		3
 #define S6SY761_PANEL_ID_SIZE		11
@@ -103,6 +103,7 @@ struct s6sy761_data {
 	struct regulator_bulk_data regulators[2];
 	struct input_dev *input;
 	struct touchscreen_properties prop;
+	bool irq_requested;
 
 	u8 data[S6SY761_EVENT_SIZE * S6SY761_EVENT_COUNT];
 
@@ -178,6 +179,8 @@ static void s6sy761_handle_coordinates(struct s6sy761_data *sdata, u8 *event)
 		return;
 
 	tid = ((event[0] & S6SY761_MASK_TID) >> 2) - 1;
+	if (tid >= S6SY761_MAX_FINGERS)
+		return;
 	touch_state = (event[0] & S6SY761_MASK_TOUCH_STATE) >> 6;
 
 	switch (touch_state) {
@@ -288,10 +291,36 @@ static struct attribute *s6sy761_sysfs_attrs[] = {
 };
 ATTRIBUTE_GROUPS(s6sy761_sysfs);
 
-static int s6sy761_power_on(struct s6sy761_data *sdata)
+static int s6sy761_wait_boot_ready(struct s6sy761_data *sdata)
 {
 	u8 buffer[S6SY761_EVENT_SIZE];
 	u8 event;
+	int retry;
+	int ret;
+
+	/* Samsung sec_ts_wait_for_ready: poll, hard-fail on timeout. */
+	for (retry = 0; retry <= 100; retry++) {
+		ret = i2c_smbus_read_i2c_block_data(sdata->client,
+						    S6SY761_READ_ONE_EVENT,
+						    S6SY761_EVENT_SIZE,
+						    buffer);
+		if (ret < 0)
+			return ret;
+		if (ret >= 0) {
+			event = (buffer[0] >> 2) & 0xf;
+			if ((event == S6SY761_EVENT_INFO ||
+			     event == S6SY761_EVENT_VENDOR_INFO) &&
+			    buffer[1] == S6SY761_INFO_BOOT_COMPLETE)
+				return 0;
+		}
+		msleep(20);
+	}
+
+	return -ETIMEDOUT;
+}
+
+static int s6sy761_power_on(struct s6sy761_data *sdata)
+{
 	int ret;
 
 	ret = regulator_bulk_enable(ARRAY_SIZE(sdata->regulators),
@@ -301,21 +330,9 @@ static int s6sy761_power_on(struct s6sy761_data *sdata)
 
 	msleep(140);
 
-	/* double check whether the touch is functional */
-	ret = i2c_smbus_read_i2c_block_data(sdata->client,
-					    S6SY761_READ_ONE_EVENT,
-					    S6SY761_EVENT_SIZE,
-					    buffer);
-	if (ret < 0)
+	ret = s6sy761_wait_boot_ready(sdata);
+	if (ret)
 		return ret;
-
-	event = (buffer[0] >> 2) & 0xf;
-
-	if ((event != S6SY761_EVENT_INFO &&
-	     event != S6SY761_EVENT_VENDOR_INFO) ||
-	    buffer[1] != S6SY761_INFO_BOOT_COMPLETE) {
-		return -ENODEV;
-	}
 
 	ret = i2c_smbus_read_byte_data(sdata->client, S6SY761_BOOT_STATUS);
 	if (ret < 0)
@@ -363,9 +380,12 @@ static int s6sy761_hw_init(struct s6sy761_data *sdata,
 
 	*max_x = get_unaligned_be16(buffer);
 	*max_y = get_unaligned_be16(buffer + 2);
+	if (!*max_x || !*max_y)
+		return -ENODEV;
 
-	/* if no tx channels defined, at least keep one */
-	sdata->tx_channel = max_t(u8, buffer[8], 1);
+	/* slots clamp to finger count; at least keep one */
+	sdata->tx_channel = max_t(u8, min_t(u8, buffer[8],
+					    S6SY761_MAX_FINGERS), 1);
 
 	ret = i2c_smbus_read_byte_data(sdata->client,
 				       S6SY761_FIRMWARE_INTEGRITY);
@@ -381,7 +401,8 @@ static void s6sy761_power_off(void *data)
 {
 	struct s6sy761_data *sdata = data;
 
-	disable_irq(sdata->client->irq);
+	if (sdata->irq_requested)
+		disable_irq(sdata->client->irq);
 	regulator_bulk_disable(ARRAY_SIZE(sdata->regulators),
 						sdata->regulators);
 }
@@ -461,6 +482,7 @@ static int s6sy761_probe(struct i2c_client *client)
 					"s6sy761_irq", sdata);
 	if (err)
 		return err;
+	sdata->irq_requested = true;
 
 	pm_runtime_enable(&client->dev);
 
@@ -500,10 +522,22 @@ static int s6sy761_suspend(struct device *dev)
 static int s6sy761_resume(struct device *dev)
 {
 	struct s6sy761_data *sdata = dev_get_drvdata(dev);
+	int err;
+
+	err = s6sy761_power_on(sdata);
+	if (err)
+		return err;
 
 	enable_irq(sdata->client->irq);
 
-	return s6sy761_power_on(sdata);
+	guard(mutex)(&sdata->input->mutex);
+
+	if (!input_device_enabled(sdata->input))
+		return 0;
+
+	err = i2c_smbus_write_byte(sdata->client, S6SY761_SENSE_ON);
+
+	return err;
 }
 
 static const struct dev_pm_ops s6sy761_pm_ops = {

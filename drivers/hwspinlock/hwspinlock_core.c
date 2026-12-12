@@ -230,8 +230,10 @@ int __hwspin_lock_timeout(struct hwspinlock *hwlock, unsigned int to,
 			if (atomic_delay > to * 1000)
 				return -ETIMEDOUT;
 		} else {
-			if (time_is_before_eq_jiffies(expire))
+			if (time_is_before_eq_jiffies(expire)) {
+				pr_err("hwspinlock timeout after %u ms\n", to);
 				return -ETIMEDOUT;
+			}
 		}
 
 		/*
@@ -472,7 +474,7 @@ static int hwspin_lock_register_single(struct hwspinlock *hwlock, int id)
 
 out:
 	mutex_unlock(&hwspinlock_tree_lock);
-	return 0;
+	return ret;
 }
 
 static struct hwspinlock *hwspin_lock_unregister_single(unsigned int id)

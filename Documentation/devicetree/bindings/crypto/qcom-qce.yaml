@@ -28,6 +28,7 @@ properties:
       - items:
           - enum:
               - qcom,ipq4019-qce
+              - qcom,sm7150-qce
               - qcom,sm8150-qce
           - const: qcom,qce
 
@@ -144,6 +145,7 @@ allOf:
         compatible:
           contains:
             enum:
+              - qcom,sm7150-qce
               - qcom,sm8150-qce
     then:
       properties:

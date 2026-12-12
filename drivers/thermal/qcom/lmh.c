@@ -146,13 +146,14 @@ static int lmh_probe(struct platform_device *pdev)
 	 */
 	if (cpu_id == 0) {
 		node_id = LMH_CLUSTER0_NODE_ID;
-	} else if (cpu_id == 4) {
+	} else if (cpu_id == 4 || cpu_id == 6) {
 		node_id = LMH_CLUSTER1_NODE_ID;
 	} else {
 		dev_err(dev, "Wrong CPU id associated with LMh node\n");
 		return -EINVAL;
 	}
 
+	dev_info(dev, "lmh: dcvsh avail check\n"); /* hang breadcrumb (DA) */
 	if (!qcom_scm_lmh_dcvsh_available())
 		return -EINVAL;
 
@@ -188,6 +189,7 @@ static int lmh_probe(struct platform_device *pdev)
 		}
 	}
 
+	dev_info(dev, "lmh: set thermal thresholds\n"); /* hang breadcrumb (DA) */
 	/* Set default thermal trips */
 	ret = qcom_scm_lmh_dcvsh(LMH_SUB_FN_THERMAL, LMH_TH_ARM_THRESHOLD, temp_arm,
 				 LMH_NODE_DCVS, node_id, 0);

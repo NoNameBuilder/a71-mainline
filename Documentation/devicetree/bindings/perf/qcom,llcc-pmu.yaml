@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/perf/qcom,llcc-pmu.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Qualcomm LLCC Performance Monitor Unit (PMU)
+
+maintainers:
+  - Bjorn Andersson <andersson@kernel.org>
+
+description: |
+  PMU for the Last Level Cache Controller (LLCC) on Qualcomm SoCs.
+  It exposes per-CPU read event counters via the perf subsystem.
+
+properties:
+  $nodename:
+    pattern: "^llcc-pmu@[0-9a-f]*$"
+
+  compatible:
+    const: qcom,qcom-llcc-pmu
+
+  reg:
+    items:
+      - description: LLCC aggregator (lagg) base register region
+
+  reg-names:
+    items:
+      - const: lagg-base
+
+required:
+  - compatible
+  - reg
+  - reg-names
+
+additionalProperties: false
+
+examples:
+  - |
+    soc {
+        #address-cells = <2>;
+        #size-cells = <2>;
+
+        llcc_pmu: llcc-pmu@90cc000 {
+            compatible = "qcom,qcom-llcc-pmu";
+            reg = <0 0x090cc000 0 0x300>;
+            reg-names = "lagg-base";
+        };
+    };

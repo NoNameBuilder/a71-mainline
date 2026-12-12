@@ -1164,9 +1164,11 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
 
 	atomic_set(&dpu_kms->bandwidth_ref, 0);
 
+	dev_info(dev->dev, "hw_init: resume child begin\n"); /* hang breadcrumb (EM) */
 	rc = pm_runtime_resume_and_get(&dpu_kms->pdev->dev);
 	if (rc < 0)
 		goto error;
+	dev_info(dev->dev, "hw_init: resume done, rev read begin\n"); /* hang breadcrumb (EM) */
 
 	core_rev = readl_relaxed(dpu_kms->mmio + 0x0);
 
@@ -1284,7 +1286,9 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
 		goto err_pm_put;
 	}
 
+	dev_info(dev->dev, "hw_init: vbif memtypes begin\n"); /* hang breadcrumb (EM) */
 	dpu_vbif_init_memtypes(dpu_kms);
+	dev_info(dev->dev, "hw_init: vbif memtypes done\n"); /* hang breadcrumb (EM) */
 
 	pm_runtime_put_sync(&dpu_kms->pdev->dev);
 
@@ -1461,8 +1465,6 @@ static int __maybe_unused dpu_runtime_suspend(struct device *dev)
 	struct msm_drm_private *priv = platform_get_drvdata(pdev);
 	struct dpu_kms *dpu_kms = to_dpu_kms(priv->kms);
 
-	/* Drop the performance state vote */
-	dev_pm_opp_set_rate(dev, 0);
 	clk_bulk_disable_unprepare(dpu_kms->num_clocks, dpu_kms->clocks);
 
 	for (i = 0; i < dpu_kms->num_paths; i++)

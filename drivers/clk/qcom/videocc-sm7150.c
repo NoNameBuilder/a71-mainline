@@ -336,6 +336,7 @@ static int videocc_sm7150_probe(struct platform_device *pdev)
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);
 
+	dev_info(&pdev->dev, "pre-pll-configure\n"); /* hang breadcrumb (DJ) */
 	clk_fabia_pll_configure(&videocc_pll0, regmap, &videocc_pll0_config);
 
 	/* Keep some clocks always-on */

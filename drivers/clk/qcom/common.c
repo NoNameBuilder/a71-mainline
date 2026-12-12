@@ -169,7 +169,7 @@ static int _qcom_cc_register_board_clk(struct device *dev, const char *path,
 	if (!node) {
 		fixed = devm_kzalloc(dev, sizeof(*fixed), GFP_KERNEL);
 		if (!fixed)
-			return -EINVAL;
+			return -ENOMEM;
 
 		fixed->fixed_rate = rate;
 		fixed->hw.init = &init_data;
@@ -186,7 +186,7 @@ static int _qcom_cc_register_board_clk(struct device *dev, const char *path,
 	if (add_factor) {
 		factor = devm_kzalloc(dev, sizeof(*factor), GFP_KERNEL);
 		if (!factor)
-			return -EINVAL;
+			return -ENOMEM;
 
 		factor->mult = factor->div = 1;
 		factor->hw.init = &init_data;
@@ -371,6 +371,8 @@ int qcom_cc_really_probe(struct device *dev,
 	if (ret)
 		goto put_rpm;
 
+	dev_info(dev, "pre-register\n"); /* hang breadcrumb (DJ) */
+
 	if (desc->gdscs && desc->num_gdscs) {
 		scd = devm_kzalloc(dev, sizeof(*scd), GFP_KERNEL);
 		if (!scd) {
@@ -384,6 +386,7 @@ int qcom_cc_really_probe(struct device *dev,
 		ret = gdsc_register(scd, &reset->rcdev, regmap);
 		if (ret)
 			goto put_rpm;
+		dev_info(dev, "gdsc register done\n"); /* hang breadcrumb (ER) */
 		ret = devm_add_action_or_reset(dev, qcom_cc_gdsc_unregister,
 					       scd);
 		if (ret)
@@ -405,6 +408,7 @@ int qcom_cc_really_probe(struct device *dev,
 
 	qcom_cc_drop_protected(dev, cc);
 
+	dev_info(dev, "clk register begin\n"); /* hang breadcrumb (CZ) */
 	for (i = 0; i < num_clk_hws; i++) {
 		ret = devm_clk_hw_register(dev, clk_hws[i]);
 		if (ret)
@@ -420,6 +424,7 @@ int qcom_cc_really_probe(struct device *dev,
 			goto put_rpm;
 	}
 
+	dev_info(dev, "clk register done\n"); /* hang breadcrumb (CZ) */
 	ret = devm_of_clk_add_hw_provider(dev, qcom_cc_clk_hw_get, cc);
 	if (ret)
 		goto put_rpm;
@@ -454,7 +459,7 @@ int qcom_cc_probe_by_index(struct platform_device *pdev, int index,
 
 	base = devm_platform_ioremap_resource(pdev, index);
 	if (IS_ERR(base))
-		return -ENOMEM;
+		return PTR_ERR(base);
 
 	regmap = devm_regmap_init_mmio(&pdev->dev, base, desc->config);
 	if (IS_ERR(regmap))

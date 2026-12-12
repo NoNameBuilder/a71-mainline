@@ -24,7 +24,11 @@ allOf:
 
 properties:
   compatible:
-    const: qcom,cmd-db
+    oneOf:
+      - const: qcom,cmd-db
+      - items:
+          - const: qcom,sm7150-cmd-db
+          - const: qcom,cmd-db
 
 required:
   - reg

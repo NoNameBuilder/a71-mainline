@@ -93,9 +93,9 @@ int msm_fbdev_driver_fbdev_probe(struct drm_fb_helper *helper,
 {
 	struct drm_device *dev = helper->dev;
 	struct msm_drm_private *priv = dev->dev_private;
+	struct fb_info *fbi = helper->info;
 	struct drm_framebuffer *fb = NULL;
 	struct drm_gem_object *bo;
-	struct fb_info *fbi = NULL;
 	uint64_t paddr;
 	uint32_t format;
 	int ret, pitch;
@@ -116,6 +116,7 @@ int msm_fbdev_driver_fbdev_probe(struct drm_fb_helper *helper,
 	}
 
 	bo = msm_framebuffer_bo(fb, 0);
+	dev_info(dev->dev, "fbdev bo alloc done, pin begin\n"); /* hang breadcrumb (EK) */
 
 	/*
 	 * NOTE: if we can be guaranteed to be able to map buffer
@@ -123,15 +124,9 @@ int msm_fbdev_driver_fbdev_probe(struct drm_fb_helper *helper,
 	 * buffer now:
 	 */
 	ret = msm_gem_get_and_pin_iova(bo, priv->kms->vm, &paddr);
+	dev_info(dev->dev, "fbdev pin done ret=%d\n", ret); /* hang breadcrumb (EK) */
 	if (ret) {
 		DRM_DEV_ERROR(dev->dev, "failed to get buffer obj iova: %d\n", ret);
-		goto fail;
-	}
-
-	fbi = drm_fb_helper_alloc_info(helper);
-	if (IS_ERR(fbi)) {
-		DRM_DEV_ERROR(dev->dev, "failed to allocate fb info\n");
-		ret = PTR_ERR(fbi);
 		goto fail;
 	}
 

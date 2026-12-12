@@ -236,6 +236,8 @@ int venus_boot(struct venus_core *core)
 		fwpath = core->res->fwname;
 
 	ret = venus_load_fw(core, fwpath, &mem_phys, &mem_size);
+	if (ret == -ENOENT)
+		return -EPROBE_DEFER;
 	if (ret) {
 		dev_err(dev, "fail to load video firmware\n");
 		return -EINVAL;

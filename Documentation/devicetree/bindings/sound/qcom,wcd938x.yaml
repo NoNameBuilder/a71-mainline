@@ -35,6 +35,8 @@ properties:
 
 required:
   - compatible
+  # wcd938x has 4 mic biases (wcd938x.c max_bias=4); wcd937x has 3.
+  - qcom,micbias4-microvolt
 
 unevaluatedProperties: false
 

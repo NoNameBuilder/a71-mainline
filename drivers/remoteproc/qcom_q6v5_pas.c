@@ -248,14 +248,13 @@ static int qcom_pas_load(struct rproc *rproc, const struct firmware *fw)
 		ret = qcom_mdt_load_no_init(pas->dev, pas->dtb_firmware, pas->dtb_firmware_name,
 					    pas->dtb_mem_region, pas->dtb_mem_phys,
 					    pas->dtb_mem_size, &pas->dtb_mem_reloc);
-		if (ret)
-			goto release_dtb_metadata;
+		if (ret) {
+			qcom_scm_pas_metadata_release(&pas->dtb_pas_metadata);
+			goto release_dtb_firmware;
+		}
 	}
 
 	return 0;
-
-release_dtb_metadata:
-	qcom_scm_pas_metadata_release(&pas->dtb_pas_metadata);
 
 release_dtb_firmware:
 	release_firmware(pas->dtb_firmware);
@@ -272,6 +271,7 @@ static int qcom_pas_start(struct rproc *rproc)
 	if (ret)
 		return ret;
 
+	dev_info(pas->dev, "powering proxy domains\n"); /* hang breadcrumb (ES) */
 	ret = qcom_pas_pds_enable(pas, pas->proxy_pds, pas->proxy_pd_count);
 	if (ret < 0)
 		goto disable_irqs;
@@ -305,6 +305,7 @@ static int qcom_pas_start(struct rproc *rproc)
 		}
 	}
 
+	dev_info(pas->dev, "initializing PAS\n"); /* hang breadcrumb (ES) */
 	ret = qcom_mdt_pas_init(pas->dev, pas->firmware, rproc->firmware, pas->pas_id,
 				pas->mem_phys, &pas->pas_metadata);
 	if (ret)
@@ -318,6 +319,7 @@ static int qcom_pas_start(struct rproc *rproc)
 
 	qcom_pil_info_store(pas->info_name, pas->mem_phys, pas->mem_size);
 
+	dev_info(pas->dev, "authenticating\n"); /* hang breadcrumb (ES) */
 	ret = qcom_scm_pas_auth_and_reset(pas->pas_id);
 	if (ret) {
 		dev_err(pas->dev,
@@ -688,6 +690,7 @@ static int qcom_pas_probe(struct platform_device *pdev)
 	desc = of_device_get_match_data(&pdev->dev);
 	if (!desc)
 		return -EINVAL;
+	dev_info(&pdev->dev, "pas probe entry\n"); /* hang breadcrumb (DG) */
 
 	if (!qcom_scm_is_available())
 		return -EPROBE_DEFER;
@@ -768,6 +771,7 @@ static int qcom_pas_probe(struct platform_device *pdev)
 			     desc->load_state, qcom_pas_handover);
 	if (ret)
 		goto detach_proxy_pds;
+	dev_info(&pdev->dev, "pas q6v5_init done, adding subdevs\n"); /* hang breadcrumb (DG) */
 
 	qcom_add_glink_subdev(rproc, &pas->glink_subdev, desc->ssr_name);
 	qcom_add_smd_subdev(rproc, &pas->smd_subdev);
@@ -1502,7 +1506,10 @@ static const struct of_device_id qcom_pas_of_match[] = {
 	{ .compatible = "qcom,sm6375-adsp-pas", .data = &sm6350_adsp_resource},
 	{ .compatible = "qcom,sm6375-cdsp-pas", .data = &sm8150_cdsp_resource},
 	{ .compatible = "qcom,sm6375-mpss-pas", .data = &sm6375_mpss_resource},
+	{ .compatible = "qcom,sm7150-adsp-pas", .data = &sm8250_adsp_resource},
 	{ .compatible = "qcom,sm8150-adsp-pas", .data = &sm8150_adsp_resource},
+	{ .compatible = "qcom,sm7150-cdsp-pas", .data = &sm8150_cdsp_resource},
+	{ .compatible = "qcom,sm7150-mpss-pas", .data = &mpss_resource_init },
 	{ .compatible = "qcom,sm8150-cdsp-pas", .data = &sm8150_cdsp_resource},
 	{ .compatible = "qcom,sm8150-mpss-pas", .data = &mpss_resource_init},
 	{ .compatible = "qcom,sm8150-slpi-pas", .data = &sdm845_slpi_resource_init},

@@ -92,6 +92,18 @@ config LEDS_QCOM_FLASH
 
 	  This driver can be built as a module, it will be called "leds-qcom-flash".
 
+config LEDS_S2MU107_FLASH
+	tristate "LED support for Samsung S2MU107 flash LED"
+	depends on I2C && OF
+	depends on GPIOLIB
+	help
+	  This option enables support for the flash LED controller in the
+	  Samsung S2MU107. It has one channel programmable to support flash
+	  and torch modes, fired through GPIOs.
+
+	  This driver can be built as a module, it will be called
+	  "leds-s2mu107".
+
 config LEDS_RT4505
 	tristate "LED support for RT4505 flashlight controller"
 	depends on I2C && OF

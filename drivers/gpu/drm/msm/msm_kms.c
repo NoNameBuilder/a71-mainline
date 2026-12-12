@@ -292,11 +292,14 @@ int msm_drm_kms_init(struct device *dev, const struct drm_driver *drv)
 	ddev->mode_config.helper_private = &mode_config_helper_funcs;
 
 	kms->dev = ddev;
+	dev_info(dev, "kms hw init begin\n"); /* hang breadcrumb (DV) */
 	ret = kms->funcs->hw_init(kms);
 	if (ret) {
 		DRM_DEV_ERROR(dev, "kms hw init failed: %d\n", ret);
 		goto err_msm_uninit;
 	}
+
+	dev_info(dev, "kms hw init done\n"); /* hang breadcrumb (DV) */
 
 	drm_helper_move_panel_connectors_to_head(ddev);
 
@@ -384,5 +387,6 @@ void msm_drm_kms_post_init(struct device *dev)
 	struct drm_device *ddev = priv->dev;
 
 	drm_kms_helper_poll_init(ddev);
+	dev_info(dev, "drm client setup begin\n"); /* hang breadcrumb (DV) */
 	drm_client_setup(ddev, NULL);
 }

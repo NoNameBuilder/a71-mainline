@@ -68,6 +68,7 @@ static int qcom_pmic_typec_probe(struct platform_device *pdev)
 
 	ret = qcom_pmic_typec_port_probe(pdev, tcpm,
 					 res->port_res, regmap, base);
+	dev_info(dev, "typec port_probe done ret=%d\n", ret); /* hang breadcrumb (EI) */
 	if (ret)
 		return ret;
 
@@ -78,6 +79,7 @@ static int qcom_pmic_typec_probe(struct platform_device *pdev)
 
 		ret = qcom_pmic_typec_pdphy_probe(pdev, tcpm,
 						  res->pdphy_res, regmap, base);
+		dev_info(dev, "typec pdphy_probe done ret=%d\n", ret); /* hang breadcrumb (EI) */
 		if (ret)
 			return ret;
 	} else {
@@ -99,16 +101,19 @@ static int qcom_pmic_typec_probe(struct platform_device *pdev)
 	}
 
 	tcpm->tcpm_port = tcpm_register_port(tcpm->dev, &tcpm->tcpc);
+	dev_info(dev, "typec tcpm_register_port done\n"); /* hang breadcrumb (EI) */
 	if (IS_ERR(tcpm->tcpm_port)) {
 		ret = PTR_ERR(tcpm->tcpm_port);
 		goto fwnode_remove;
 	}
 
 	ret = tcpm->port_start(tcpm, tcpm->tcpm_port);
+	dev_info(dev, "typec port_start done ret=%d\n", ret); /* hang breadcrumb (EI) */
 	if (ret)
 		goto port_unregister;
 
 	ret = tcpm->pdphy_start(tcpm, tcpm->tcpm_port);
+	dev_info(dev, "typec pdphy_start done ret=%d\n", ret); /* hang breadcrumb (EI) */
 	if (ret)
 		goto port_stop;
 

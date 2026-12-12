@@ -550,6 +550,7 @@ static int qcom_smp2p_probe(struct platform_device *pdev)
 	INIT_LIST_HEAD(&smp2p->outbound);
 
 	platform_set_drvdata(pdev, smp2p);
+	dev_info(&pdev->dev, "smp2p probe entry\n"); /* hang breadcrumb (DG) */
 
 	key = "qcom,smem";
 	ret = of_property_read_u32_array(pdev->dev.of_node, key,
@@ -588,6 +589,7 @@ static int qcom_smp2p_probe(struct platform_device *pdev)
 	ret = qcom_smp2p_alloc_outbound_item(smp2p);
 	if (ret < 0)
 		goto release_mbox;
+	dev_info(smp2p->dev, "smp2p outbound smem alloc done\n"); /* hang breadcrumb (DG) */
 
 	for_each_available_child_of_node_scoped(pdev->dev.of_node, node) {
 		entry = devm_kzalloc(&pdev->dev, sizeof(*entry), GFP_KERNEL);

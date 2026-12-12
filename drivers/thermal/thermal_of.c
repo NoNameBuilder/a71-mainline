@@ -145,7 +145,7 @@ static struct device_node *of_thermal_zone_find(struct device_node *sensor, int 
 						   "#thermal-sensor-cells");
 		if (count <= 0) {
 			pr_err("%pOFn: missing thermal sensor\n", child);
-			return ERR_PTR(-EINVAL);
+			continue;
 		}
 
 		for (i = 0; i < count; i++) {
@@ -280,10 +280,10 @@ static bool thermal_of_cm_lookup(struct device_node *cm_np,
 				 struct cooling_spec *c)
 {
 	for_each_child_of_node_scoped(cm_np, child) {
-		struct device_node *tr_np;
 		int count, i;
 
-		tr_np = of_parse_phandle(child, "trip", 0);
+		struct device_node *tr_np __free(device_node) =
+			of_parse_phandle(child, "trip", 0);
 		if (tr_np != trip->priv)
 			continue;
 
@@ -424,6 +424,7 @@ static struct thermal_zone_device *thermal_of_zone_register(struct device_node *
 	of_node_put(np);
 	kfree(trips);
 
+	pr_info("thermal: enable zone '%s' id=%d\n", tz->type, tz->id); /* hang breadcrumb (DX) */
 	ret = thermal_zone_device_enable(tz);
 	if (ret) {
 		pr_err("Failed to enabled thermal zone '%s', id=%d: %d\n",

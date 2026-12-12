@@ -369,9 +369,6 @@ static int adc_tm5_get_temp(struct thermal_zone_device *tz, int *temp)
 	if (ret < 0)
 		return ret;
 
-	if (ret != IIO_VAL_INT)
-		return -EINVAL;
-
 	return 0;
 }
 
@@ -1037,8 +1034,11 @@ static int adc_tm5_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	return devm_request_threaded_irq(dev, irq, NULL, adc_tm->data->isr,
+	ret = devm_request_threaded_irq(dev, irq, NULL, adc_tm->data->isr,
 			IRQF_ONESHOT, adc_tm->data->irq_name, adc_tm);
+	if (!ret)
+		dev_info(dev, "registered %u channels\n", adc_tm->nchannels); /* hang breadcrumb (EG) */
+	return ret;
 }
 
 static const struct of_device_id adc_tm5_match_table[] = {

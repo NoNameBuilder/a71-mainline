@@ -3394,7 +3394,7 @@ static const struct llcc_slice_config x1e80100_data[] = {
 static const struct llcc_edac_reg_offset llcc_v1_edac_reg_offset = {
 	.trp_ecc_error_status0 = 0x20344,
 	.trp_ecc_error_status1 = 0x20348,
-	.trp_ecc_sb_err_syn0 = 0x2304c,
+	.trp_ecc_sb_err_syn0 = 0x2034c,
 	.trp_ecc_db_err_syn0 = 0x20370,
 	.trp_ecc_error_cntr_clear = 0x20440,
 	.trp_interrupt_0_status = 0x20480,
@@ -4436,6 +4436,7 @@ static int qcom_llcc_probe(struct platform_device *pdev)
 	if (!IS_ERR(drv_data))
 		return -EBUSY;
 
+	dev_info(dev, "llcc: probe entry\n"); /* hang breadcrumb (EH) */
 	drv_data = devm_kzalloc(dev, sizeof(*drv_data), GFP_KERNEL);
 	if (!drv_data) {
 		ret = -ENOMEM;
@@ -4508,6 +4509,7 @@ static int qcom_llcc_probe(struct platform_device *pdev)
 		goto err;
 
 	drv_data->version = version;
+	dev_info(dev, "llcc: banks=%u version=%#x\n", num_banks, version); /* hang breadcrumb (EH) */
 
 	/* Applicable only when drv_data->version >= 4.1 */
 	if (drv_data->version >= LLCC_VERSION_4_1_0_0) {
@@ -4545,6 +4547,7 @@ static int qcom_llcc_probe(struct platform_device *pdev)
 	ret = qcom_llcc_cfg_program(pdev, cfg);
 	if (ret)
 		goto err;
+	dev_info(dev, "llcc: cfg_program done\n"); /* hang breadcrumb (EH) */
 
 	drv_data->ecc_irq = platform_get_irq_optional(pdev, 0);
 

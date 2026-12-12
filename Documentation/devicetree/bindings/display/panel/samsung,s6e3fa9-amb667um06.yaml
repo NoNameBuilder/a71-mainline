@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/display/panel/samsung,s6e3fa9-amb667um06.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung S6E3FA9 AMB667UM06/AMS667UK01 1080x2400 MIPI-DSI Panel
+
+maintainers:
+  - Samsung Galaxy A71 mainline port
+
+description:
+  The Samsung S6E3FA9 AMB667UM06 is a 6.7 inch 1080x2400 MIPI-DSI
+  CMD mode AMOLED panel, used in the Samsung Galaxy A71 (SM-A715F).
+  The AMS667UK01 is the board-rev r02/r03 variant of the same panel,
+  selected by its own compatible; the init sequence, link rate
+  (1.2 Gbps fixed, no FFC), and backlight range (365) differ.
+
+allOf:
+  - $ref: panel-common.yaml#
+
+properties:
+  compatible:
+    enum:
+      - samsung,s6e3fa9-amb667um06
+      - samsung,s6e3fa9-ams667uk01
+
+  reg:
+    maxItems: 1
+
+  vddi-supply:
+    description: Panel VDDI (OCTA) source voltage rail
+
+  vddr-supply:
+    description: Panel VDDR source voltage rail
+
+  reset-gpios: true
+  port: true
+
+required:
+  - compatible
+  - reg
+  - vddi-supply
+  - vddr-supply
+  - reset-gpios
+  - port
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    dsi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        panel@0 {
+            compatible = "samsung,s6e3fa9-amb667um06";
+            reg = <0>;
+
+            vddi-supply = <&panel_vddi>;
+            vddr-supply = <&panel_vddr>;
+
+            reset-gpios = <&tlmm 11 GPIO_ACTIVE_HIGH>;
+
+            port {
+                panel_in: endpoint {
+                    remote-endpoint = <&mdss_dsi0_out>;
+                };
+            };
+        };
+    };
+
+...

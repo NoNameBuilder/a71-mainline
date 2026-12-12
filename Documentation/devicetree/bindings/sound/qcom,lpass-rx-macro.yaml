@@ -18,6 +18,7 @@ properties:
           - qcom,sm8450-lpass-rx-macro
           - qcom,sm8550-lpass-rx-macro
           - qcom,sc8280xp-lpass-rx-macro
+          - qcom,sm7150-lpass-rx-macro
       - items:
           - enum:
               - qcom,sm8650-lpass-rx-macro
@@ -85,6 +86,7 @@ allOf:
         compatible:
           enum:
             - qcom,sc8280xp-lpass-rx-macro
+            - qcom,sm7150-lpass-rx-macro
             - qcom,sm8250-lpass-rx-macro
             - qcom,sm8450-lpass-rx-macro
     then:

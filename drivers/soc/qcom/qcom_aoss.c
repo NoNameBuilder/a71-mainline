@@ -355,7 +355,7 @@ static int qmp_cdev_set_cur_state(struct thermal_cooling_device *cdev,
 	/* Normalize state */
 	cdev_state = !!state;
 
-	if (qmp_cdev->state == state)
+	if (qmp_cdev->state == cdev_state)
 		return 0;
 
 	ret = qmp_send(qmp_cdev->qmp, "{class: volt_flr, event:zero_temp, res:%s, value:%s}",
@@ -595,7 +595,8 @@ static int qmp_probe(struct platform_device *pdev)
 	qmp->mbox_client.knows_txdone = true;
 	qmp->mbox_chan = mbox_request_channel(&qmp->mbox_client, 0);
 	if (IS_ERR(qmp->mbox_chan)) {
-		dev_err(&pdev->dev, "failed to acquire ipc mailbox\n");
+		if (PTR_ERR(qmp->mbox_chan) != -EPROBE_DEFER)
+			dev_err(&pdev->dev, "failed to acquire ipc mailbox\n");
 		return PTR_ERR(qmp->mbox_chan);
 	}
 
@@ -620,6 +621,7 @@ static int qmp_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "failed to register aoss cooling devices\n");
 
 	platform_set_drvdata(pdev, qmp);
+	dev_info(&pdev->dev, "QMP channel open\n"); /* hang breadcrumb (EV) */
 
 	qmp_debugfs_create(qmp);
 
@@ -650,6 +652,7 @@ static const struct of_device_id qmp_dt_match[] = {
 	{ .compatible = "qcom,sc7180-aoss-qmp", },
 	{ .compatible = "qcom,sc7280-aoss-qmp", },
 	{ .compatible = "qcom,sdm845-aoss-qmp", },
+	{ .compatible = "qcom,sm7150-aoss-qmp", },
 	{ .compatible = "qcom,sm8150-aoss-qmp", },
 	{ .compatible = "qcom,sm8250-aoss-qmp", },
 	{ .compatible = "qcom,sm8350-aoss-qmp", },

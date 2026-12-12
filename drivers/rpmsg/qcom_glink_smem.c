@@ -103,6 +103,13 @@ static void glink_smem_rx_peek(struct qcom_glink_pipe *np,
 	if (tail >= pipe->native.length)
 		tail -= pipe->native.length;
 
+	/*
+	 * Order the availability (head) read in glink_smem_rx_avail()
+	 * against the FIFO payload read below, so APPS never consumes
+	 * stale data the remote has not yet published.
+	 */
+	rmb();
+
 	len = min_t(size_t, count, pipe->native.length - tail);
 	if (len)
 		memcpy_fromio(data, pipe->fifo + tail, len);
@@ -334,6 +341,9 @@ struct qcom_glink_smem *qcom_glink_smem_register(struct device *parent,
 
 	*rx_pipe->tail = 0;
 	*tx_pipe->head = 0;
+	dev_info(dev, "glink smem edge pid=%u tx_tail=%u rx_head=%u tx_len=%zu\n",
+		 remote_pid, le32_to_cpu(*tx_pipe->tail),
+		 le32_to_cpu(*rx_pipe->head), tx_pipe->native.length); /* hang breadcrumb (EU) */
 
 	glink = qcom_glink_native_probe(dev,
 					GLINK_FEATURE_INTENT_REUSE,

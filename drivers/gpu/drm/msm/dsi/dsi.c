@@ -131,7 +131,8 @@ static int dsi_bind(struct device *dev, struct device *master, void *data)
 		ext_bridge = devm_drm_of_get_bridge(&msm_dsi->pdev->dev,
 						    msm_dsi->pdev->dev.of_node, 1, 0);
 		if (IS_ERR(ext_bridge))
-			return PTR_ERR(ext_bridge);
+			return dev_err_probe(&msm_dsi->pdev->dev, PTR_ERR(ext_bridge),
+					     "failed to get bridge\n");
 
 		msm_dsi->next_bridge = ext_bridge;
 	}
@@ -198,6 +199,7 @@ static const struct of_device_id dt_match[] = {
 	{ .compatible = "qcom,dsi-ctrl-6g-qcm2290" },
 	{}
 };
+MODULE_DEVICE_TABLE(of, dt_match);
 
 static const struct dev_pm_ops dsi_pm_ops = {
 	SET_RUNTIME_PM_OPS(msm_dsi_runtime_suspend, msm_dsi_runtime_resume, NULL)

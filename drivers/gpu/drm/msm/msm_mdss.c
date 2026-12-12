@@ -92,7 +92,6 @@ static void msm_mdss_irq(struct irq_desc *desc)
 		if (rc < 0) {
 			dev_err(msm_mdss->dev, "handle irq fail: irq=%lu rc=%d\n",
 				  hwirq, rc);
-			break;
 		}
 
 		interrupts &= ~(1 << hwirq);
@@ -229,7 +228,7 @@ static void msm_mdss_setup_ubwc_dec_50(struct msm_mdss *msm_mdss)
 {
 	const struct qcom_ubwc_cfg_data *data = msm_mdss->mdss_data;
 	u32 value = MDSS_UBWC_STATIC_UBWC_SWIZZLE(data->ubwc_swizzle) |
-		    MDSS_UBWC_STATIC_HIGHEST_BANK_BIT(data->highest_bank_bit);
+		    MDSS_UBWC_STATIC_HIGHEST_BANK_BIT(data->highest_bank_bit - 13);
 
 	if (data->ubwc_bank_spread)
 		value |= MDSS_UBWC_STATIC_UBWC_BANK_SPREAD;
@@ -504,6 +503,8 @@ static int mdss_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	int ret;
 
+	/* hang breadcrumb (Lane CA): revert after diagnosis */
+	dev_info(dev, "mdss probe start\n");
 	mdss = msm_mdss_init(pdev, is_mdp5);
 	if (IS_ERR(mdss))
 		return PTR_ERR(mdss);
@@ -522,6 +523,7 @@ static int mdss_probe(struct platform_device *pdev)
 		msm_mdss_destroy(mdss);
 		return ret;
 	}
+	dev_info(dev, "mdss populate done\n"); /* hang breadcrumb (CA) */
 
 	return 0;
 }

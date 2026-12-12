@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/power/supply/samsung,s2mu106-fuelgauge.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung S2MU106 Fuel Gauge
+
+maintainers:
+  - Sam Protsenko <semen.protsenko@linaro.org>
+
+description: |
+  The Samsung S2MU106 is a fuel gauge IC used in Samsung Galaxy A71 (SM-A715F)
+  and other devices. It communicates over I2C.
+
+properties:
+  compatible:
+    enum:
+      - samsung,s2mu106-fuelgauge
+  reg:
+    maxItems: 1
+    description: I2C slave address (typically 0x3b)
+  interrupts:
+    maxItems: 1
+    description: Interrupt line from fuel gauge (IRQ_TYPE_EDGE_BOTH)
+  interrupt-parent: true
+  wakeup-source: true
+  pinctrl-names: true
+  pinctrl-0: true
+
+  fuelgauge,fuel_alert_soc:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Fuel alert SOC threshold percentage
+  fuelgauge,fuel_alert_vol:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Fuel alert voltage threshold in mV
+  fuelgauge,low_temp_limit:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Low temperature limit in 0.1 deg C
+  fuelgauge,capacity_max:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Maximum battery capacity in 0.1%
+  fuelgauge,capacity_max_margin:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Capacity max margin in 0.1%
+  fuelgauge,capacity_min:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Minimum battery capacity in 0.1%
+  fuelgauge,capacity_calculation_type:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Capacity calculation type bitfield
+  fuelgauge,capacity_full:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Full battery capacity in 0.1%
+  fuelgauge,low_voltage_limit:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Low voltage limit in mV
+  fuelgauge,low_voltage_limit_lowtemp:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Low voltage limit at low temperature in mV
+
+  battery,battery_data:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    description: Battery aging/profile data table (variable length)
+
+  vdd-supply:
+    description: DVDD supply regulator
+  avdd-supply:
+    description: AVDD supply regulator
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - interrupt-parent
+
+additionalProperties: false
+
+examples:
+  - |
+    fuelgauge@3b {
+        compatible = "samsung,s2mu106-fuelgauge";
+        reg = <0x3b>;
+        interrupt-parent = <&tlmm>;
+        interrupts = <104 IRQ_TYPE_EDGE_BOTH>;
+        wakeup-source;
+        fuelgauge,fuel_alert_soc = <0x1>;
+        fuelgauge,capacity_max = <0x3de>;
+        fuelgauge,capacity_full = <0xbb8>;
+    }

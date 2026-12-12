@@ -580,6 +580,7 @@ static const struct of_device_id dsi_phy_dt_match[] = {
 #endif
 	{}
 };
+MODULE_DEVICE_TABLE(of, dsi_phy_dt_match);
 
 /*
  * Currently, we only support one SoC for each PHY type. When we have multiple
@@ -611,6 +612,8 @@ static int dsi_phy_driver_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	u32 phy_type;
 	int ret;
+
+	dev_info(dev, "dsi_phy probe entry\n"); /* hang breadcrumb (EL) */
 
 	phy = devm_kzalloc(dev, sizeof(*phy), GFP_KERNEL);
 	if (!phy)
@@ -674,7 +677,7 @@ static int dsi_phy_driver_probe(struct platform_device *pdev)
 					    phy->cfg->regulator_data,
 					    &phy->supplies);
 	if (ret)
-		return ret;
+		return dev_err_probe(dev, ret, "failed regulator bulk get\n");
 
 	platform_set_drvdata(pdev, phy);
 
@@ -690,6 +693,7 @@ static int dsi_phy_driver_probe(struct platform_device *pdev)
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "Unable to get iface clk\n");
 
+	dev_info(dev, "dsi_phy: pll_init begin\n"); /* hang breadcrumb (EL) */
 	if (phy->cfg->ops.pll_init) {
 		ret = phy->cfg->ops.pll_init(phy);
 		if (ret)
@@ -703,6 +707,7 @@ static int dsi_phy_driver_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, ret,
 				     "Failed to register clk provider\n");
 
+	dev_info(dev, "dsi_phy probe done\n"); /* hang breadcrumb (EL) */
 	return 0;
 }
 

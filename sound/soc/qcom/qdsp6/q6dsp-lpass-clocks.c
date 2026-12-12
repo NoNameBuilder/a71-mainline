@@ -174,11 +174,13 @@ int q6dsp_clock_dev_probe(struct platform_device *pdev)
 			return ret;
 	}
 
+	dev_set_drvdata(dev, cc);
+
 	ret = devm_of_clk_add_hw_provider(dev, q6dsp_of_clk_hw_get, cc);
 	if (ret)
 		return ret;
 
-	dev_set_drvdata(dev, cc);
+	dev_info(dev, "registered %zu q6dsp clocks\n", desc->num_clks); /* hang breadcrumb (EF) */
 
 	return 0;
 }

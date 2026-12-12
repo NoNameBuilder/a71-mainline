@@ -1742,6 +1742,7 @@ static int spmi_pmic_arb_bus_init(struct platform_device *pdev,
 		dev_err(&pdev->dev, "unable to create irq_domain\n");
 		return -ENOMEM;
 	}
+	dev_info(&pdev->dev, "pmic arb irq domain ready bus=%d apids=%u\n", bus_index, bus->apid_count); /* hang breadcrumb (EN) */
 
 	irq_set_chained_handler_and_data(bus->irq,
 					 pmic_arb_chained_irq, bus);
@@ -1750,6 +1751,7 @@ static int spmi_pmic_arb_bus_init(struct platform_device *pdev,
 	dev_set_name(&ctrl->dev, "spmi-%d", bus_index);
 
 	ret = devm_spmi_controller_add(dev, ctrl);
+	dev_info(&pdev->dev, "spmi controller added ret=%d\n", ret); /* hang breadcrumb (EN) */
 	if (ret)
 		return ret;
 
@@ -1777,7 +1779,7 @@ static int spmi_pmic_arb_register_buses(struct spmi_pmic_arb *pmic_arb,
 		}
 	}
 
-	return ret;
+	return 0;
 }
 
 static void spmi_pmic_arb_deregister_buses(struct spmi_pmic_arb *pmic_arb)

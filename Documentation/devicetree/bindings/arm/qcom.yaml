@@ -964,6 +964,7 @@ properties:
       - items:
           - enum:
               - google,sunfish
+              - samsung,a71
           - const: qcom,sm7150
 
       - items:
@@ -1187,6 +1188,7 @@ allOf:
               - qcom,sm6125
               - qcom,sm6350
               - qcom,sm7125
+              - qcom,sm7150
               - qcom,sm7225
               - qcom,sm8150
               - qcom,sm8250
