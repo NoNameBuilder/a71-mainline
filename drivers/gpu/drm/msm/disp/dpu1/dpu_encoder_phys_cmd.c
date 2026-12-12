@@ -504,6 +504,18 @@ static void dpu_encoder_phys_cmd_enable(struct dpu_encoder_phys *phys_enc)
 	}
 
 	dpu_encoder_phys_cmd_enable_helper(phys_enc);
+
+	/*
+	 * The bootloader leaves pingpong autorefresh fetching its splash
+	 * framebuffer. Under the kernel SMMU domain that fetch faults
+	 * (cb10, splash iova) throughout panel enable, truncating pixel
+	 * DMA on the shared DSI link while FFC/self-mask/display-on DCS
+	 * transfers are in flight. Encoder enable runs before panel
+	 * .enable, so stop autorefresh here; the disable sequence
+	 * restores external TE and prepare_for_kickoff keeps it off.
+	 */
+	dpu_encoder_phys_cmd_enable_te(phys_enc);
+
 	phys_enc->enable_state = DPU_ENC_ENABLED;
 }
 
