@@ -285,14 +285,6 @@ static int s6e3fa9_panel_get_modes(struct drm_panel *panel,
 
 static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl);
 
-static irqreturn_t s6e3fa9_te_irq(int irq, void *data)
-{
-	struct s6e3fa9_panel *ctx = data;
-
-	complete_all(&ctx->esd_te_gate);
-	return IRQ_HANDLED;
-}
-
 /* DS 60ms TE gate, masked steady-state */
 static int s6e3fa9_esd_check_te(struct s6e3fa9_panel *ctx)
 {
@@ -1390,24 +1382,7 @@ static int s6e3fa9_panel_probe(struct mipi_dsi_device *dsi)
 				     "Failed to get reset-gpios\n");
 	dev_info(dev, "DI panel reset gpio get done\n"); /* hang breadcrumb (DI) */
 
-	ctx->te_irq = -1;
-	/* legacy gpio API on purpose: TLMM10 stays mdp_vsync */
-	{
-		int te_gpio = of_get_named_gpio(dev->of_node, "te-gpios", 0);
-
-		if (gpio_is_valid(te_gpio)) {
-			ctx->te_irq = gpio_to_irq(te_gpio);
-			init_completion(&ctx->esd_te_gate);
-			ret = devm_request_irq(dev, ctx->te_irq, s6e3fa9_te_irq,
-					       IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
-					       "s6e3fa9-te", ctx);
-			if (ret) {
-				dev_warn(dev, "TE irq request failed %d, ESD off\n", ret);
-				ctx->te_irq = -1;
-			} else
-				disable_irq(ctx->te_irq); /* masked steady-state */
-		}
-	}
+	ctx->te_irq = -1; /* no TE irq: requesting it re-muxes TLMM10 to gpio, kills DPU TE */
 
 	ctx->dsi = dsi;
 	INIT_DELAYED_WORK(&ctx->display_on_work,

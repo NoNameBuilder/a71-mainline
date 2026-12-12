@@ -1244,6 +1244,7 @@ static struct platform_driver qcom_venus_driver = {
 	.driver = {
 		.name = "qcom-venus",
 		.of_match_table = venus_dt_match,
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.pm = &venus_pm_ops,
 	},
 	.shutdown = venus_core_shutdown,

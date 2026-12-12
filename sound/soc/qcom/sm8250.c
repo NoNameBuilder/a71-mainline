@@ -206,6 +206,7 @@ static struct platform_driver snd_sm8250_driver = {
 	.driver = {
 		.name = "snd-sm8250",
 		.of_match_table = snd_sm8250_dt_match,
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 };
 module_platform_driver(snd_sm8250_driver);

@@ -1780,6 +1780,7 @@ static struct platform_driver qcom_swrm_driver = {
 	.driver = {
 		.name	= "qcom-soundwire",
 		.of_match_table = qcom_swrm_of_match,
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.pm = &swrm_dev_pm_ops,
 	}
 };

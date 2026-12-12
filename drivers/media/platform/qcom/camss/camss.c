@@ -4791,6 +4791,7 @@ static struct platform_driver qcom_camss_driver = {
 	.driver = {
 		.name = "qcom-camss",
 		.of_match_table = camss_dt_match,
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.pm = &camss_pm_ops,
 	},
 };
