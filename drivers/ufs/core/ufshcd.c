@@ -10861,6 +10861,8 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 
 	dev_info(dev, "UFS seg: post-hba_init, device_reset next\n"); /* hang breadcrumb (CC) */
 	/* Reset the attached device */
+	/* Reset controller to power on reset (POR) state */
+	ufshcd_vops_full_reset(hba);
 	ufshcd_device_reset(hba);
 	dev_info(dev, "UFS seg: device_reset done, hba_enable next\n"); /* hang breadcrumb (CX) */
 

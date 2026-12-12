@@ -1159,8 +1159,11 @@
 		qcom,pmic-id = "c";
 
 		pm6150l_l3: ldo3 {
-			regulator-min-microvolt = <1144000>;
-			regulator-max-microvolt = <1256000>;
+			/* UFS refclk rail: downstream forces 1.20V; stock
+			 * DT range let RPMH settle 1.144V. Pin to 1.20V
+			 * single-value like other proven rails. */
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
@@ -1914,6 +1917,13 @@
 	pinctrl-1 = <&sdc2_sleep>;
 	vmmc-supply = <&pm6150l_l9>;
 	vqmmc-supply = <&pm6150l_l6>;
+	/* ponytail: falsifier for ADMA -5 at CMD11 1.8V switch
+	 * (pstore_d2ec). Lane ranking: ADMA fetch > silent vqmmc
+	 * skip > 1.8V electrical. no-1-8-v enumerates at 3.3V only:
+	 * success proves 1.8V causal; same ADMA error at 3.3V
+	 * (Host ctl2=0) proves voltage innocent. Restore if 1.8V
+	 * proven good after ADMA fix. */
+	no-1-8-v;
 	/* The final A71 overlay revision moves card detect to TLMM GPIO 88. */
 	cd-gpios = <&tlmm 88 GPIO_ACTIVE_HIGH>;
 	status = "okay";

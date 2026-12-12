@@ -410,7 +410,11 @@ static void dpu_encoder_phys_cmd_tearcheck_config(
 	 * race a wired TE pin and push frames mid-scan. Keep hw_vsync_mode=1:
 	 * DS also runs VSYNC_IN_EN=1 in steady state (via control_te).
 	 */
-	tc_cfg.hw_vsync_mode = 1;
+	/* Downstream starts internal pacing (hw_vsync_mode=0) and
+	 * connects external TE only after first kickoff: connecting
+	 * before panel reset/TE-on paces first frames off stale
+	 * bootloader TE state = coin-flip black boots. */
+	tc_cfg.hw_vsync_mode = 0;
 	tc_cfg.sync_cfg_height = 0xFFF0;
 	tc_cfg.vsync_init_val = mode->vdisplay;
 	tc_cfg.sync_threshold_start = DEFAULT_TEARCHECK_SYNC_THRESH_START;
@@ -515,6 +519,11 @@ static void dpu_encoder_phys_cmd_enable(struct dpu_encoder_phys *phys_enc)
 	 * restores external TE and prepare_for_kickoff keeps it off.
 	 */
 	dpu_encoder_phys_cmd_enable_te(phys_enc);
+
+	/* disable_autorefresh reconnects external TE internally;
+	 * undo it so first kickoff runs on internal counter until
+	 * handle_post_kickoff connects TE after first frame. */
+	_dpu_encoder_phys_cmd_connect_te(phys_enc, false);
 
 	phys_enc->enable_state = DPU_ENC_ENABLED;
 }
