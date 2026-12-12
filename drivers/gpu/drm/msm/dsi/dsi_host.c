@@ -1346,7 +1346,9 @@ static int dsi_cmd_dma_add(struct msm_dsi_host *msm_host,
 	}
 	len = (packet.size + 3) & (~0x3);
 
-	if (len > msm_host->tx_size) {
+	if (len > msm_host->tx_size ||
+	    (mipi_dsi_packet_format_is_long(msg->type) &&
+	     4 + packet.payload_length > msm_host->tx_size)) {
 		pr_err("%s: packet size is too big\n", __func__);
 		return -EINVAL;
 	}
@@ -2217,8 +2219,12 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 	int data_byte, rx_byte, dlen, end;
 	int short_response, diff, pkt_size, ret = 0;
 	char cmd;
-	int rlen = msg->rx_len;
+	int rlen;
 	u8 *buf;
+
+	if (msg->rx_len > SZ_4K - 16)
+		return -EINVAL;
+	rlen = msg->rx_len;
 
 	if (rlen <= 2) {
 		short_response = 1;

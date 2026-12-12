@@ -146,6 +146,7 @@ static int s6e3fa9_panel_prepare(struct drm_panel *panel)
 		return ret;
 	}
 	dev_info(&ctx->dsi->dev, "panel regulators on\n"); /* hang breadcrumb (CT) */
+	ctx->panel_dead = false;
 
 	s6e3fa9_panel_reset(ctx);
 
@@ -167,6 +168,10 @@ static int s6e3fa9_panel_unprepare(struct drm_panel *panel)
 
 	ctx->display_on_pending = false;
 	cancel_delayed_work_sync(&ctx->display_on_work);
+	if (ctx->te_irq >= 0) {
+		disable_irq(ctx->te_irq);
+		synchronize_irq(ctx->te_irq);
+	}
 	dpu_kms_panel_esd_register(NULL, ctx);
 
 	/* Stock off-reset delay (usleep 1000) before reset-low. */
@@ -296,8 +301,8 @@ static int s6e3fa9_esd_check_te(struct s6e3fa9_panel *ctx)
 	if (ctx->te_irq < 0)
 		return 1;
 
-	enable_irq(ctx->te_irq);
 	reinit_completion(&ctx->esd_te_gate);
+	enable_irq(ctx->te_irq);
 	ret = wait_for_completion_timeout(&ctx->esd_te_gate,
 					  msecs_to_jiffies(60));
 	disable_irq(ctx->te_irq);
@@ -1451,6 +1456,10 @@ static void s6e3fa9_panel_remove(struct mipi_dsi_device *dsi)
 
 	ctx->display_on_pending = false;
 	cancel_delayed_work_sync(&ctx->display_on_work);
+	if (ctx->te_irq >= 0) {
+		disable_irq(ctx->te_irq);
+		synchronize_irq(ctx->te_irq);
+	}
 	dpu_kms_panel_esd_register(NULL, ctx);
 
 	ret = mipi_dsi_detach(dsi);
