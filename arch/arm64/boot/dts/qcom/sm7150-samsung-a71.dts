@@ -1926,7 +1926,9 @@
 	pinctrl-names = "default", "sleep";
 	pinctrl-0 = <&qup_spi6_default>;
 	pinctrl-1 = <&qup_spi6_sleep>;
-	status = "okay";
+	/* Disabled: probe hangs in pinctrl_bind_pins (boot EOF 2.596s twice),
+	 * blocks deferred queue before mdss/panel. Re-enable once diagnosed. */
+	status = "disabled";
 
 	etspi-spi@0 {
 		compatible = "egis,et713";
