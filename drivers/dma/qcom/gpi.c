@@ -826,6 +826,7 @@ static irqreturn_t gpi_handle_irq(int irq, void *data)
 	u32 gpii_id = gpii->gpii_id;
 	u32 type, offset;
 	unsigned long flags;
+	unsigned int loops = 0;
 
 	read_lock_irqsave(&gpii->pm_lock, flags);
 
@@ -902,7 +903,11 @@ static irqreturn_t gpi_handle_irq(int irq, void *data)
 
 		offset = GPII_n_CNTXT_TYPE_IRQ_OFFS(gpii->gpii_id);
 		type = gpi_read_reg(gpii, gpii->regs + offset);
-	} while (type);
+		/* ponytail: bound loop. Stuck type bit wedged CPU in
+		 * hardirq (RCU stall/hard lockup, boot hang at deferred
+		 * probe). Ceiling 10 passes, then bail; transfers time
+		 * out cleanly instead. */
+	} while (type && ++loops < 10);
 
 exit_irq:
 	read_unlock_irqrestore(&gpii->pm_lock, flags);
@@ -1080,12 +1085,24 @@ static void gpi_process_events(struct gpii *gpii)
 	union gpi_event *gpi_event;
 	struct gchan *gchan;
 	u32 chid, type;
+	unsigned int count = 0, max_count;
 
 	cntxt_rp = gpi_read_reg(gpii, gpii->ev_ring_rp_lsb_reg);
 	rp = to_virtual(ev_ring, cntxt_rp);
 
+	/* ponytail: bound by ring size. Garbage RP register (wrong
+	 * EE window) spun this tasklet forever holding pm_lock read,
+	 * wedging deferred probe. One ring pass max, then bail. */
+	max_count = ev_ring->len / ev_ring->el_size;
+
 	do {
 		while (rp != ev_ring->rp) {
+			if (++count > max_count) {
+				dev_err_ratelimited(gpii->gpi_dev->dev,
+					"ev ring rp out of sync, bail cntxt_rp=0x%llx\n",
+					(unsigned long long)cntxt_rp);
+				return;
+			}
 			gpi_event = ev_ring->rp;
 			chid = gpi_event->xfer_compl_event.chid;
 			type = gpi_event->xfer_compl_event.type;
@@ -1158,12 +1175,19 @@ static void gpi_mark_stale_events(struct gchan *gchan)
 	struct gpi_ring *ev_ring = &gpii->ev_ring;
 	u32 cntxt_rp, local_rp;
 	void *ev_rp;
+	unsigned int count = 0, max_count;
 
 	cntxt_rp = gpi_read_reg(gpii, gpii->ev_ring_rp_lsb_reg);
+
+	/* ponytail: bound by ring size, same garbage-RP hang as
+	 * gpi_process_events. */
+	max_count = ev_ring->len / ev_ring->el_size;
 
 	ev_rp = ev_ring->rp;
 	local_rp = (u32)to_physical(ev_ring, ev_rp);
 	while (local_rp != cntxt_rp) {
+		if (++count > max_count)
+			break;
 		union gpi_event *gpi_event = ev_rp;
 		u32 chid = gpi_event->xfer_compl_event.chid;
 
