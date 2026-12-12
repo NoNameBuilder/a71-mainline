@@ -41,27 +41,6 @@ static int s2mu106_read_status(struct i2c_client *client, u8 status[])
 	return 0;
 }
 
-static irqreturn_t s2mu106_irq_thread(int irq, void *data)
-{
-	struct s2mu106_usbpd *usbpd = data;
-	u8 status[S2MU106_NUM_INT_STATUS];
-	int ret;
-
-	ret = s2mu106_read_status(usbpd->client, status);
-	if (ret) {
-		dev_err(&usbpd->client->dev,
-			"failed to read INT_STATUS0..5: %d\n", ret);
-		return IRQ_NONE;
-	}
-
-	dev_info(&usbpd->client->dev,
-		 "irq: INT_STATUS0..5 = %02x %02x %02x %02x %02x %02x\n",
-		 status[0], status[1], status[2], status[3], status[4],
-		 status[5]);
-
-	return IRQ_HANDLED;
-}
-
 static int s2mu106_probe(struct i2c_client *client)
 {
 	struct s2mu106_usbpd *usbpd;
@@ -90,20 +69,13 @@ static int s2mu106_probe(struct i2c_client *client)
 		 status[0], status[1], status[2], status[3], status[4],
 		 status[5]);
 
-	if (client->irq > 0) {
-		ret = devm_request_threaded_irq(&client->dev, client->irq,
-						NULL, s2mu106_irq_thread,
-						IRQF_TRIGGER_LOW | IRQF_ONESHOT,
-						"s2mu106-usbpd", usbpd);
-		if (ret) {
-			dev_err(&client->dev,
-				"failed to request irq %d: %d\n",
-				client->irq, ret);
-			return ret;
-		}
-	} else {
-		dev_warn(&client->dev, "no IRQ specified, probe only\n");
-	}
+	/* ponytail: IRQ intentionally not requested. Handler read
+	 * INT_STATUS but never cleared chip pending bits (status4
+	 * 0x30 stuck), level-low line refired forever (~1kHz storm
+	 * at 8.8s, wedged boot before panel probe, flooded ramoops).
+	 * Proper fix needs downstream clear semantics (write-back?);
+	 * until then request no IRQ. Re-add then. */
+	dev_info(&client->dev, "irq not requested (read-only probe)\n");
 
 	dev_info(&client->dev, "probe ok (read-only, no register writes)\n");
 
