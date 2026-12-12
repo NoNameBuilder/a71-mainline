@@ -502,8 +502,21 @@ static int s6sy761_probe(struct i2c_client *client)
 
 	sdata->reset_gpio = devm_gpiod_get_optional(&client->dev, "reset",
 						    GPIOD_OUT_HIGH);
-	if (IS_ERR(sdata->reset_gpio))
-		return PTR_ERR(sdata->reset_gpio);
+	if (IS_ERR(sdata->reset_gpio)) {
+		/* ponytail: A71 TLMM8 is a shared touch-reset/speaker-amp
+		 * (tas2562 sdz) net; ABL overlay lets tas2562 own it first
+		 * (-EBUSY/-EINVAL live in pstore_d2ec boot). Owner holds
+		 * net high and pulses it, so tolerate busy and skip our
+		 * pulse instead of failing probe. */
+		if (PTR_ERR(sdata->reset_gpio) == -EBUSY ||
+		    PTR_ERR(sdata->reset_gpio) == -EINVAL) {
+			dev_warn(&client->dev,
+				 "reset GPIO busy (shared net), continuing without pulse\n");
+			sdata->reset_gpio = NULL;
+		} else {
+			return PTR_ERR(sdata->reset_gpio);
+		}
+	}
 
 	err = devm_add_action_or_reset(&client->dev, s6sy761_power_off, sdata);
 	if (err)

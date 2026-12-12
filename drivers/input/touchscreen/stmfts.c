@@ -669,9 +669,20 @@ static int stmfts_probe(struct i2c_client *client)
 
 	sdata->reset_gpio = devm_gpiod_get_optional(&client->dev, "reset",
 						    GPIOD_OUT_LOW);
-	if (IS_ERR(sdata->reset_gpio))
-		return dev_err_probe(&client->dev, PTR_ERR(sdata->reset_gpio),
-				     "failed to get reset GPIO\n");
+	if (IS_ERR(sdata->reset_gpio)) {
+		/* ponytail: same shared TLMM8 net as s6sy761 (tas2562 sdz
+		 * owner under ABL overlay). Tolerate busy, skip pulse. */
+		if (PTR_ERR(sdata->reset_gpio) == -EBUSY ||
+		    PTR_ERR(sdata->reset_gpio) == -EINVAL) {
+			dev_warn(&client->dev,
+				 "reset GPIO busy (shared net), continuing without pulse\n");
+			sdata->reset_gpio = NULL;
+		} else {
+			return dev_err_probe(&client->dev,
+					     PTR_ERR(sdata->reset_gpio),
+					     "failed to get reset GPIO\n");
+		}
+	}
 
 	sdata->input = devm_input_allocate_device(&client->dev);
 	if (!sdata->input)
