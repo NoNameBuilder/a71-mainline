@@ -254,6 +254,7 @@ struct drm_gpuvm *msm_context_vm(struct drm_device *dev, struct msm_context *ctx
 static int context_init(struct drm_device *dev, struct drm_file *file)
 {
 	static atomic_t ident = ATOMIC_INIT(0);
+	struct msm_drm_private *priv = dev->dev_private;
 	struct msm_context *ctx;
 	int ret;
 
@@ -265,10 +266,14 @@ static int context_init(struct drm_device *dev, struct drm_file *file)
 	rwlock_init(&ctx->queuelock);
 
 	kref_init(&ctx->ref);
-	ret = msm_submitqueue_init(dev, ctx);
-	if (ret) {
-		kfree(ctx);
-		return ret;
+	/* No GPU loaded (firmware absent): display-only contexts must
+	 * still open. GPU ioctls fail -ENXIO while priv->gpu is NULL. */
+	if (priv->gpu) {
+		ret = msm_submitqueue_init(dev, ctx);
+		if (ret) {
+			kfree(ctx);
+			return ret;
+		}
 	}
 
 	file->driver_priv = ctx;
@@ -280,14 +285,12 @@ static int context_init(struct drm_device *dev, struct drm_file *file)
 
 static int msm_open(struct drm_device *dev, struct drm_file *file)
 {
-	int ret;
-
 	/* For now, load gpu on open.. to avoid the requirement of having
-	 * firmware in the initrd.
+	 * firmware in the initrd. Failure must not fail the open:
+	 * display-only clients (fbdev) open before any GPU firmware
+	 * exists, and GPU ioctls fail cleanly without a GPU.
 	 */
-	ret = load_gpu(dev);
-	if (ret)
-		return ret;
+	load_gpu(dev);
 
 	return context_init(dev, file);
 }
