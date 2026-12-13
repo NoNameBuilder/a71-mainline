@@ -687,6 +687,14 @@
 				};
 			};
 		};
+
+		pm6150l-thermal {
+			/* G4 sketch: 1s monitor poll = temp-alarm IRQ-loss backstop;
+			 * 100ms passive poll matches pm6150-thermal. Poll path is
+			 * temp-alarm get_temp (ADC5_DIE_TEMP), not adc-tm channels. */
+			polling-delay = <1000>;
+			polling-delay-passive = <100>;
+		};
 	};
 
 	/*

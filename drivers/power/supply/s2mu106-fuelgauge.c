@@ -213,6 +213,7 @@ static const enum power_supply_property s2mu106_fuelgauge_props[] = {
 	POWER_SUPPLY_PROP_CHARGE_COUNTER,
 	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
 	POWER_SUPPLY_PROP_STATE_OF_HEALTH,
+	POWER_SUPPLY_PROP_CYCLE_COUNT,
 	POWER_SUPPLY_PROP_PRESENT,
 	POWER_SUPPLY_PROP_STATUS,
 };
@@ -1626,6 +1627,9 @@ static int s2mu106_fg_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_STATE_OF_HEALTH:
 		fuelgauge->soh = s2mu106_get_soh(fuelgauge);
 		val->intval = fuelgauge->soh;
+		break;
+	case POWER_SUPPLY_PROP_CYCLE_COUNT:
+		val->intval = s2mu106_get_cycle(fuelgauge);
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
 		val->intval = fuelgauge->pdata->capacity_full * fuelgauge->raw_capacity;
