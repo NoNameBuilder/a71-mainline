@@ -1268,6 +1268,9 @@
 	 * BCM resource). Enable after on-device cmd-db check.
 	 */
 	ipa: ipa@1e40000 {
+		/* Disabled below for boot cert iteration: unbounded PAS15
+		 * SMC hang in ipa_firmware_load observed on device
+		 * (lane_diff_ipa). DEVICE-PROOF gate, not boot-critical. */
 		compatible = "qcom,sm7150-ipa";
 
 		qcom,gsi-loader = "self";
@@ -1312,7 +1315,7 @@
 		 * sm7150 array; a missing BCM would fail clk-rpmh at
 		 * clk-rpmh.c:969). IPA self-loads ipa_fws from initramfs
 		 * and idles on QMI until rootfs modem-start. */
-		status = "okay";
+		status = "disabled";
 	};
 };
 
@@ -1511,7 +1514,9 @@
 	 * count makes the byte length a multiple of 4 and dtbs_check
 	 * then misreads this mask as a gpio-specifier phandle list.
 	 */
-	gpios = /bits/ 16 <0 1 2 3 4 5 6 7 8 9 10 11 12 17 18 19 20 22 24 25 26 29 31 32
+	/* gpio0-3 excluded: stock masks ESE-secure south pins; applying
+	 * qup01 pinmux there stalls (pstore 3ce15b78). Bootloader mux kept. */
+	gpios = /bits/ 16 <4 5 6 7 8 9 10 11 12 17 18 19 20 22 24 25 26 29 31 32
 		 33 34
 		 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53
 		 54 55 56 57 58 59 60 61 62 63 64 65
@@ -2387,6 +2392,10 @@
 	 * population is resolved by chip-ID/product probe, never by DT.
 	 * No reset-gpios (power-cycle via tsp_ldo_en is the reset). */
 	mms_ts@48 {
+		/* Disabled: second @0x48 child on SE7 can never register
+		 * (-EBUSY); stock ships per-unit DTBO variants. Re-enable
+		 * only on Melfas-populated units. */
+		status = "disabled";
 		compatible = "melfas,mms_ts";
 		reg = <0x48>;
 		interrupt-parent = <&tlmm>;

@@ -1397,6 +1397,13 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	if (err)
 		goto out_variant_clear;
 
+	/* Stock: phy_init in variant init, before setup_clocks
+	 * POST_CHANGE powers the PHY on (phy_power_on-before-phy_init
+	 * warn + calibrate against unsequenced PHY on device). */
+	err = phy_init(host->generic_phy);
+	if (err)
+		goto out_variant_clear;
+
 	ufs_qcom_setup_clocks(hba, true, POST_CHANGE);
 
 	ufs_qcom_get_default_testbus_cfg(host);
