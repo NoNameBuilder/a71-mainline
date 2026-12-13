@@ -619,8 +619,27 @@ static int geni_se_clks_on(struct geni_se *se)
 		return ret;
 
 	ret = clk_prepare_enable(se->clk);
-	if (ret)
+	if (ret) {
 		clk_bulk_disable_unprepare(wrapper->num_clks, wrapper->clks);
+		return ret;
+	}
+
+	/*
+	 * ponytail: re-programme the SE RCG to its current rate.
+	 * clk_rcg2_ops has no .enable, so prepare_enable() only votes
+	 * the branch CBCR; with clk_ignore_unused a bootloader-off
+	 * RCG root stays off and the first SE register access wedges
+	 * the CPU on the fabric (a80000 lockup, HEAD b1e1535).
+	 * clk_set_rate() runs clk_rcg2_configure()+update_config()
+	 * (bounded 500xudelay poll of CMD_UPDATE, clk-rcg2.c:127)
+	 * and fails loudly instead. Applies to all SEs; drop when
+	 * the clk core enables RCG roots directly.
+	 */
+	ret = clk_set_rate(se->clk, clk_get_rate(se->clk));
+	if (ret) {
+		clk_disable_unprepare(se->clk);
+		clk_bulk_disable_unprepare(wrapper->num_clks, wrapper->clks);
+	}
 	return ret;
 }
 

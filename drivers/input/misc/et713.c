@@ -13,6 +13,9 @@
  */
 
 #include <linux/delay.h>
+#include <linux/completion.h>
+#include <linux/kref.h>
+#include <linux/math64.h>
 #include <linux/gpio.h>
 #include <linux/gpio/consumer.h>
 #include <linux/interrupt.h>
@@ -133,14 +136,109 @@ struct et713 {
 	struct miscdevice misc;
 };
 
+struct et713_xfer_ctx {
+	struct spi_message m;
+	struct spi_transfer x;
+	struct completion done;
+	struct kref ref;
+	void *tx_cp;
+	void *rx_cp;
+};
+
+static void et713_xfer_release(struct kref *ref)
+{
+	struct et713_xfer_ctx *c = container_of(ref, struct et713_xfer_ctx, ref);
+
+	kfree(c->tx_cp);
+	kfree(c->rx_cp);
+	kfree(c);
+}
+
+static void et713_xfer_complete(void *arg)
+{
+	struct et713_xfer_ctx *c = arg;
+
+	complete(&c->done);
+	kref_put(&c->ref, et713_xfer_release);
+}
+
+/*
+ * Bounded SPI wait: spi_sync() has no timeout (drivers/spi/spi.c
+ * __spi_sync doc). A wedged GENI controller must not hang probe or
+ * ioctl forever. tx/rx are copied to heap buffers owned by the ctx
+ * (kref: waiter + in-flight), so a timeout return cannot UAF caller
+ * stack/kzalloc buffers still referenced by the controller; the ctx
+ * is freed by ->complete whenever the controller eventually finishes.
+ * Timeout does not unwedge the controller pump thread -- that is the
+ * spi-geni-qcom (LOCKUP) fix; this only bounds the ET713 caller.
+ */
 static int et713_xfer(struct et713 *et, const void *tx, void *rx, size_t len)
 {
-	struct spi_transfer x = { .tx_buf = tx, .rx_buf = rx, .len = len };
-	struct spi_message m;
+	struct et713_xfer_ctx *c;
+	unsigned long long ms;
+	unsigned int timeout_ms;
+	unsigned long left;
+	int ret;
 
-	spi_message_init(&m);
-	spi_message_add_tail(&x, &m);
-	return spi_sync(et->spi, &m);
+	if (!len)
+		return -EINVAL;
+
+	c = kzalloc(sizeof(*c), GFP_KERNEL);
+	if (!c)
+		return -ENOMEM;
+	c->tx_cp = kzalloc(len, GFP_KERNEL);
+	c->rx_cp = kzalloc(len, GFP_KERNEL);
+	if (!c->tx_cp || !c->rx_cp) {
+		kfree(c->tx_cp);
+		kfree(c->rx_cp);
+		kfree(c);
+		return -ENOMEM;
+	}
+	if (tx)
+		memcpy(c->tx_cp, tx, len);
+
+	init_completion(&c->done);
+	kref_init(&c->ref);
+	kref_get(&c->ref);
+
+	c->x.tx_buf = c->tx_cp;
+	c->x.rx_buf = c->rx_cp;
+	c->x.len = len;
+	c->x.speed_hz = et->spi->max_speed_hz ?
+			  et->spi->max_speed_hz : ET713_SLOW_HZ;
+	spi_message_init(&c->m);
+	spi_message_add_tail(&c->x, &c->m);
+	c->m.complete = et713_xfer_complete;
+	c->m.context = c;
+
+	/* 2x wire time, 500 ms floor (spi_controller_xfer_timeout). */
+	ms = 16ULL * len * MSEC_PER_SEC;
+	do_div(ms, c->x.speed_hz);
+	timeout_ms = ms > 60000 ? 60000 : (unsigned int)ms;
+	timeout_ms = max(timeout_ms, 500U);
+
+	ret = spi_async(et->spi, &c->m);
+	if (ret) {
+		/* ->complete never runs: drop both refs. */
+		kref_put(&c->ref, et713_xfer_release);
+		kref_put(&c->ref, et713_xfer_release);
+		return ret;
+	}
+
+	left = wait_for_completion_timeout(&c->done,
+					 msecs_to_jiffies(timeout_ms));
+	if (!left) {
+		dev_warn(&et->spi->dev,
+			 "ET713 spi xfer timeout: len=%zu after %u ms\n",
+			 len, timeout_ms);
+		ret = -ETIMEDOUT;
+	} else {
+		ret = c->m.status;
+		if (!ret && rx)
+			memcpy(rx, c->rx_cp, len);
+	}
+	kref_put(&c->ref, et713_xfer_release);
+	return ret;
 }
 
 static int et713_read_register(struct et713 *et, u8 addr, u8 *buf)

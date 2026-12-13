@@ -708,6 +708,15 @@ static int spi_geni_init(struct spi_geni_master *mas)
 	case 1:
 		ret = spi_geni_grab_gpi_chan(mas);
 		if (!ret) { /* success case */
+			/*
+			 * ponytail: map GPI buffers via the DMA-engine
+			 * device, not the QUP parent. spi core uses
+			 * dma_map_dev (set to dev->parent in probe) for
+			 * spi_map_buf; parent SID != GPI SID, so DMA
+			 * faults/never completes. Same bug class as i2c
+			 * fix d2b66889c. Drop if upstream maps per-channel.
+			 */
+			spi->dma_map_dev = mas->tx->device->dev;
 			mas->cur_xfer_mode = GENI_GPI_DMA;
 			geni_se_select_mode(se, GENI_GPI_DMA);
 			dev_dbg(mas->dev, "Using GPI DMA mode for SPI\n");
@@ -815,6 +824,15 @@ static void geni_spi_handle_rx(struct spi_geni_master *mas)
 		if (rx_last_byte_valid && rx_last_byte_valid < 4)
 			rx_bytes -= bytes_per_fifo_word - rx_last_byte_valid;
 	}
+
+	/*
+	 * ponytail: cap to FIFO capacity. RX_FIFO_WC_MSK is 25 bits;
+	 * a garbage/dead-SE status read otherwise spins this
+	 * ISR-context loop up to ~33M reads with mas->lock held.
+	 * Bounded by probed FIFO depth (tx depth == rx depth).
+	 */
+	rx_bytes = min_t(unsigned int, rx_bytes,
+			 mas->tx_fifo_depth * bytes_per_fifo_word);
 
 	/* Clear out the FIFO and bail if nowhere to put it */
 	if (!mas->cur_xfer) {
