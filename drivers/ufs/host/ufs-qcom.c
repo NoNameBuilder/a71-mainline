@@ -13,6 +13,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/phy/phy.h>
+#include <linux/phy/qualcomm/phy-qcom-qmp-ufs.h>
 #include <linux/platform_device.h>
 #include <linux/reset-controller.h>
 #include <linux/time.h>
@@ -510,40 +511,21 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 	 * has no phy_power_off/on). */
 
 
-	/* phy initialization - calibrate the phy */
-	ret = phy_init(phy);
-	if (ret) {
-		dev_err(hba->dev, "%s: phy init failed, ret = %d\n",
-			__func__, ret);
-		return ret;
-	}
-
+	/* phy_init/power_on owned by variant init + setup_clocks
+	 * POST_CHANGE (counts 1/1); stock power_up_sequence has none. */
 	ret = phy_set_mode_ext(phy, mode, host->phy_gear);
 	if (ret)
-		goto out_disable_phy;
-
-	/* power on phy - start serdes and phy's power and clocks */
-	ret = phy_power_on(phy);
-	if (ret) {
-		dev_err(hba->dev, "%s: phy power on failed, ret = %d\n",
-			__func__, ret);
-		goto out_disable_phy;
-	}
+		return ret;
 
 	ret = phy_calibrate(phy);
 	if (ret) {
 		dev_err(hba->dev, "Failed to calibrate PHY: %d\n", ret);
-		goto out_disable_phy;
+		return ret;
 	}
 
 	ufs_qcom_select_unipro_mode(host);
 
 	return 0;
-
-out_disable_phy:
-	phy_exit(phy);
-
-	return ret;
 }
 
 /*
@@ -682,22 +664,38 @@ cfg_timers:
 	return 0;
 }
 
+static bool ufs_qcom_is_unipro_1_41(struct ufs_hba *hba)
+{
+	/* stock ufshcd_get_local_unipro_ver(): HCI 1.0/1.1 -> UniPro 1.41 */
+	return hba->ufs_version <= ufshci_version(1, 1);
+}
+
 static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 					enum ufs_notify_change_status status)
 {
 	int err = 0;
 
 	switch (status) {
-	case PRE_CHANGE:
+	case PRE_CHANGE: {
+		struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+
 		if (ufs_qcom_cfg_timers(hba, false, ULONG_MAX)) {
 			dev_err(hba->dev, "%s: ufs_qcom_cfg_timers() failed\n",
 				__func__);
 			return -EINVAL;
 		}
 
-		err = ufs_qcom_set_core_clk_ctrl(hba, true, ULONG_MAX);
+		/* Stock: enable host RX LineCfg before DME_LINKSTARTUP. */
+		err = qcom_qmp_ufs_ctrl_rx_linecfg(host->generic_phy, true);
 		if (err)
+			return err;
+
+		err = ufs_qcom_set_core_clk_ctrl(hba, true, ULONG_MAX);
+		if (err) {
 			dev_err(hba->dev, "cfg core clk ctrl failed\n");
+			return err;
+		}
+
 		/*
 		 * Some UFS devices (and may be host) have issues if LCC is
 		 * enabled. So we are setting PA_Local_TX_LCC_Enable to 0
@@ -706,8 +704,34 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 		 * completed.
 		 */
 		err = ufshcd_disable_host_tx_lcc(hba);
+		if (err)
+			return err;
 
+		if (host->hw_ver.major >= 3) /* stock cap_qunipro_clk_gating */
+			err = ufshcd_dme_rmw(hba, SAVECONFIGTIME_MODE_MASK,
+					     SAVECONFIGTIME_MODE_MASK,
+					     PA_VS_CONFIG_REG1);
 		break;
+	}
+	case POST_CHANGE: {
+		struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+
+		/* Stock tx-lane enable is a no-op on QMP v3/v4 PHYs: skip. */
+		if (ufs_qcom_is_unipro_1_41(hba)) {
+			err = qcom_qmp_ufs_ctrl_rx_linecfg(host->generic_phy,
+							   false);
+			if (err)
+				return err;
+		}
+
+		if (ufshcd_is_auto_hibern8_supported(hba)) {
+			ufshcd_writel(hba, ufshcd_readl(hba, UFS_AH8_CFG) |
+					       UFS_HW_CLK_CTRL_EN,
+				      UFS_AH8_CFG);
+			mb();
+		}
+		break;
+	}
 	default:
 		break;
 	}

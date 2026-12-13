@@ -14,6 +14,7 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/phy/phy.h>
+#include <linux/phy/qualcomm/phy-qcom-qmp-ufs.h>
 #include <linux/platform_device.h>
 #include <linux/regulator/consumer.h>
 #include <linux/reset.h>
@@ -1862,6 +1863,26 @@ err_disable_regulators:
 	return ret;
 }
 
+int qcom_qmp_ufs_ctrl_rx_linecfg(struct phy *phy, bool enable)
+{
+	struct qmp_ufs *qmp;
+	u32 offset;
+
+	if (!phy)
+		return 0;
+	qmp = phy_get_drvdata(phy);
+	offset = qmp->cfg->regs[QPHY_PCS_LINECFG_DISABLE];
+	if (!offset)
+		return 0;
+	if (enable)
+		qphy_clrbits(qmp->pcs, offset, BIT(1));
+	else
+		qphy_setbits(qmp->pcs, offset, BIT(1));
+	mb();
+	return 0;
+}
+EXPORT_SYMBOL_GPL(qcom_qmp_ufs_ctrl_rx_linecfg);
+
 static int qmp_ufs_phy_calibrate(struct phy *phy)
 {
 	struct qmp_ufs *qmp = phy_get_drvdata(phy);
@@ -1898,14 +1919,10 @@ static int qmp_ufs_phy_calibrate(struct phy *phy)
 		return ret;
 	}
 
-	/* Enable RX LineCfg before link startup (downstream v3:
-	 * ctrl_rx_linecfg(true) clears BIT(1) in link PRE). Mainline
-	 * never touches LINECFG_DISABLE; offset is 0 on non-v3 PHYs.
-	 */
-	if (cfg->regs[QPHY_PCS_LINECFG_DISABLE]) {
-		qphy_clrbits(pcs, cfg->regs[QPHY_PCS_LINECFG_DISABLE], BIT(1));
-		dev_info(qmp->dev, "rx linecfg enabled\n");
-	}
+	/* Enable RX LineCfg before link startup (stock v3 PRE_CHANGE
+	 * also does this; calibrate keeps it for direct callers). */
+	qcom_qmp_ufs_ctrl_rx_linecfg(phy, true);
+	dev_info(qmp->dev, "rx linecfg enabled\n");
 
 	return 0;
 }

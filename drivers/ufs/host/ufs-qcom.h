@@ -91,6 +91,16 @@ enum {
 	REG_UFS_DEBUG_SPARE_CFG			= 0x284C,
 };
 
+/* AH8 hardware clock-request enables (stock ufs-qcom.h:124-133) */
+#define CC_UFS_SYS_CLK_REQ_EN		BIT(2)
+#define CC_UFS_ICE_CORE_CLK_REQ_EN	BIT(3)
+#define CC_UFS_UNIPRO_CORE_CLK_REQ_EN	BIT(4)
+#define CC_UFS_AUXCLK_REQ_EN		BIT(5)
+#define UFS_HW_CLK_CTRL_EN	(CC_UFS_SYS_CLK_REQ_EN | \
+				 CC_UFS_ICE_CORE_CLK_REQ_EN | \
+				 CC_UFS_UNIPRO_CORE_CLK_REQ_EN | \
+				 CC_UFS_AUXCLK_REQ_EN)
+
 /* QCOM UFS host controller vendor specific debug registers */
 enum {
 	UFS_DBG_RD_REG_UAWM			= 0x100,
@@ -162,6 +172,7 @@ enum {
 /* QUniPro Vendor specific attributes */
 #define PA_TX_HSG1_SYNC_LENGTH	0x1552
 #define PA_VS_CONFIG_REG1	0x9000
+#define SAVECONFIGTIME_MODE_MASK	0x6000
 #define DME_VS_CORE_CLK_CTRL	0xD002
 #define TX_HS_EQUALIZER		0x0037
 
