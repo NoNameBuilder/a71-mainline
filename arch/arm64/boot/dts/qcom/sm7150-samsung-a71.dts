@@ -2178,7 +2178,11 @@
 	/delete-property/pinctrl-names;
 	/delete-property/pinctrl-0;
 	/delete-property/pinctrl-1;
-	status = "okay";
+	/* ponytail: TEMP disabled (user order, Dec-13): geni_spi probe
+	 * hangs hard on this unit even with clk_set_rate reprogram
+	 * (b5e8ed22e), blocking display/UFS/touch probes. Restore
+	 * status="okay" when LOCKUP2 root cause is fixed. */
+	status = "disabled";
 
 	etspi-spi@0 {
 		compatible = "egis,et713";
