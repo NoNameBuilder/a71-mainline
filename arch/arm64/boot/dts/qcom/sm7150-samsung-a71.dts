@@ -1882,6 +1882,22 @@
 		drive-strength = <16>;
 		bias-pull-up;
 	};
+
+	/* Stock ufs_reset dedicated pad states (sdmmagpie-pinctrl.dtsi):
+	 * no function= (pad has no mux funcs), pull-down, HDRV3. */
+	ufs_dev_reset_assert: ufs-dev-reset-assert-state {
+		pins = "ufs_reset";
+		bias-pull-down;
+		drive-strength = <8>;
+		output-low;
+	};
+
+	ufs_dev_reset_deassert: ufs-dev-reset-deassert-state {
+		pins = "ufs_reset";
+		bias-pull-down;
+		drive-strength = <8>;
+		output-high;
+	};
 };
 
 &ufs_mem_hc {
@@ -1890,9 +1906,12 @@
 	/* Stock overlay values; silences ufshcd_populate_vreg warnings. */
 	vcc-max-microamp = <0x927c0>;
 	vccq2-max-microamp = <0x927c0>;
-	/* Stock dev-reset-assert/deassert pinctrl states drive this pin
-	 * low/high; mainline is the optional "reset" gpio instead. */
-	reset-gpios = <&tlmm 119 GPIO_ACTIVE_LOW>;
+	/* Stock dev-reset-assert/deassert pinctrl states (dedicated
+	 * ufs_reset pad, pull-down/HDRV3) drive RST_n; no gpio fallback
+	 * unless states missing (driver-side). */
+	pinctrl-names = "dev-reset-assert", "dev-reset-deassert";
+	pinctrl-0 = <&ufs_dev_reset_assert>;
+	pinctrl-1 = <&ufs_dev_reset_deassert>;
 	status = "okay";
 };
 

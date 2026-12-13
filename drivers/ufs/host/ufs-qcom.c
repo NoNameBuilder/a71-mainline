@@ -14,6 +14,7 @@
 #include <linux/of.h>
 #include <linux/phy/phy.h>
 #include <linux/phy/qualcomm/phy-qcom-qmp-ufs.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 #include <linux/reset-controller.h>
 #include <linux/time.h>
@@ -742,12 +743,19 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 static void ufs_qcom_device_reset_ctrl(struct ufs_hba *hba, bool asserted)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct pinctrl_state *state;
+	int ret;
 
-	/* reset gpio is optional */
+	state = asserted ? host->dev_reset_assert : host->dev_reset_deassert;
+	dev_info(hba->dev, "device_reset set=%d\n", asserted); /* hang breadcrumb (CX) */
+	if (state) {
+		ret = pinctrl_select_state(host->pctrl, state);
+		if (ret)
+			dev_err(hba->dev, "device_reset pinctrl failed: %d\n", ret);
+		return;
+	}
 	if (!host->device_reset)
 		return;
-
-	dev_info(hba->dev, "device_reset set=%d\n", asserted); /* hang breadcrumb (CX) */
 	gpiod_set_value_cansleep(host->device_reset, asserted);
 }
 
@@ -764,7 +772,8 @@ static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 
 
 	/* reset the connected UFS device during power down */
-	if (ufs_qcom_is_link_off(hba) && host->device_reset) {
+	if (ufs_qcom_is_link_off(hba) &&
+	    (host->device_reset || host->dev_reset_assert)) {
 		ufs_qcom_device_reset_ctrl(hba, true);
 		/*
 		 * After sending the SSU command, asserting the rst_n
@@ -1387,8 +1396,31 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	if (err)
 		goto out_variant_clear;
 
-	host->device_reset = devm_gpiod_get_optional(dev, "reset",
-						     GPIOD_OUT_HIGH);
+	/* Stock: dedicated ufs_reset pinctrl states drive RST_n;
+	 * gpio fallback only when states missing (non-fatal, stock
+	 * ufshcd_parse_pinctrl_info shape). */
+	host->pctrl = devm_pinctrl_get(dev);
+	if (!IS_ERR(host->pctrl)) {
+		host->dev_reset_assert = pinctrl_lookup_state(host->pctrl,
+							       "dev-reset-assert");
+		host->dev_reset_deassert = pinctrl_lookup_state(host->pctrl,
+								 "dev-reset-deassert");
+		if (IS_ERR(host->dev_reset_assert) ||
+		    IS_ERR(host->dev_reset_deassert)) {
+			dev_warn(dev, "UFS dev-reset pinctrl states missing, using gpio\n");
+			host->dev_reset_assert = NULL;
+			host->dev_reset_deassert = NULL;
+		} else {
+			dev_info(dev, "device_reset pinctrl states acquired\n");
+		}
+	} else {
+		dev_warn(dev, "no pinctrl for UFSHC: %ld\n",
+			 PTR_ERR(host->pctrl));
+		host->pctrl = NULL;
+	}
+	if (!host->dev_reset_assert)
+		host->device_reset = devm_gpiod_get_optional(dev, "reset",
+							     GPIOD_OUT_HIGH);
 	dev_info(dev, "device_reset gpio get done\n"); /* hang breadcrumb (CX) */
 	if (IS_ERR(host->device_reset)) {
 		err = dev_err_probe(dev, PTR_ERR(host->device_reset),
@@ -1971,8 +2003,8 @@ static int ufs_qcom_device_reset(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 
-	/* reset gpio is optional */
-	if (!host->device_reset)
+	/* reset line is optional */
+	if (!host->device_reset && !host->dev_reset_assert)
 		return -EOPNOTSUPP;
 
 	/*

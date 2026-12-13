@@ -249,7 +249,9 @@
 				entry-latency-us = <549>;
 				exit-latency-us = <901>;
 				min-residency-us = <1774>;
-				local-timer-stop;
+				/* local-timer-stop removed: LOS keeps broadcast
+				 * wakeup programmed; arch timer death with
+				 * cluster rail caused CPU hard lockup. */
 			};
 
 			little_cpu_sleep_1: cpu-sleep-0-1 {
@@ -259,7 +261,6 @@
 				entry-latency-us = <702>;
 				exit-latency-us = <915>;
 				min-residency-us = <4001>;
-				local-timer-stop;
 			};
 
 			big_cpu_sleep_0: cpu-sleep-1-0 {
@@ -269,7 +270,6 @@
 				entry-latency-us = <523>;
 				exit-latency-us = <1244>;
 				min-residency-us = <2207>;
-				local-timer-stop;
 			};
 
 			big_cpu_sleep_1: cpu-sleep-1-1 {
@@ -279,7 +279,6 @@
 				entry-latency-us = <526>;
 				exit-latency-us = <1854>;
 				min-residency-us = <5555>;
-				local-timer-stop;
 			};
 		};
 
@@ -376,9 +375,11 @@
 
 		cluster_pd: power-domain-cluster {
 			#power-domain-cells = <0>;
-			domain-idle-states = <&cluster_sleep_pc
-					      &cluster_sleep_cx_off
-					      &cluster_aoss_sleep>;
+			/* Cluster domain idle states removed (joint
+			 * falsifier, lane_q_cpu F1/F2): OSI CxOff/AOSS
+			 * entry lost broadcast-timer wakeups -> CPU
+			 * hard lockup at 36s. LOS PC-mode aggregates
+			 * wakeup via update_wakeup(); mainline lacks it. */
 		};
 	};
 
