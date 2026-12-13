@@ -95,6 +95,10 @@ config SND_SOC_QDSP6_ROUTING
 config SND_SOC_QDSP6_ASM
 	tristate
 
+config SND_SOC_QDSP6_VOICE
+	tristate "SoC ALSA voice (Q6 MVM/CVS/CVP) support"
+	depends on QCOM_APR
+
 config SND_SOC_QDSP6_ASM_DAI
 	select SND_SOC_COMPRESS
 	tristate

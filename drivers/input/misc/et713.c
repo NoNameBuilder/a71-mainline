@@ -1013,12 +1013,12 @@ static struct gpio_desc *et713_get_gpio(struct device *dev, const char *name,
 }
 
 /* Non-fatal: downstream only logs a failed type check and keeps probing. */
-static void et713_type_check(struct et713 *et)
+static bool et713_type_check(struct et713 *et)
 {
 	u8 b0 = 0, b1 = 0, b2 = 0;
 
 	if (et713_power(et, 1))
-		return;
+		return false;
 	msleep(20);
 	et713_read_register(et, 0x00, &b0);
 	et713_read_register(et, 0x01, &b1);
@@ -1026,12 +1026,15 @@ static void et713_type_check(struct et713 *et)
 	et713_power(et, 0);
 
 	/* ET713A: 0x07/0x0D; ET711A and ET715 share this register layout. */
-	if (b0 == 0x07 && (b1 == 0x0d || b1 == 0x1d || b1 == 0x0b || b1 == 0x0f))
+	if (b0 == 0x07 && (b1 == 0x0d || b1 == 0x1d || b1 == 0x0b || b1 == 0x0f)) {
 		dev_info(&et->spi->dev, "ET713 type check ok: %02x/%02x/%02x\n",
 			 b0, b1, b2);
-	else
+		return true;
+	} else {
 		dev_warn(&et->spi->dev, "ET713 type check failed: %02x/%02x/%02x\n",
 			 b0, b1, b2);
+		return false;
+	}
 }
 
 static int et713_probe(struct spi_device *spi)
@@ -1039,6 +1042,8 @@ static int et713_probe(struct spi_device *spi)
 	struct device *dev = &spi->dev;
 	struct et713 *et;
 	const char *model = "A715";
+	bool type_ok;
+	int retry = 0;
 	int ret;
 
 	et = devm_kzalloc(dev, sizeof(*et), GFP_KERNEL);
@@ -1085,7 +1090,10 @@ static int et713_probe(struct spi_device *spi)
 		return ret;
 
 	spi_set_drvdata(spi, et);
-	et713_type_check(et);
+	/* Downstream retries up to 3 attempts (et7xx-spi.c:1272-1276). */
+	do {
+		type_ok = et713_type_check(et);
+	} while (!type_ok && ++retry < 3);
 
 	et->misc.minor = MISC_DYNAMIC_MINOR;
 	et->misc.name = "esfp0";

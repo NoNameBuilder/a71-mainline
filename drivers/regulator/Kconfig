@@ -1100,6 +1100,17 @@ config REGULATOR_QCOM_PM8008
 	  Select this option to enable support for the voltage regulators in
 	  Qualcomm PM8008 PMICs.
 
+config REGULATOR_QCOM_PM6150_VIB
+	tristate "Qualcomm PM6150 vibrator LDO regulator"
+	depends on SPMI || COMPILE_TEST
+	help
+	  Regulator for the PM6150 SID1 vibrator LDO block @0x5300
+	  (raw-mV VSET at 0x40/0x41, enable BIT(7) at 0x46).
+
+	  Say M here if you want to include support for the regulator
+	  as a module. The module will be named
+	  "qcom-pm6150-vib-regulator".
+
 config REGULATOR_QCOM_REFGEN
 	tristate "Qualcomm REFGEN regulator driver"
 	depends on ARCH_QCOM || COMPILE_TEST

@@ -1249,6 +1249,26 @@ static int qca_recv_event(struct hci_dev *hdev, struct sk_buff *skb)
 	return hci_recv_frame(hdev, skb);
 }
 
+static int qca_recv_fm_event(struct hci_dev *hdev, struct sk_buff *skb)
+{
+	/* FM event pkt 0x14 on same UART. hci_recv_frame only accepts std
+	 * pkt types, so reclassify to EVENT (payload bytes untouched, evt
+	 * id preserved). Lossy: wire 0x14 vs 0x04 indistinguishable above.
+	 * ponytail: relax hci_recv_frame + new monitor opcode if bench
+	 * ever needs the distinction.
+	 */
+	hci_skb_pkt_type(skb) = HCI_EVENT_PKT;
+
+	return hci_recv_frame(hdev, skb);
+}
+
+#define QCA_FM_EVENT_PKT \
+	.type = HCI_FM_EVENT_PKT, \
+	.hlen = HCI_EVENT_HDR_SIZE, \
+	.loff = 1, \
+	.lsize = 1, \
+	.maxlen = HCI_MAX_EVENT_SIZE
+
 #define QCA_IBS_SLEEP_IND_EVENT \
 	.type = HCI_IBS_SLEEP_IND, \
 	.hlen = 0, \
@@ -1274,6 +1294,7 @@ static const struct h4_recv_pkt qca_recv_pkts[] = {
 	{ H4_RECV_ACL,             .recv = qca_recv_acl_data },
 	{ H4_RECV_SCO,             .recv = hci_recv_frame    },
 	{ H4_RECV_EVENT,           .recv = qca_recv_event    },
+	{ QCA_FM_EVENT_PKT,        .recv = qca_recv_fm_event },
 	{ H4_RECV_ISO,             .recv = hci_recv_frame    },
 	{ QCA_IBS_WAKE_IND_EVENT,  .recv = qca_ibs_wake_ind  },
 	{ QCA_IBS_WAKE_ACK_EVENT,  .recv = qca_ibs_wake_ack  },

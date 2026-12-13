@@ -210,12 +210,14 @@ static const enum power_supply_property s2mu106_fuelgauge_props[] = {
 	POWER_SUPPLY_PROP_CURRENT_AVG,
 	POWER_SUPPLY_PROP_CAPACITY,
 	POWER_SUPPLY_PROP_TEMP,
+	POWER_SUPPLY_PROP_TEMP_AMBIENT,
 	POWER_SUPPLY_PROP_CHARGE_COUNTER,
 	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
 	POWER_SUPPLY_PROP_STATE_OF_HEALTH,
 	POWER_SUPPLY_PROP_CYCLE_COUNT,
 	POWER_SUPPLY_PROP_PRESENT,
 	POWER_SUPPLY_PROP_STATUS,
+	POWER_SUPPLY_PROP_SCOPE,
 };
 static void s2mu106_set_trim_5mohm(struct s2mu106_fuelgauge_data *fuelgauge);
 static int s2mu106_get_vbat(struct s2mu106_fuelgauge_data *fuelgauge);
@@ -1620,6 +1622,13 @@ static int s2mu106_fg_get_property(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_TEMP:
 		val->intval = s2mu106_get_temperature(fuelgauge);
+		break;
+	case POWER_SUPPLY_PROP_TEMP_AMBIENT:
+		val->intval = s2mu106_get_temperature(fuelgauge);
+		break;
+	case POWER_SUPPLY_PROP_SCOPE:
+		/* constant: DS fuelgauge->mode is FG calc mode, not scope enum */
+		val->intval = POWER_SUPPLY_SCOPE_SYSTEM;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
 		val->intval = fuelgauge->pdata->capacity_full * 1000;

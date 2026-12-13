@@ -3422,6 +3422,25 @@
 							#sound-dai-cells = <0>;
 						};
 					};
+
+					q6voicemvm: service@9 {
+						compatible = "qcom,q6voice-mvm";
+						reg = <APR_SVC_ADSP_MVM>;
+						#sound-dai-cells = <1>;
+						qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+					};
+
+					q6voicecvs: service@10 {
+						compatible = "qcom,q6voice-cvs";
+						reg = <APR_SVC_ADSP_CVS>;
+						qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+					};
+
+					q6voicecvp: service@11 {
+						compatible = "qcom,q6voice-cvp";
+						reg = <APR_SVC_ADSP_CVP>;
+						qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+					};
 				};
 
 				fastrpc {

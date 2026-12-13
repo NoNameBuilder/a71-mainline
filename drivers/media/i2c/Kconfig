@@ -137,6 +137,14 @@ config VIDEO_HI847
           To compile this driver as a module, choose M here: the
           module will be called hi847.
 
+config VIDEO_HI1336
+	tristate "Hynix HI1336/H11336 sensor support"
+	depends on OF_GPIO
+	select V4L2_CCI_I2C
+	help
+	  V4L2 sensor driver for the A71 rear UW
+	  sensor (HYNIX_H11336 / HI1336).
+
 config VIDEO_IMX208
 	tristate "Sony IMX208 sensor support"
 	help
@@ -265,6 +273,14 @@ config VIDEO_IMX412
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called imx412.
+
+config VIDEO_IMX616
+	tristate "Sony IMX616 sensor support"
+	depends on OF_GPIO
+	select V4L2_CCI_I2C
+	help
+	  V4L2 sensor driver for the A71 front sensor
+	  (Sony IMX616 0x0616, chip-ID reg UNKNOWN-HAL).
 
 config VIDEO_IMX415
 	tristate "Sony IMX415 sensor support"
@@ -744,6 +760,14 @@ config VIDEO_S5K6A3
 	help
 	  This is a V4L2 sensor driver for Samsung S5K6A3 raw
 	  camera sensor.
+
+config VIDEO_S5KGW1
+	tristate "Samsung S5KGW1 / Sony IMX682 sensor support"
+	depends on OF_GPIO
+	select V4L2_CCI_I2C
+	help
+	  V4L2 sensor driver for the A71 rear main slot
+	  (S5KGW1 {0x0971,0xf971} XOR IMX682 0x0682).
 
 config VIDEO_VD55G1
 	tristate "ST VD55G1 sensor support"

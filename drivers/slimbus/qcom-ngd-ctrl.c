@@ -100,7 +100,6 @@
 #define SAT_MAGIC_MSB	0xC5
 #define SAT_MSG_VER	0x1
 #define SAT_MSG_PROT	0x1
-#define to_ngd(d)	container_of(d, struct qcom_slim_ngd, dev)
 
 struct ngd_reg_offset_data {
 	u32 offset, size;

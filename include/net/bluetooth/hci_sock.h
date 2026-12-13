@@ -29,6 +29,7 @@
 #define HCI_DATA_DIR	1
 #define HCI_FILTER	2
 #define HCI_TIME_STAMP	3
+#define HCI_FM_PASSTHROUGH	4
 
 /* CMSG flags */
 #define HCI_CMSG_DIR	0x01

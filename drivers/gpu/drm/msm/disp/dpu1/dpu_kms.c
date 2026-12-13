@@ -54,7 +54,6 @@
  *
  * See dpu_hw_mdss.h for h/w logging mask definitions (search for DPU_DBG_MASK_)
  */
-#define DPU_DEBUGFS_DIR "msm_dpu"
 #define DPU_DEBUGFS_HWMASKNAME "hw_log_mask"
 
 bool dpu_use_virtual_planes;
