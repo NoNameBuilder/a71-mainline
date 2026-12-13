@@ -316,8 +316,15 @@ struct dpu_hw_pingpong *dpu_hw_pingpong_init(struct drm_device *dev,
 		c->ops.disable_tearcheck = dpu_hw_pp_disable_te;
 		c->ops.connect_external_te = dpu_hw_pp_connect_external_te;
 		c->ops.get_line_count = dpu_hw_pp_get_line_count;
-		c->ops.disable_autorefresh = dpu_hw_pp_disable_autorefresh;
 	}
+
+	/*
+	 * PP autorefresh register exists on >= 5.0 parts too, and
+	 * bootloader firmware may arm it there (splash scanout on
+	 * sm7150). Keep the disarm available regardless of where
+	 * tearcheck lives; it no-ops when the config bit is clear.
+	 */
+	c->ops.disable_autorefresh = dpu_hw_pp_disable_autorefresh;
 
 	if (mdss_rev->core_major_ver < 7) {
 		c->ops.setup_dsc = dpu_hw_pp_setup_dsc;
