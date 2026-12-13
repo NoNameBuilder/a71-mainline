@@ -10864,6 +10864,9 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 	/* Reset controller to power on reset (POR) state */
 	ufshcd_vops_full_reset(hba);
 	ufshcd_device_reset(hba);
+	/* Device was just reset (power-down-like); clear the active mark
+	 * ufshcd_device_reset sets so link startup runs twice, as stock. */
+	ufshcd_set_ufs_dev_poweroff(hba);
 	dev_info(dev, "UFS seg: device_reset done, hba_enable next\n"); /* hang breadcrumb (CX) */
 
 	ufshcd_init_crypto(hba);
