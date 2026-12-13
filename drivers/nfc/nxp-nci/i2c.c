@@ -37,6 +37,8 @@ struct nxp_nci_i2c_phy {
 	struct gpio_desc *gpiod_en;
 	struct gpio_desc *gpiod_fw;
 	struct gpio_desc *gpiod_pvdd;
+	struct gpio_desc *gpiod_clkreq;
+	int clkreq_irq;
 
 	int hard_fault; /*
 			 * < 0 if hardware error occurred (e.g. i2c err)
@@ -88,6 +90,15 @@ static int nxp_nci_i2c_write(void *phy_id, struct sk_buff *skb)
 	}
 
 	return r;
+}
+
+/* DS pn547_wake_irq_handler (pn547.c:148) only took a 2*HZ
+ * wakelock; enable_irq_wake() below records the pm wakeup, so
+ * the handler just acknowledges. No NCI read: CLKREQ precedes
+ * the normal INT (TLMM37) frame. */
+static irqreturn_t nxp_nci_i2c_clkreq_thread_fn(int irq, void *phy_id)
+{
+	return IRQ_HANDLED;
 }
 
 static const struct nxp_nci_phy_ops i2c_phy_ops = {
@@ -310,6 +321,15 @@ static int nxp_nci_i2c_probe(struct i2c_client *client)
 		return PTR_ERR(phy->gpiod_pvdd);
 	}
 
+	/* ponytail: CLKREQ (TLMM31 on A71) is wake-only enhancement
+	 * for listen/emulation (DS pn547.c:1720,1725); absent on
+	 * most boards, so request failure must not fail probe. */
+	phy->gpiod_clkreq = devm_gpiod_get_optional(dev, "clkreq", GPIOD_IN);
+	if (IS_ERR(phy->gpiod_clkreq)) {
+		nfc_err(dev, "Failed to get CLKREQ gpio\n");
+		return PTR_ERR(phy->gpiod_clkreq);
+	}
+
 	r = nxp_nci_probe(phy, &client->dev, &i2c_phy_ops,
 			  NXP_NCI_I2C_MAX_PAYLOAD, &phy->ndev);
 	if (r < 0)
@@ -339,9 +359,29 @@ static int nxp_nci_i2c_probe(struct i2c_client *client)
 	if (r < 0) {
 		nfc_err(&client->dev, "Unable to register IRQ handler\n");
 		nxp_nci_remove(phy->ndev);
+		return r;
 	}
 
-	return r;
+	if (phy->gpiod_clkreq) {
+		phy->clkreq_irq = gpiod_to_irq(phy->gpiod_clkreq);
+		if (phy->clkreq_irq < 0) {
+			dev_warn(dev, "CLKREQ gpio has no IRQ, wake disabled\n");
+			phy->clkreq_irq = 0;
+		} else {
+			r = request_threaded_irq(phy->clkreq_irq, NULL,
+						 nxp_nci_i2c_clkreq_thread_fn,
+						 IRQF_TRIGGER_RISING | IRQF_ONESHOT,
+						 "nxp-nci_clkreq", phy);
+			if (r < 0) {
+				dev_warn(dev, "Unable to register CLKREQ IRQ, wake disabled\n");
+				phy->clkreq_irq = 0;
+			} else if (enable_irq_wake(phy->clkreq_irq)) {
+				dev_warn(dev, "CLKREQ IRQ cannot wake, wake disabled\n");
+			}
+		}
+	}
+
+	return 0;
 }
 
 static void nxp_nci_i2c_remove(struct i2c_client *client)
@@ -350,6 +390,10 @@ static void nxp_nci_i2c_remove(struct i2c_client *client)
 
 	nxp_nci_remove(phy->ndev);
 	free_irq(client->irq, phy);
+	if (phy->clkreq_irq > 0) {
+		disable_irq_wake(phy->clkreq_irq);
+		free_irq(phy->clkreq_irq, phy);
+	}
 }
 
 static const struct i2c_device_id nxp_nci_i2c_id_table[] = {

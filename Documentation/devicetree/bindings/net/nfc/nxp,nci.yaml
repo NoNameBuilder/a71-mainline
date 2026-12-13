@@ -26,6 +26,12 @@ properties:
   firmware-gpios:
     description: Output GPIO pin used to enter firmware download mode
 
+  pvdd-gpios:
+    description: Output GPIO pin switching the controller PVDD supply
+
+  clkreq-gpios:
+    description: Input GPIO pin asserted by the controller to wake the AP from suspend in listen/emulation mode
+
   interrupts:
     maxItems: 1
 

@@ -1465,7 +1465,7 @@
 	/* Stock nfc_int (gpio37) + nfc_enable (gpio12 ven, gpio36
 	 * firm): pull-up, drive 2, both active and suspend. */
 	nfc_default: nfc-default-state {
-		pins = "gpio12", "gpio36", "gpio37", "gpio65";
+		pins = "gpio12", "gpio31", "gpio36", "gpio37", "gpio65";
 		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-up;
@@ -2253,6 +2253,9 @@
 		/* PVDD switch (TLMM65): downstream asserts high at
 		 * probe; without it chip may stay unpowered (lane_nfc). */
 		pvdd-gpios = <&tlmm 65 GPIO_ACTIVE_HIGH>;
+		/* CLKREQ (TLMM31): NFCC asserts to wake AP from
+		 * suspend in listen/emulation (lane_nfc row 9). */
+		clkreq-gpios = <&tlmm 31 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&nfc_default>;
 	};
