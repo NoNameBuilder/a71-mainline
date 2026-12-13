@@ -170,8 +170,18 @@ static unsigned int __qcom_cpufreq_hw_get(struct cpufreq_policy *policy)
 
 	data = policy->driver_data;
 
-	if (data->throttle_irq >= 0)
-		return qcom_lmh_get_throttle_freq(data) / HZ_PER_KHZ;
+	if (data->throttle_irq >= 0) {
+		unsigned int lmh_khz = qcom_lmh_get_throttle_freq(data) / HZ_PER_KHZ;
+		struct cpufreq_frequency_table *pos;
+
+		/* Pre-vote LMH register holds garbage (e.g. 2995200 kHz);
+		 * only trust values present in the policy freq table
+		 * (LOS reads LMH only after DCVSH algo-enable). */
+		cpufreq_for_each_valid_entry(pos, policy->freq_table) {
+			if (pos->frequency == lmh_khz)
+				return lmh_khz;
+		}
+	}
 
 	return qcom_cpufreq_get_freq(policy);
 }

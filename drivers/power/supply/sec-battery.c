@@ -20,6 +20,8 @@
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
 #include <linux/slab.h>
+#include <linux/iio/consumer.h>
+#include <linux/workqueue.h>
 
 /* DS sec_battery_ttf.h:23-27 slope triple: fg_current mA, soc 0-1000, time s */
 struct sec_cv_slope {
@@ -27,6 +29,9 @@ struct sec_cv_slope {
 	int soc;
 	int time;
 };
+
+#define SEC_BAT_THERMAL_POLL_MS	10000
+static void sec_bat_thermal_work(struct work_struct *work);
 
 struct sec_battery_data {
 	struct device *dev;
@@ -45,6 +50,12 @@ struct sec_battery_data {
 	struct sec_cv_slope *cv_data;
 	int cv_data_length;
 	unsigned int ttf_capacity;
+	struct iio_channel *iio_temp;
+	struct delayed_work thermal_work;
+	bool thermal_stopping;
+	int swell_block_deci, swell_recov_deci;
+	int temp_high_deci, temp_high_recov_deci;
+	bool swelling_latched, overheat_latched, thermal_inhibited;
 };
 
 static struct power_supply *sec_bat_fg(struct sec_battery_data *bat)
@@ -172,6 +183,84 @@ static int sec_bat_calc_ttf(struct sec_battery_data *bat, int soc, int curr_ma)
 	return cv_time + cc_time + 60;
 }
 
+/* Stock sec_bat_temperature_check + sec_bat_swelling_check
+ * (sec_battery.c:2403-2746,:2107-2256): cell NTC PM6150L ADC5
+ * BAT_THERM (thermal_source=ADC), NOT FG temp (JEITA sensor).
+ * Ponytail: 10s poll like charger JEITA; no suspend wakeup
+ * until overheat-in-suspend demonstrated. Read error keeps
+ * latches (stock zeroes temp = fail-open; deliberate). */
+
+static int sec_bat_cell_temp_deci(struct sec_battery_data *bat, int *out_deci)
+{
+	int mc, ret;
+
+	if (!bat->iio_temp)
+		return -ENODEV;
+	ret = iio_read_channel_processed(bat->iio_temp, &mc);
+	if (ret)
+		return ret;
+	*out_deci = mc / 100;
+	return 0;
+}
+
+static void sec_bat_thermal_work(struct work_struct *work)
+{
+	struct sec_battery_data *bat =
+		container_of(work, struct sec_battery_data, thermal_work.work);
+	union power_supply_propval val = {};
+	bool stop, changed = false;
+	int temp, ret;
+
+	ret = sec_bat_cell_temp_deci(bat, &temp);
+	if (ret) {
+		dev_warn_ratelimited(bat->dev, "cell temp read err %d\n", ret);
+		goto resched;
+	}
+	if (temp >= bat->temp_high_deci && !bat->overheat_latched) {
+		bat->overheat_latched = true; changed = true;
+		dev_warn_ratelimited(bat->dev,
+			"thermal stop overheat temp=%d\n", temp);
+	} else if (temp <= bat->temp_high_recov_deci && bat->overheat_latched) {
+		bat->overheat_latched = false; changed = true;
+		dev_warn_ratelimited(bat->dev,
+			"thermal recover overheat temp=%d\n", temp);
+	}
+	if (temp >= bat->swell_block_deci && !bat->swelling_latched) {
+		bat->swelling_latched = true; changed = true;
+		dev_warn_ratelimited(bat->dev,
+			"thermal stop swelling temp=%d\n", temp);
+	} else if (temp <= bat->swell_recov_deci && bat->swelling_latched) {
+		bat->swelling_latched = false; changed = true;
+		dev_warn_ratelimited(bat->dev,
+			"thermal recover swelling temp=%d\n", temp);
+	}
+	stop = bat->overheat_latched || bat->swelling_latched;
+	/* reassert every poll: user AUTO writes must not undo a stop */
+	if (stop) {
+		val.intval = POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
+		ret = sec_bat_chg_set(bat, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR, &val);
+		if (!ret)
+			bat->thermal_inhibited = true;
+		else
+			dev_warn_ratelimited(bat->dev,
+				"thermal inhibit set err %d\n", ret);
+	} else if (bat->thermal_inhibited) {
+		val.intval = POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
+		ret = sec_bat_chg_set(bat, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR, &val);
+		if (!ret)
+			bat->thermal_inhibited = false;
+		else
+			dev_warn_ratelimited(bat->dev,
+				"thermal inhibit clear err %d\n", ret);
+	}
+	if (changed)
+		power_supply_changed(bat->psy_bat);
+resched:
+	if (!bat->thermal_stopping)
+		schedule_delayed_work(&bat->thermal_work,
+			msecs_to_jiffies(SEC_BAT_THERMAL_POLL_MS));
+}
+
 static int sec_battery_get_property(struct power_supply *psy,
 				    enum power_supply_property psp,
 				    union power_supply_propval *val)
@@ -195,8 +284,16 @@ static int sec_battery_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
 	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
 	case POWER_SUPPLY_PROP_CYCLE_COUNT:
-	case POWER_SUPPLY_PROP_TEMP:
 		return sec_bat_fg_get(bat, psp, val);
+	case POWER_SUPPLY_PROP_TEMP: {
+		int temp;
+
+		if (!sec_bat_cell_temp_deci(bat, &temp)) {
+			val->intval = temp;
+			return 0;
+		}
+		return sec_bat_fg_get(bat, psp, val);
+	}
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
 		ret = sec_bat_fg_get(bat, POWER_SUPPLY_PROP_CURRENT_AVG, val);
 		if (ret != -EAGAIN)
@@ -214,6 +311,10 @@ static int sec_battery_get_property(struct power_supply *psy,
 			      v.intval == POWER_SUPPLY_STATUS_FULL;
 		return 0;
 	case POWER_SUPPLY_PROP_STATUS:
+		if (bat->swelling_latched || bat->overheat_latched) {
+			val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
+			return 0;
+		}
 		/* charger psy absent (name lookup -EAGAIN): fall back to FG
 		 * STATUS (cached current sign) instead of erroring UPower.
 		 * Other charger errors propagate (charger stays authoritative).
@@ -223,6 +324,11 @@ static int sec_battery_get_property(struct power_supply *psy,
 			return sec_bat_fg_get(bat, psp, val);
 		return ret;
 	case POWER_SUPPLY_PROP_HEALTH:
+		if (bat->overheat_latched) {
+			val->intval = POWER_SUPPLY_HEALTH_OVERHEAT;
+			return 0;
+		}
+		return sec_bat_chg_get(bat, psp, val);
 	case POWER_SUPPLY_PROP_CHARGE_TYPE:
 		return sec_bat_chg_get(bat, psp, val);
 	case POWER_SUPPLY_PROP_TIME_TO_FULL_NOW:
@@ -237,6 +343,10 @@ static int sec_battery_get_property(struct power_supply *psy,
 		if (ret)
 			return ret;
 		if (val->intval >= 100) {
+			val->intval = 0;
+			return 0;
+		}
+		if (bat->swelling_latched || bat->overheat_latched) {
 			val->intval = 0;
 			return 0;
 		}
@@ -391,6 +501,22 @@ static void sec_battery_parse_dt(struct platform_device *pdev,
 	if (np && !of_property_read_u32(np, "battery,ttf_capacity", &val))
 		bat->ttf_capacity = val;
 
+	bat->swell_block_deci = 410;
+	if (np && !of_property_read_u32(np, "battery,swelling_high_temp_block", &val))
+		bat->swell_block_deci = val;
+
+	bat->swell_recov_deci = 390;
+	if (np && !of_property_read_u32(np, "battery,swelling_high_temp_recov", &val))
+		bat->swell_recov_deci = val;
+
+	bat->temp_high_deci = 500;
+	if (np && !of_property_read_u32(np, "battery,temp_high_threshold_normal", &val))
+		bat->temp_high_deci = val;
+
+	bat->temp_high_recov_deci = 480;
+	if (np && !of_property_read_u32(np, "battery,temp_high_recovery_normal", &val))
+		bat->temp_high_recov_deci = val;
+
 	bat->cv_data = NULL;
 	bat->cv_data_length = 0;
 	if (np) {
@@ -443,6 +569,19 @@ static int sec_battery_probe(struct platform_device *pdev)
 	bat->dev = &pdev->dev;
 	sec_battery_parse_dt(pdev, bat);
 
+	/* Single-threaded get: no devm_iio_channel_get from worker/sysfs.
+	 * -EPROBE_DEFER propagates (ADC5 not probed yet); -ENODEV (old
+	 * DTB without adc-temp) continues with FG TEMP fallback. */
+	bat->iio_temp = devm_iio_channel_get(&pdev->dev, "adc-temp");
+	if (PTR_ERR(bat->iio_temp) == -EPROBE_DEFER)
+		return -EPROBE_DEFER;
+	if (IS_ERR(bat->iio_temp)) {
+		dev_warn(&pdev->dev, "no adc-temp channel (%ld), thermal stops disabled\n",
+			 PTR_ERR(bat->iio_temp));
+		bat->iio_temp = NULL;
+	}
+	INIT_DELAYED_WORK(&bat->thermal_work, sec_bat_thermal_work);
+
 	psy_cfg.drv_data = bat;
 	bat->psy_bat = devm_power_supply_register(&pdev->dev,
 						  &sec_battery_desc, &psy_cfg);
@@ -451,6 +590,8 @@ static int sec_battery_probe(struct platform_device *pdev)
 				     "failed to register battery psy\n");
 
 	platform_set_drvdata(pdev, bat);
+	schedule_delayed_work(&bat->thermal_work,
+		msecs_to_jiffies(SEC_BAT_THERMAL_POLL_MS));
 	dev_info(&pdev->dev, "sec-battery hub: fg=%s main=%s direct=%s (deferred)\n",
 		 bat->fuelgauge_name, bat->main_charger_name,
 		 bat->direct_charger_name);
@@ -463,12 +604,21 @@ static const struct of_device_id sec_battery_match_table[] = {
 };
 MODULE_DEVICE_TABLE(of, sec_battery_match_table);
 
+static void sec_battery_remove(struct platform_device *pdev)
+{
+	struct sec_battery_data *bat = platform_get_drvdata(pdev);
+
+	bat->thermal_stopping = true;
+	cancel_delayed_work_sync(&bat->thermal_work);
+}
+
 static struct platform_driver sec_battery_driver = {
 	.driver = {
 		.name = "sec-battery",
 		.of_match_table = sec_battery_match_table,
 	},
 	.probe = sec_battery_probe,
+	.remove = sec_battery_remove,
 };
 module_platform_driver(sec_battery_driver);
 

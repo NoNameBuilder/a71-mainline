@@ -483,7 +483,7 @@ config CHARGER_S2MU106
 
 config BATTERY_SEC
 	tristate "Samsung sec-battery hub"
-	depends on OF
+	depends on OF && IIO
 	help
 	  Aggregates the S2MU106 fuel gauge and charger into the
 	  "battery" power_supply. Direct-charge support is deferred:
