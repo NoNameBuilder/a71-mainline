@@ -1415,15 +1415,15 @@
 	 * count makes the byte length a multiple of 4 and dtbs_check
 	 * then misreads this mask as a gpio-specifier phandle list.
 	 */
-	gpios = /bits/ 16 <4 5 6 7 8 9 10 11 12 17 18 22 24 25 26 29 31 32
+	gpios = /bits/ 16 <0 1 2 3 4 5 6 7 8 9 10 11 12 17 18 22 24 25 26 29 31 32
 		 33 34
 		 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53
 		 54 55 56 57 58 59 60 61 62 63 64 65
 		 66 67 68 69 70 71 72 73 74 75 76 77
 		 78 79 80 81 82 83 84 85 86 87 88 89
-		 90 91 92 93 95 96 97 98 99 100 101 102
+		 90 91 92 93 94 95 96 97 98 99 100 101 102
 		 103 104 105 106 107 110 111 112 113 114 115 116
-		 117 118 119 119>;
+		 117 118 119 119 119>;
 
 	qup_uart0_default: qup-uart0-default-state {
 		pins = "gpio44", "gpio45";
@@ -1779,6 +1779,13 @@
 
 	cci0_i2c0_default: cci0-i2c0-default-state {
 		pins = "gpio17", "gpio18";
+		function = "cci_i2c";
+		drive-strength = <16>;
+		bias-pull-up;
+	};
+
+	cci1_i2c0_default: cci1-i2c0-default-state {
+		pins = "gpio19", "gpio20";
 		function = "cci_i2c";
 		drive-strength = <16>;
 		bias-pull-up;
@@ -2149,13 +2156,6 @@
 	pinctrl-1 = <&sdc2_sleep>;
 	vmmc-supply = <&pm6150l_l9>;
 	vqmmc-supply = <&pm6150l_l6>;
-	/* ponytail: falsifier for ADMA -5 at CMD11 1.8V switch
-	 * (pstore_d2ec). Lane ranking: ADMA fetch > silent vqmmc
-	 * skip > 1.8V electrical. no-1-8-v enumerates at 3.3V only:
-	 * success proves 1.8V causal; same ADMA error at 3.3V
-	 * (Host ctl2=0) proves voltage innocent. Restore if 1.8V
-	 * proven good after ADMA fix. */
-	no-1-8-v;
 	/* The final A71 overlay revision moves card detect to TLMM GPIO 88. */
 	cd-gpios = <&tlmm 88 GPIO_ACTIVE_HIGH>;
 	status = "okay";
@@ -2201,11 +2201,10 @@
 	/delete-property/pinctrl-names;
 	/delete-property/pinctrl-0;
 	/delete-property/pinctrl-1;
-	/* ponytail: TEMP disabled (user order, Dec-13): geni_spi probe
-	 * hangs hard on this unit even with clk_set_rate reprogram
-	 * (b5e8ed22e), blocking display/UFS/touch probes. Restore
-	 * status="okay" when LOCKUP2 root cause is fixed. */
-	status = "disabled";
+	/* ponytail: enabled with spi-geni shape fix (FPFULL addendum:
+	 * wrap1_s0 root alive proven host-side). Residual risk = F1
+	 * latch bits; device falsifier = ET713 type check in log. */
+	status = "okay";
 
 	etspi-spi@0 {
 		compatible = "egis,et713";
@@ -2814,4 +2813,10 @@ a71_snd: sound {
 	status = "okay";
 	pinctrl-names = "default";
 	pinctrl-0 = <&cci0_i2c0_default>;
+};
+
+&cam_cci1 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&cci1_i2c0_default>;
 };
