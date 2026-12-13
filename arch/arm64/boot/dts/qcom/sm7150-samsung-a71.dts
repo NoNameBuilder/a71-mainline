@@ -1424,6 +1424,24 @@
 		bias-disable;
 	};
 
+	/* Stock qupv3_se1_spi: gpio0-3 qup01. Sleep = r06 frag@125.
+	 * gpio1 doubles as ese-det input (frag@126); sleep state
+	 * drives it low, same as stock. */
+	qup_spi1_default: qup-spi1-default-state {
+		pins = "gpio0", "gpio1", "gpio2", "gpio3";
+		function = "qup01";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	qup_spi1_sleep: qup-spi1-sleep-state {
+		pins = "gpio0", "gpio1", "gpio2", "gpio3";
+		function = "gpio";
+		drive-strength = <6>;
+		bias-pull-down;
+		output-low;
+	};
+
 	/* Stock etspi_rstpin (r06 fragment@122): gpio58 reset. */
 	et713_reset_default: et713-reset-default-state {
 		pins = "gpio58";
@@ -2133,7 +2151,7 @@
 	 * to stmfts@49 above; absent IC NACKs probe).
 	 */
 	touchscreen@48 {
-		compatible = "samsung,s6sy761";
+		compatible = "sec,sec_ts", "samsung,s6sy761";
 		reg = <0x48>;
 		interrupt-parent = <&tlmm>;
 		interrupts = <9 IRQ_TYPE_LEVEL_LOW>;
@@ -2258,6 +2276,40 @@
 		clkreq-gpios = <&tlmm 31 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&nfc_default>;
+	};
+};
+
+/*
+ * SE1 SPI (stock qupv3_se1_spi @0x884000): NXP PN61 eSE.
+ * sm7150.dtsi node is a bare register stub; complete it here
+ * (SE2 pattern, GPI DMA channel set 1). IRQ GIC_SPI 602:
+ * downstream sdmmagpie-qupv3.dtsi:208 + ABL ap_boot.dts 0x25a.
+ * If pinctrl probe hangs
+ * (SE6 precedent), drop the pinctrl refs and rely on the
+ * bootloader qup01 mux; falsifier is SPI garbage, not a hang.
+ */
+&qupv3_se1_spi {
+	compatible = "qcom,geni-spi";
+	#address-cells = <1>;
+	#size-cells = <0>;
+	interrupts = <GIC_SPI 602 IRQ_TYPE_LEVEL_HIGH>;
+	clocks = <&gcc GCC_QUPV3_WRAP0_S1_CLK>;
+	clock-names = "se";
+	dmas = <&gpi_dma0 0 1 QCOM_GPI_SPI>,
+	       <&gpi_dma0 1 1 QCOM_GPI_SPI>;
+	dma-names = "tx", "rx";
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&qup_spi1_default>;
+	pinctrl-1 = <&qup_spi1_sleep>;
+	status = "okay";
+
+	nxp_pn61: ese@0 {
+		compatible = "nxp,pn61";
+		reg = <0>;
+		spi-max-frequency = <16000000>;
+		/* TLMM94 pwr-req: stock owned it by the NFCC node. */
+		pwr-req-gpios = <&tlmm 94 GPIO_ACTIVE_HIGH>;
+		ese-det-gpios = <&tlmm 1 GPIO_ACTIVE_HIGH>;
 	};
 };
 

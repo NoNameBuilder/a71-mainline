@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/net/nfc/nxp,pn61.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: NXP PN61 (P61) SPI secure element
+
+maintainers:
+  - NXP Semiconductors
+
+description:
+  Standalone SPI-attached secure element (T=1 framing), accessed
+  from userspace via /dev/p61. Not an NCI NFCC; it sits beside the
+  NFCC on its own SPI bus. DWP (NFCC-routed) access is not modelled.
+
+properties:
+  compatible:
+    const: nxp,pn61
+
+  reg:
+    maxItems: 1
+
+  pwr-req-gpios:
+    description:
+      GPIO asserted by the driver to request eSE power. Ownership
+      moves here from the NFCC node (downstream pn547,pwr_req).
+    maxItems: 1
+
+  ese-det-gpios:
+    description:
+      Optional presence-detect input. Absent or low at probe means
+      no eSE populated (-ENODEV).
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+  - pwr-req-gpios
+  - spi-max-frequency
+
+allOf:
+  - $ref: /schemas/spi/spi-peripheral-props.yaml#
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    spi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        ese@0 {
+            compatible = "nxp,pn61";
+            reg = <0>;
+            spi-max-frequency = <16000000>;
+            pwr-req-gpios = <&tlmm 94 GPIO_ACTIVE_HIGH>;
+            ese-det-gpios = <&tlmm 1 GPIO_ACTIVE_HIGH>;
+        };
+    };
