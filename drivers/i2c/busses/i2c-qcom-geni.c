@@ -553,12 +553,12 @@ static void geni_i2c_gpi_unmap(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 			       void *rx_buf, dma_addr_t rx_addr)
 {
 	if (tx_buf) {
-		dma_unmap_single(gi2c->tx_c->device->dev, tx_addr, msg->len, DMA_TO_DEVICE);
+		dma_unmap_single(gi2c->se.dev->parent, tx_addr, msg->len, DMA_TO_DEVICE);
 		i2c_put_dma_safe_msg_buf(tx_buf, msg, !gi2c->err);
 	}
 
 	if (rx_buf) {
-		dma_unmap_single(gi2c->rx_c->device->dev, rx_addr, msg->len, DMA_FROM_DEVICE);
+		dma_unmap_single(gi2c->se.dev->parent, rx_addr, msg->len, DMA_FROM_DEVICE);
 		i2c_put_dma_safe_msg_buf(rx_buf, msg, !gi2c->err);
 	}
 }
@@ -587,13 +587,16 @@ static int geni_i2c_gpi(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	else
 		map_dirn = DMA_FROM_DEVICE;
 
-	/* ponytail: map via GPI dma-engine device, not QUP parent.
-	 * QUP parent has no iommus/SID, so parent mapping yields an
-	 * address invalid in the GPI SMMU context (SID 0x4d6) and
-	 * transfers time out -110 on A71 SE7. Downstream gives GPI
-	 * its own mapping. Falsifier: single-variable toggle. */
-	addr = dma_map_single(dma_chan->device->dev, dma_buf, msg->len, map_dirn);
-	if (dma_mapping_error(dma_chan->device->dev, addr)) {
+	/* Map via QUP wrapper parent (se.dev->parent), the device
+	 * carrying iommus SID 0x4c3 (sm7150.dtsi qupv3_1). SE7/GPI
+	 * transactions fault in CB9 with SID 0x4c3 (TF), while the
+	 * chan device is gpi_dma1 (SID 0x4d6): mapping there puts
+	 * the IOVA in the wrong domain. Upstream maps via parent;
+	 * downstream maps via wrapper_dev (geni_se_iommu_map_buf).
+	 * GPI ring alloc in gpi.c stays on the GPI device (both
+	 * trees). Falsifier: CB9 faults gone + transfer completes. */
+	addr = dma_map_single(gi2c->se.dev->parent, dma_buf, msg->len, map_dirn);
+	if (dma_mapping_error(gi2c->se.dev->parent, addr)) {
 		i2c_put_dma_safe_msg_buf(dma_buf, msg, false);
 		return -ENOMEM;
 	}
@@ -634,7 +637,7 @@ static int geni_i2c_gpi(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	return 0;
 
 err_config:
-	dma_unmap_single(dma_chan->device->dev, addr, msg->len, map_dirn);
+	dma_unmap_single(gi2c->se.dev->parent, addr, msg->len, map_dirn);
 	i2c_put_dma_safe_msg_buf(dma_buf, msg, false);
 	return ret;
 }
