@@ -500,6 +500,11 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 		return ret;
 
 	ret = clk_bulk_prepare_enable(MAX_LPI_NUM_CLKS, pctrl->clks);
+	if (ret == -ETIMEDOUT || ret == -EPROBE_DEFER) {
+		/* DSP vote timeout (AVS not ready yet): retry later. */
+		dev_err(dev, "Can't enable clocks: %d (deferring)\n", ret);
+		return -EPROBE_DEFER;
+	}
 	if (ret)
 		return dev_err_probe(dev, ret, "Can't enable clocks\n");
 

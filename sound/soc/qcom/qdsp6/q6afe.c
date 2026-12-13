@@ -994,6 +994,26 @@ static int q6afe_callback(struct apr_device *adev, struct apr_resp_pkt *data)
 				wake_up(&afe->wait);
 			}
 			break;
+		case AFE_CMD_REMOTE_LPASS_CORE_HW_VOTE_REQUEST:
+			/*
+			 * Basic-result reply to a vote. Device log proves
+			 * the error case arrives only this way (status 0x3,
+			 * then 3 s timeout at HEAD). Wake only on error:
+			 * caller returns -EINVAL on status>0 and never reads
+			 * vote_result. A basic success (if any) must not
+			 * wake before the RSP packet sets vote_result -
+			 * that handler stays the sole success waker.
+			 * ponytail: if basic-success-only ever proven on
+			 * device, set vote_result=0 and wake here too.
+			 */
+			if (res->status) {
+				afe->vote_result = 0;
+				afe->result.opcode =
+					AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST;
+				afe->result.status = res->status;
+				wake_up(&afe->wait);
+			}
+			break;
 		default:
 			dev_err(afe->dev, "Unknown cmd 0x%x\n",	res->opcode);
 			break;

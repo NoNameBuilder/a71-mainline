@@ -1349,6 +1349,9 @@ static int qcom_slim_ngd_enable(struct qcom_slim_ngd_ctrl *ctrl, bool enable)
 		ret = slim_register_controller(&ctrl->ctrl);
 		if (ret) {
 			dev_err(ctrl->dev, "error adding slim controller\n");
+			/* Clear handle so a later UP notification retries
+			 * instead of wedging on the dup-UP guard. */
+			qcom_slim_qmi_exit(ctrl);
 			return ret;
 		}
 
@@ -1461,6 +1464,13 @@ static void qcom_slim_ngd_up_worker(struct work_struct *work)
 	}
 
 	mutex_lock(&ctrl->ssr_lock);
+	/* Duplicate UP notification (SSR + PDR both registered):
+	 * controller already enabled by the first worker invocation.
+	 * Check under ssr_lock, the same lock qmi_exit takes on DOWN. */
+	if (ctrl->qmi.handle) {
+		mutex_unlock(&ctrl->ssr_lock);
+		return;
+	}
 	qcom_slim_ngd_enable(ctrl, true);
 	mutex_unlock(&ctrl->ssr_lock);
 }
