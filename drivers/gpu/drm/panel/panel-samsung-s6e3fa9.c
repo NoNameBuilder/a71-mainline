@@ -1497,9 +1497,11 @@ static int s6e3fa9_panel_probe(struct mipi_dsi_device *dsi)
 	 * different DDI/panel (r00/r01 revs, lane_panelvar): never let the
 	 * bare substring select the S6E uk01 variant for them. */
 	if (saved_command_line && strstr(saved_command_line, "ANA6705_AMS670TD01"))
-		dev_info(dev, "ANA6705 TD01 panel on cmdline; s6e3fa9 variant untouched\n");
+		return dev_err_probe(dev, -ENODEV,
+				     "ANA6705 TD01 panel fitted, no s6e3fa9 driver for this DDI\n");
 	else if (saved_command_line && strstr(saved_command_line, "ANA6705_AMS667UK01"))
-		dev_info(dev, "ANA6705 UK01 panel on cmdline; s6e3fa9 variant untouched\n");
+		return dev_err_probe(dev, -ENODEV,
+				     "ANA6705 UK01 panel fitted, no s6e3fa9 driver for this DDI\n");
 	else if (saved_command_line && strstr(saved_command_line, "AMS667UK01"))
 		ctx->is_uk01 = true;
 	else if (saved_command_line && strstr(saved_command_line, "AMB667UM06"))
