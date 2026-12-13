@@ -295,6 +295,7 @@ static int ana6705_panel_bl_update_status(struct backlight_device *bl)
 	unsigned int cd_index;
 	u16 cd;
 	u8 b7[47];
+	u8 acl[2] = {0x55, 0x03};
 	u8 p51[3] = {0x51};
 	int ret;
 
@@ -302,6 +303,12 @@ static int ana6705_panel_bl_update_status(struct backlight_device *bl)
 	if (backlight_is_blank(bl))
 		return 0;
 
+	/* ponytail: ACL on-byte is 0x03 at every level here. Downstream
+	 * ANA-UK01 uses 0x01 above level 255, paired with its HBM gamma
+	 * (53 e8), which ML does not send yet (levels >255 clamp to the
+	 * normal gamma below); switch to 0x01 when HBM gamma lands.
+	 * TD01 downstream sends 0x03 unconditionally.
+	 */
 	if (brightness > 365)
 		brightness = 365;
 
@@ -325,9 +332,20 @@ static int ana6705_panel_bl_update_status(struct backlight_device *bl)
 	p51[1] = (cd >> 8) & 3;
 	p51[2] = cd & 0xff;
 
-	/* LEVEL1-wrapped gamma-mode2 packet: 53 28 (normal smooth
-	 * transition), B7, then 51 carrying the candela cd value.
+	/* LEVEL1-wrapped packet: ACL on (55 03), then gamma-mode2
+	 * 53 28 (normal smooth transition), B7, then 51 carrying the
+	 * candela cd value. Matches downstream ss_brightness_dcs order
+	 * (acl_on before gamma_mode2) and s6e3fa9 above.
 	 */
+	ret = ana6705_dcs_write(dsi, (const u8[]){0xf0, 0x5a, 0x5a}, 3);
+	if (ret < 0)
+		return ret;
+	ret = ana6705_dcs_write(dsi, acl, sizeof(acl));
+	if (ret < 0)
+		return ret;
+	ret = ana6705_dcs_write(dsi, (const u8[]){0xf0, 0xa5, 0xa5}, 3);
+	if (ret < 0)
+		return ret;
 	ret = ana6705_dcs_write(dsi, (const u8[]){0xf0, 0x5a, 0x5a}, 3);
 	if (ret < 0)
 		return ret;
