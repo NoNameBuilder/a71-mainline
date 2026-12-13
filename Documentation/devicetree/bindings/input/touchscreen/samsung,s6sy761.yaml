@@ -25,6 +25,15 @@ properties:
   avdd-supply: true
   vdd-supply: true
 
+  firmware-name:
+    description: |
+      Touch firmware blobs, ordered as in the A71 stock DTS
+      sec,firmware_name. Index selection is by LCD type byte, see driver.
+    minItems: 1
+    maxItems: 2
+    items:
+      type: string
+
 unevaluatedProperties: false
 
 required:

@@ -4,6 +4,8 @@
 // Copyright (c) 2017 Samsung Electronics Co., Ltd.
 // Copyright (c) 2017 Andi Shyti <andi@etezian.org>
 
+#include <linux/firmware.h>
+#include <linux/property.h>
 #include <linux/unaligned.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
@@ -28,6 +30,32 @@
 #define S6SY761_READ_ALL_EVENT		0x61
 #define S6SY761_CLEAR_EVENT_STACK	0x62
 #define S6SY761_APPLICATION_MODE	0xe4
+#define S6SY761_SW_RESET		0x12
+#define S6SY761_ENTER_FW_MODE		0x57
+#define S6SY761_READ_IMG_VERSION	0xa5
+#define S6SY761_READ_TS_STATUS		0xaf
+#define S6SY761_FLASH_READ_ADDR		0xd0
+#define S6SY761_FLASH_READ_SIZE		0xd1
+#define S6SY761_FLASH_READ_DATA		0xd2
+#define S6SY761_FLASH_ERASE		0xd8
+#define S6SY761_FLASH_WRITE		0xd9
+#define S6SY761_FLASH_PADDING		0xda
+
+#define S6SY761_FW_HEADER_SIGN		0x53494654 /* 'TFIS' */
+#define S6SY761_FW_CHUNK_SIGN		0x53434654 /* 'TFCS' */
+#define S6SY761_FW_PAGE_SIZE		512
+#define S6SY761_FW_VERIFY_CHUNK		1024
+#define S6SY761_FW_WRITE_CHUNK		256
+#define S6SY761_TS_MODE_FLASH		4
+
+/* Stock/LOS select the fw bin by cmdline lcd_id byte (no panel coupling). */
+static int s6sy761_lcd_id = -EINVAL;
+static int s6sy761_parse_lcd_id(char *val)
+{
+	kstrtouint(val, 0, &s6sy761_lcd_id);
+	return 0;
+}
+early_param("lcd_id", s6sy761_parse_lcd_id);
 
 /* events */
 #define S6SY761_EVENT_INFO		0x02
@@ -115,7 +143,44 @@ struct s6sy761_data {
 
 	u16 devid;
 	u8 tx_channel;
+	const char *fw_name;
+	u8 boot_ver[3];
 };
+
+/* Bulk I2C helpers for the fw path (LOS retry x3/1ms shape). */
+static int s6sy761_write_burst(struct s6sy761_data *sdata,
+			       const u8 *buf, int len)
+{
+	int ret, i;
+
+	for (i = 0; i < 3; i++) {
+		ret = i2c_master_send(sdata->client, buf, len);
+		if (ret == len)
+			return 0;
+		msleep(1);
+	}
+	return ret < 0 ? ret : -EIO;
+}
+
+static int s6sy761_read_reg(struct s6sy761_data *sdata, u8 reg,
+			    u8 *buf, int len)
+{
+	struct i2c_msg msgs[2] = {
+		{ .addr = sdata->client->addr, .flags = 0,
+		  .len = 1, .buf = &reg },
+		{ .addr = sdata->client->addr, .flags = I2C_M_RD,
+		  .len = len, .buf = buf },
+	};
+	int ret, i;
+
+	for (i = 0; i < 3; i++) {
+		ret = i2c_transfer(sdata->client->adapter, msgs, 2);
+		if (ret == 2)
+			return 0;
+		msleep(1);
+	}
+	return ret < 0 ? ret : -EIO;
+}
 
 /*
  * We can't simply use i2c_smbus_read_i2c_block_data because we
@@ -376,7 +441,7 @@ static int s6sy761_wait_boot_ready(struct s6sy761_data *sdata)
 	return -ETIMEDOUT;
 }
 
-static int s6sy761_power_on(struct s6sy761_data *sdata)
+static int s6sy761_power_on_raw(struct s6sy761_data *sdata)
 {
 	int ret;
 
@@ -394,6 +459,17 @@ static int s6sy761_power_on(struct s6sy761_data *sdata)
 	}
 
 	msleep(140);
+
+	return 0;
+}
+
+static int s6sy761_power_on(struct s6sy761_data *sdata)
+{
+	int ret;
+
+	ret = s6sy761_power_on_raw(sdata);
+	if (ret)
+		return ret;
 
 	ret = s6sy761_wait_boot_ready(sdata);
 	if (ret)
@@ -419,15 +495,288 @@ static int s6sy761_power_on(struct s6sy761_data *sdata)
 	return 0;
 }
 
+static int s6sy761_enter_fw_mode(struct s6sy761_data *sdata)
+{
+	u8 cmd[3] = { S6SY761_ENTER_FW_MODE, 0x55, 0xAC };
+	int ret;
+
+	ret = s6sy761_write_burst(sdata, cmd, sizeof(cmd));
+	if (ret)
+		return ret;
+	msleep(20);
+
+	ret = i2c_smbus_read_byte_data(sdata->client, S6SY761_BOOT_STATUS);
+	if (ret != S6SY761_BS_BOOT_LOADER)
+		return ret < 0 ? ret : -EIO;
+	msleep(10);
+
+	return s6sy761_read_reg(sdata, S6SY761_DEVICE_ID, sdata->boot_ver, 3);
+}
+
+static int s6sy761_flash_chunk(struct s6sy761_data *sdata,
+			       u32 addr, u32 size, const u8 *data, int retry)
+{
+	u8 page_buf[S6SY761_FW_PAGE_SIZE];
+	u8 burst[6];
+	u32 page_start = addr / S6SY761_FW_PAGE_SIZE;
+	u32 page_num = DIV_ROUND_UP(size, S6SY761_FW_PAGE_SIZE);
+	u32 p;
+	int ret;
+
+	/* Erase */
+	burst[0] = S6SY761_FLASH_ERASE;
+	put_unaligned_be16(page_start, &burst[1]);
+	put_unaligned_be16(page_num, &burst[3]);
+	burst[5] = burst[1] + burst[2] + burst[3] + burst[4];
+	ret = s6sy761_write_burst(sdata, burst, 6);
+	if (ret)
+		return ret;
+	msleep(page_num + 10);
+
+	/* Pages descending; last (partial) page first. */
+	for (p = page_num; p > 0; p--) {
+		u32 idx = p - 1;
+		u32 copy = (idx == page_num - 1) ?
+			(size % S6SY761_FW_PAGE_SIZE ? :
+			 S6SY761_FW_PAGE_SIZE) : S6SY761_FW_PAGE_SIZE;
+		int attempt, pass;
+
+		memset(page_buf, 0, sizeof(page_buf));
+		memcpy(page_buf, data + idx * S6SY761_FW_PAGE_SIZE, copy);
+
+		for (pass = 0; pass < (retry ? 2 : 1); pass++) {
+			if (sdata->boot_ver[0] == 0xB2) {
+				u8 frame[2 + S6SY761_FW_PAGE_SIZE + 1];
+				u32 sum = 0;
+				int i;
+
+				frame[0] = S6SY761_FLASH_WRITE;
+				put_unaligned_be16(idx, &frame[1]);
+				memcpy(&frame[3], page_buf, S6SY761_FW_PAGE_SIZE);
+				for (i = 1; i < 3 + S6SY761_FW_PAGE_SIZE; i++)
+					sum += frame[i];
+				frame[3 + S6SY761_FW_PAGE_SIZE] = sum;
+				ret = s6sy761_write_burst(sdata, frame, sizeof(frame));
+				if (ret)
+					return ret;
+			} else {
+				u8 payload[2 + S6SY761_FW_PAGE_SIZE + 1];
+				u32 sum = 0;
+				int i, off = 0, first = 1;
+
+				put_unaligned_be16(idx, &payload[0]);
+				memcpy(&payload[2], page_buf, S6SY761_FW_PAGE_SIZE);
+				for (i = 0; i < 2 + S6SY761_FW_PAGE_SIZE; i++)
+					sum += payload[i];
+				payload[2 + S6SY761_FW_PAGE_SIZE] = sum;
+				while (off < (int)sizeof(payload)) {
+					u8 frame[1 + S6SY761_FW_WRITE_CHUNK];
+					int chunk = min_t(int,
+						S6SY761_FW_WRITE_CHUNK,
+						(int)sizeof(payload) - off);
+
+					frame[0] = first ? S6SY761_FLASH_WRITE :
+							   S6SY761_FLASH_PADDING;
+					memcpy(&frame[1], &payload[off], chunk);
+					ret = s6sy761_write_burst(sdata, frame,
+								  chunk + 1);
+					if (ret)
+						return ret;
+					first = 0;
+					off += chunk;
+				}
+			}
+			if (retry && pass == 0)
+				msleep(50);
+			(void)attempt;
+			msleep(5);
+		}
+	}
+
+	/* Verify by readback, <=1024 B units. */
+	for (p = 0; p < size; p += S6SY761_FW_VERIFY_CHUNK) {
+		u8 rbuf[S6SY761_FW_VERIFY_CHUNK];
+		u32 len = min_t(u32, S6SY761_FW_VERIFY_CHUNK, size - p);
+		int try;
+
+		for (try = 0; try < 3; try++) {
+			burst[0] = S6SY761_FLASH_READ_ADDR;
+			put_unaligned_be32(addr + p, &burst[1]);
+			ret = s6sy761_write_burst(sdata, burst, 5);
+			if (ret)
+				return ret;
+			udelay(10);
+			burst[0] = S6SY761_FLASH_READ_SIZE;
+			put_unaligned_be16(len, &burst[1]);
+			ret = s6sy761_write_burst(sdata, burst, 3);
+			if (ret)
+				return ret;
+			udelay(10);
+			ret = s6sy761_read_reg(sdata, S6SY761_FLASH_READ_DATA,
+					       rbuf, len);
+			if (!ret && !memcmp(rbuf, data + p, len))
+				break;
+		}
+		if (try == 3)
+			return -EIO;
+	}
+
+	return 0;
+}
+
+static int s6sy761_firmware_flash(struct s6sy761_data *sdata,
+				  const u8 *fw, int fw_size, int retry)
+{
+	u32 num_chunk, off;
+	int ret, i;
+
+	ret = s6sy761_enter_fw_mode(sdata);
+	if (ret)
+		return ret;
+
+	num_chunk = get_unaligned_le32(fw + 52);
+	off = 64;
+	for (i = 0; i < (int)num_chunk; i++) {
+		u32 addr = get_unaligned_le32(fw + off + 4);
+		u32 size = get_unaligned_le32(fw + off + 8);
+
+		ret = s6sy761_flash_chunk(sdata, addr, size, fw + off + 16, retry);
+		if (ret)
+			return ret;
+		off += 16 + size;
+	}
+
+	/* SW reset into application. */
+	{
+		u8 cmd = S6SY761_SW_RESET;
+
+		ret = s6sy761_write_burst(sdata, &cmd, 1);
+		if (ret)
+			return ret;
+	}
+	msleep(100);
+
+	ret = s6sy761_wait_boot_ready(sdata);
+	if (ret)
+		return ret;
+
+	ret = i2c_smbus_write_byte(sdata->client, S6SY761_SENSE_ON);
+	if (ret)
+		return ret;
+
+	ret = i2c_smbus_read_byte_data(sdata->client, S6SY761_BOOT_STATUS);
+	if (ret != S6SY761_BS_APPLICATION)
+		return ret < 0 ? ret : -EIO;
+
+	return 0;
+}
+
+static int s6sy761_fw_update(struct s6sy761_data *sdata, bool force)
+{
+	const struct firmware *fw;
+	u32 total, num_chunk, off, i;
+	bool need = false;
+	int ret, attempt;
+	u8 ic[4];
+
+	if (!sdata->fw_name)
+		return 0;
+
+	dev_info(&sdata->client->dev, "initial firmware update %s\n",
+		 sdata->fw_name);
+	ret = request_firmware(&fw, sdata->fw_name, &sdata->client->dev);
+	if (ret)
+		return ret;
+	dev_info(&sdata->client->dev, "request firmware done! size = %d\n",
+		 (int)fw->size);
+
+	/* Strict header pre-validation (no I2C traffic on bad bins). */
+	num_chunk = 0;
+	if (fw->size >= 64 &&
+	    get_unaligned_le32(fw->data) == S6SY761_FW_HEADER_SIGN) {
+		total = get_unaligned_le32(fw->data + 8);
+		num_chunk = get_unaligned_le32(fw->data + 52);
+		off = 64;
+		if (total == fw->size && num_chunk <= 8) {
+			for (i = 0; i < num_chunk; i++) {
+				u32 size;
+
+				if (off + 16 > fw->size ||
+				    get_unaligned_le32(fw->data + off) !=
+				    S6SY761_FW_CHUNK_SIGN)
+					break;
+				size = get_unaligned_le32(fw->data + off + 8);
+				off += 16 + size;
+			}
+			if (i == num_chunk && off == fw->size)
+				need = true;
+		}
+	}
+	if (!need) {
+		dev_err(&sdata->client->dev, "invalid fw header\n");
+		release_firmware(fw);
+		return -EINVAL;
+	}
+
+	/* Version check (bringup=3 policy: force on mismatch). */
+	ret = i2c_smbus_read_byte_data(sdata->client, S6SY761_BOOT_STATUS);
+	if (ret == S6SY761_BS_BOOT_LOADER) {
+		need = true;
+	} else if (ret >= 0) {
+		u32 bin[4];
+		int j;
+
+		ret = s6sy761_read_reg(sdata, S6SY761_READ_IMG_VERSION, ic, 4);
+		if (ret) {
+			release_firmware(fw);
+			return ret;
+		}
+		for (j = 0; j < 4; j++)
+			bin[j] = fw->data[16 + j];
+		need = memcmp(ic, bin, 3) != 0 || ic[3] < bin[3];
+	} else {
+		release_firmware(fw);
+		return ret;
+	}
+
+	if (!need && !force) {
+		dev_info(&sdata->client->dev, "skip fw update\n");
+		release_firmware(fw);
+		return 0;
+	}
+
+	for (attempt = 0; attempt < 3; attempt++) {
+		ret = s6sy761_firmware_flash(sdata, fw->data, fw->size, attempt);
+		if (!ret)
+			break;
+	}
+	release_firmware(fw);
+	if (attempt == 3)
+		return -EIO;
+
+	dev_info(&sdata->client->dev, "fw update success\n");
+	return 0;
+}
+
 static int s6sy761_hw_init(struct s6sy761_data *sdata,
 			   unsigned int *max_x, unsigned int *max_y)
 {
 	u8 buffer[S6SY761_PANEL_ID_SIZE]; /* larger read size */
+	u8 ts_status[4] = { 0 };
+	u8 integrity = 0, boot = 0;
+	bool valid = false, force;
 	int ret;
 
-	ret = s6sy761_power_on(sdata);
+	ret = s6sy761_power_on_raw(sdata);
 	if (ret)
 		return ret;
+
+	/* LOS ignores wait_boot_ready here: a wedged-boot IC is exactly
+	 * the recovery case fw_update handles. */
+	ret = s6sy761_wait_boot_ready(sdata);
+	if (ret)
+		dev_warn(&sdata->client->dev,
+			 "boot not ready (%d), continuing to fw check\n", ret);
 
 	ret = i2c_smbus_read_i2c_block_data(sdata->client,
 					    S6SY761_DEVICE_ID,
@@ -437,6 +786,39 @@ static int s6sy761_hw_init(struct s6sy761_data *sdata,
 		return ret;
 
 	sdata->devid = get_unaligned_be16(buffer + 1);
+
+	/* Health reads: errors log-and-continue (LOS), fw decision below
+	 * is the arbiter. */
+	ret = i2c_smbus_read_byte_data(sdata->client,
+				       S6SY761_FIRMWARE_INTEGRITY);
+	if (ret >= 0)
+		integrity = ret;
+	else
+		dev_warn(&sdata->client->dev, "integrity read err %d\n", ret);
+
+	ret = i2c_smbus_read_byte_data(sdata->client, S6SY761_BOOT_STATUS);
+	if (ret >= 0)
+		boot = ret;
+	else
+		dev_warn(&sdata->client->dev, "boot status read err %d\n", ret);
+
+	if (boot == S6SY761_BS_APPLICATION) {
+		ret = s6sy761_read_reg(sdata, S6SY761_READ_TS_STATUS,
+				       ts_status, 4);
+		if (ret)
+			dev_warn(&sdata->client->dev, "ts status read err %d\n", ret);
+	}
+
+	valid = (integrity & 0x80) != 0;
+	force = !valid || (boot == S6SY761_BS_APPLICATION &&
+			   ts_status[1] == S6SY761_TS_MODE_FLASH);
+
+	ret = s6sy761_fw_update(sdata, force);
+	if (ret && (!valid || boot != S6SY761_BS_APPLICATION))
+		return ret;
+	if (ret)
+		dev_warn(&sdata->client->dev,
+			 "fw update failed (%d) but IC healthy, continuing\n", ret);
 
 	ret = i2c_smbus_read_i2c_block_data(sdata->client,
 					    S6SY761_PANEL_INFO,
@@ -458,8 +840,17 @@ static int s6sy761_hw_init(struct s6sy761_data *sdata,
 				       S6SY761_FIRMWARE_INTEGRITY);
 	if (ret < 0)
 		return ret;
-	else if (ret != S6SY761_FW_OK)
+	else if (!(ret & S6SY761_FW_OK))
 		return -ENODEV;
+
+	/* enable touch functionality (after fw update, LOS order) */
+	ret = i2c_smbus_write_word_data(sdata->client,
+					S6SY761_TOUCH_FUNCTION,
+					S6SY761_MASK_TOUCH |
+					S6SY761_MASK_PALM |
+					S6SY761_MASK_WET);
+	if (ret)
+		return ret;
 
 	return 0;
 }
@@ -521,6 +912,28 @@ static int s6sy761_probe(struct i2c_client *client)
 	err = devm_add_action_or_reset(&client->dev, s6sy761_power_off, sdata);
 	if (err)
 		return err;
+
+	{
+		const char *names[2] = { NULL, NULL };
+		int n;
+
+		n = fwnode_property_read_string_array(dev_fwnode(&client->dev),
+						      "firmware-name",
+						      names, 2);
+		if (n > 0) {
+			u8 byte = (s6sy761_lcd_id >> 8) & 0xff;
+
+			if (s6sy761_lcd_id == 0xffffff)
+				dev_warn(&client->dev, "PBA lcd_id, skipping fw update\n");
+			else if (byte == 0x00)
+				sdata->fw_name = names[0];
+			else if ((byte == 0x40 || byte == 0x80 || byte == 0x44) && n > 1)
+				sdata->fw_name = names[1];
+			else
+				dev_warn(&client->dev, "unknown lcd byte 0x%02x, skipping fw update\n",
+					 byte);
+		}
+	}
 
 	err = s6sy761_hw_init(sdata, &max_x, &max_y);
 	if (err)
@@ -660,6 +1073,8 @@ static struct i2c_driver s6sy761_driver = {
 
 module_i2c_driver(s6sy761_driver);
 
+MODULE_FIRMWARE("tsp_sec/y771_a71.bin");
+MODULE_FIRMWARE("tsp_sec/y771_a71_1l.bin");
 MODULE_AUTHOR("Andi Shyti <andi.shyti@samsung.com>");
 MODULE_DESCRIPTION("Samsung S6SY761 Touch Screen");
 MODULE_LICENSE("GPL v2");

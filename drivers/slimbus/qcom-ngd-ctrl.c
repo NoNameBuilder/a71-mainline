@@ -1340,9 +1340,14 @@ static int qcom_slim_ngd_enable(struct qcom_slim_ngd_ctrl *ctrl, bool enable)
 		complete(&ctrl->qmi.qmi_comp);
 		if (!pm_runtime_enabled(ctrl->ctrl.dev) ||
 			 !pm_runtime_suspended(ctrl->ctrl.dev))
-			qcom_slim_ngd_runtime_resume(ctrl->ctrl.dev);
+			ret = qcom_slim_ngd_runtime_resume(ctrl->ctrl.dev);
 		else
-			pm_runtime_resume(ctrl->ctrl.dev);
+			ret = pm_runtime_resume(ctrl->ctrl.dev);
+		if (ret) {
+			dev_err(ctrl->dev, "runtime resume fail, ret:%d\n", ret);
+			qcom_slim_qmi_exit(ctrl);
+			return ret;
+		}
 
 		pm_runtime_mark_last_busy(ctrl->ctrl.dev);
 		pm_runtime_put(ctrl->ctrl.dev);
@@ -1350,6 +1355,10 @@ static int qcom_slim_ngd_enable(struct qcom_slim_ngd_ctrl *ctrl, bool enable)
 		ret = slim_register_controller(&ctrl->ctrl);
 		if (ret) {
 			dev_err(ctrl->dev, "error adding slim controller\n");
+			/* Roll back resume side effects so the retry loop
+			 * re-runs power_up from DOWN (perf B5). */
+			ctrl->state = QCOM_SLIM_NGD_CTRL_DOWN;
+			reinit_completion(&ctrl->qmi.qmi_comp);
 			/* Clear handle so a later UP notification retries
 			 * instead of wedging on the dup-UP guard. */
 			qcom_slim_qmi_exit(ctrl);

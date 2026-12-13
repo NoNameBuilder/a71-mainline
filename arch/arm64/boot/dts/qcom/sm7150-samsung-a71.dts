@@ -2674,6 +2674,7 @@
 		 * Driver tolerates a busy reset if ABL re-adds the prop. */
 		vdd-supply = <&tsp_dvdd>;
 		avdd-supply = <&tsp_ldo_avdd>;
+		firmware-name = "tsp_sec/y771_a71_1l.bin", "tsp_sec/y771_a71.bin";
 		pinctrl-names = "default";
 		pinctrl-0 = <&ts_sec_default>;
 	};
