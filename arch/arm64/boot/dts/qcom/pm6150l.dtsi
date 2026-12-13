@@ -19,7 +19,7 @@
 					type = "passive";
 				};
 
-				trip1 {
+				pm6150l_die_trip1: trip1 {
 					temperature = <115000>;
 					hysteresis = <0>;
 					type = "hot";

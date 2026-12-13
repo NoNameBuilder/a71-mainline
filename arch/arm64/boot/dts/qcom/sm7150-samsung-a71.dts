@@ -382,7 +382,7 @@
 			trips {
 				gpu0_active: active-config0 {
 					temperature = <95000>;
-					hysteresis = <1000>;
+					hysteresis = <0>;
 					type = "passive";
 				};
 
@@ -407,7 +407,7 @@
 			trips {
 				gpu1_active: active-config0 {
 					temperature = <95000>;
-					hysteresis = <1000>;
+					hysteresis = <0>;
 					type = "passive";
 				};
 
@@ -692,6 +692,13 @@
 
 		pm6150-thermal {
 			polling-delay = <1000>;
+
+			cooling-maps {
+				map0 {
+					trip = <&pm6150_trip0>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>, <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
 		};
 
 		pm6150l-thermal {
@@ -704,6 +711,11 @@
 			cooling-maps {
 				map0 {
 					trip = <&pm6150l_die_trip0>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>, <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+
+				map1 {
+					trip = <&pm6150l_die_trip1>;
 					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>, <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
@@ -1338,13 +1350,13 @@
 		pm6150_l4: ldo4 {
 			regulator-min-microvolt = <824000>;
 			regulator-max-microvolt = <920000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		pm6150_l11: ldo11 {
 			regulator-min-microvolt = <1696000>;
 			regulator-max-microvolt = <1984000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		/* UFS vccq2 only consumer: stock sets 1.80 V exactly;
@@ -1352,53 +1364,53 @@
 		pm6150_l12: ldo12 {
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1800000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		pm6150_l17: ldo17 {
 			regulator-min-microvolt = <3000000>;
 			regulator-max-microvolt = <3000000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		pm6150_l19: ldo19 {
 			regulator-min-microvolt = <2950000>;
 			regulator-max-microvolt = <2960000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		L10A: pm6150_l10: ldo10 {
 			regulator-min-microvolt = <1720000>;
 			regulator-max-microvolt = <1832000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		/* WCD9375 buck rail (stock L15A). */
 		L15A: pm6150_l15: ldo15 {
 			regulator-min-microvolt = <1696000>;
 			regulator-max-microvolt = <1904000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		/* WCN3990 cx-mx rail (stock WCSS_CX). */
 		pm6150_l9: ldo9 {
 			regulator-min-microvolt = <624000>;
 			regulator-max-microvolt = <760000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		/* Stock rail, unused on mainline (ABL overlay symbol). */
 		pm6150_l6: ldo6 {
-			regulator-min-microvolt = <1050000>;
+			regulator-min-microvolt = <1096000>;
 			regulator-max-microvolt = <1304000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		/* Stock rail, unused on mainline (ABL overlay symbol). */
 		pm6150_l13: ldo13 {
 			regulator-min-microvolt = <1696000>;
 			regulator-max-microvolt = <1904000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 			/*
 			 * Stock display vddio rail: downstream never votes
 			 * it (ABL/firmware leaves it on); always-on mirrors
@@ -1419,7 +1431,7 @@
 		pm6150_l18: ldo18 {
 			regulator-min-microvolt = <2800000>;
 			regulator-max-microvolt = <2800000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 			regulator-always-on;
 		};
 
@@ -1428,7 +1440,37 @@
 		pm6150_l16: ldo16 {
 			regulator-min-microvolt = <3300000>;
 			regulator-max-microvolt = <3300000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+		/* LOS sdmmagpie-regulator.dtsi missing VRM LDOs (init=LPM). */
+		pm6150_l1: ldo1 {
+			regulator-min-microvolt = <1096000>;
+			regulator-max-microvolt = <1304000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150_l2: ldo2 {
+			regulator-min-microvolt = <944000>;
+			regulator-max-microvolt = <1056000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150_l3: ldo3 {
+			regulator-min-microvolt = <968000>;
+			regulator-max-microvolt = <1064000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150_l5: ldo5 {
+			regulator-min-microvolt = <2600000>;
+			regulator-max-microvolt = <2800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150_l14: ldo14 {
+			regulator-min-microvolt = <1720000>;
+			regulator-max-microvolt = <1856000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 	};
 
@@ -1442,19 +1484,19 @@
 			 * single-value like other proven rails. */
 			regulator-min-microvolt = <1200000>;
 			regulator-max-microvolt = <1200000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		pm6150l_l6: ldo6 {
 			regulator-min-microvolt = <1648000>;
 			regulator-max-microvolt = <3100000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		pm6150l_l9: ldo9 {
 			regulator-min-microvolt = <2950000>;
 			regulator-max-microvolt = <3000000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		/* ET713/stmfts avdd (enable-only, disabled today):
@@ -1462,40 +1504,40 @@
 		pm6150l_l7: ldo7 {
 			regulator-min-microvolt = <3300000>;
 			regulator-max-microvolt = <3300000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		/* WCN3990 rails (stock icnss supplies). */
 		pm6150l_l1: ldo1 {
 			regulator-min-microvolt = <1616000>;
 			regulator-max-microvolt = <1984000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		pm6150l_l2: ldo2 {
 			regulator-min-microvolt = <1200000>;
 			regulator-max-microvolt = <1352000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		pm6150l_l10: ldo10 {
 			regulator-min-microvolt = <3200000>;
 			regulator-max-microvolt = <3312000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		/* WCD9375 mic-bias rail (stock BOB). */
 		BOB: pm6150l_bob: bob {
 			regulator-min-microvolt = <3296000>;
 			regulator-max-microvolt = <3960000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
 		};
 
 		/* Stock rail, unused on mainline (ABL overlay symbol). */
 		pm6150l_l8: ldo8 {
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1900000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 
 		/* Grip-main dvdd (enable-only driver): stock pin 3.3V.
@@ -1503,7 +1545,31 @@
 		pm6150l_l11: ldo11 {
 			regulator-min-microvolt = <3300000>;
 			regulator-max-microvolt = <3300000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+		/* LOS sdmmagpie-regulator.dtsi missing VRM rails (init=LPM). */
+		pm6150l_l4: ldo4 {
+			regulator-min-microvolt = <1648000>;
+			regulator-max-microvolt = <2950000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150l_l5: ldo5 {
+			regulator-min-microvolt = <1648000>;
+			regulator-max-microvolt = <2950000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150l_s1: smps1 {
+			regulator-min-microvolt = <1000000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150l_s8: smps8 {
+			regulator-min-microvolt = <1120000>;
+			regulator-max-microvolt = <1408000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
 		};
 	};
 };
@@ -1538,10 +1604,19 @@
 		 117 118 119 119 119>;
 
 	qup_uart0_default: qup-uart0-default-state {
-		pins = "gpio44", "gpio45";
-		function = "qup12";
-		drive-strength = <2>;
-		bias-disable;
+		tx-pins {
+			pins = "gpio44";
+			function = "qup12";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		rx-pins {
+			pins = "gpio45";
+			function = "qup12";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
 	};
 
 	hall_sensor_default: hall-sensor-default-state {
@@ -1559,10 +1634,20 @@
 	};
 
 	qup_uart0_sleep: qup-uart0-sleep-state {
-		pins = "gpio44", "gpio45";
-		function = "gpio";
-		drive-strength = <2>;
-		bias-disable;
+		tx-pins {
+			pins = "gpio44";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+			input-enable;
+		};
+
+		rx-pins {
+			pins = "gpio45";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
 	};
 
 	/*
@@ -1690,7 +1775,7 @@
 		pins = "gpio34", "gpio35";
 		function = "gpio";
 		drive-strength = <2>;
-		bias-pull-up;
+		bias-disable;
 	};
 
 	/* Stock nfc_int (gpio37) + nfc_enable (gpio12 ven, gpio36
@@ -1892,6 +1977,35 @@
 		function = "cci_i2c";
 		drive-strength = <16>;
 		bias-pull-up;
+	};
+
+	cci0_i2c0_sleep: cci0-i2c0-sleep-state {
+		pins = "gpio17", "gpio18";
+		function = "cci_i2c";
+		drive-strength = <16>;
+		bias-disable;
+	};
+
+	cci0_i2c1_sleep: cci0-i2c1-sleep-state {
+		pins = "gpio19", "gpio20";
+		function = "cci_i2c";
+		drive-strength = <16>;
+		bias-disable;
+	};
+
+	/* cam_cci1 controller bus (LOS cci2_active, gpio27/28). */
+	cci1_i2c0_default: cci1-i2c0-default-state {
+		pins = "gpio27", "gpio28";
+		function = "cci_i2c";
+		drive-strength = <16>;
+		bias-pull-up;
+	};
+
+	cci1_i2c0_sleep: cci1-i2c0-sleep-state {
+		pins = "gpio27", "gpio28";
+		function = "cci_i2c";
+		drive-strength = <16>;
+		bias-disable;
 	};
 
 	/* Stock ufs_reset dedicated pad states (sdmmagpie-pinctrl.dtsi):
@@ -3037,8 +3151,16 @@ a71_snd: sound {
 
 &cam_cci0 {
 	status = "okay";
-	pinctrl-names = "default";
+	pinctrl-names = "default", "sleep";
 	pinctrl-0 = <&cci0_i2c0_default &cci0_i2c1_default>;
+	pinctrl-1 = <&cci0_i2c0_sleep &cci0_i2c1_sleep>;
+};
+
+&cam_cci1 {
+	status = "okay";
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&cci1_i2c0_default>;
+	pinctrl-1 = <&cci1_i2c0_sleep>;
 };
 
 /* A71 main + UW + front camera sensors on CCI0 (17/18 = i2c0 master0:

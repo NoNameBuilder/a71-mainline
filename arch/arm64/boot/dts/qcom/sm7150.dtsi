@@ -2894,9 +2894,9 @@
 			interrupts = <GIC_SPI 33 IRQ_TYPE_LEVEL_HIGH>;
 			/* Big cluster is cpu6/7 here (6 little + 2 big), not cpu4 as on sm8150. */
 			cpus = <&cpu6>;
-			qcom,lmh-temp-arm-millicelsius = <60000>;
-			qcom,lmh-temp-low-millicelsius = <84500>;
-			qcom,lmh-temp-high-millicelsius = <85000>;
+			qcom,lmh-temp-arm-millicelsius = <65000>;
+			qcom,lmh-temp-low-millicelsius = <94500>;
+			qcom,lmh-temp-high-millicelsius = <95000>;
 			interrupt-controller;
 			#interrupt-cells = <1>;
 		};
@@ -2906,9 +2906,9 @@
 			reg = <0 0x18358800 0 0x400>;
 			interrupts = <GIC_SPI 32 IRQ_TYPE_LEVEL_HIGH>;
 			cpus = <&cpu0>;
-			qcom,lmh-temp-arm-millicelsius = <60000>;
-			qcom,lmh-temp-low-millicelsius = <84500>;
-			qcom,lmh-temp-high-millicelsius = <85000>;
+			qcom,lmh-temp-arm-millicelsius = <65000>;
+			qcom,lmh-temp-low-millicelsius = <94500>;
+			qcom,lmh-temp-high-millicelsius = <95000>;
 			interrupt-controller;
 			#interrupt-cells = <1>;
 		};
