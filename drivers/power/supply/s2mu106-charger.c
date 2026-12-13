@@ -111,7 +111,10 @@ struct s2mu106_charger_data {
 	bool otg_on;
 	unsigned char reg_0x9E;
 	struct delayed_work wdt_work;
+	struct delayed_work jeita_work;
 	bool wdt_stopping;
+	bool jeita_stopping;
+	bool jeita_tapered;
 };
 
 static char *s2mu106_supplied_to[] = { "battery", };
@@ -333,6 +336,85 @@ static void s2mu106_wdt_work(struct work_struct *work)
 	if (!charger->wdt_stopping)
 		schedule_delayed_work(&charger->wdt_work,
 				      msecs_to_jiffies(S2MU106_WDT_KICK_MS));
+}
+
+/* JEITA software taper (stock sec_battery.c chg-temp layer): FG
+ * chg_temp >= 47.0C latches input <=1000mA / charging <=1800mA until
+ * <= 43.0C. Stock health (50C) / swelling (41C) cutoffs read the ADC
+ * bat-thermistor, not FG temp, so they are not ported here.
+ * ponytail: FG error or negative temp (SINGLE_BYTE dead-bus garbage
+ * reads cold) tapers to the register floor instead of trusting it.
+ * Add ADC-temp health/swelling when quiet_therm is consumable here.
+ */
+#define S2MU106_JEITA_ENTER_DECI	470
+#define S2MU106_JEITA_EXIT_DECI		430
+#define S2MU106_JEITA_INPUT_MA		1000
+#define S2MU106_JEITA_CHARGING_MA	1800
+#define S2MU106_JEITA_FAILSAFE_MA	100
+#define S2MU106_JEITA_POLL_MS		10000
+
+static int s2mu106_jeita_fg_temp(struct s2mu106_charger_data *charger)
+{
+	union power_supply_propval val;
+	int ret;
+
+	if (!charger->psy_fg)
+		charger->psy_fg = power_supply_get_by_name("s2mu106-fuelgauge");
+	if (!charger->psy_fg)
+		return -ENODEV;
+	ret = power_supply_get_property(charger->psy_fg,
+					POWER_SUPPLY_PROP_TEMP, &val);
+	if (ret < 0)
+		return ret;
+	/* negative == dead-bus garbage / error sentinel, never trust */
+	if (val.intval < 0)
+		return -ERANGE;
+	return val.intval;
+}
+
+static void s2mu106_jeita_work(struct work_struct *work)
+{
+	struct s2mu106_charger_data *charger =
+		container_of(work, struct s2mu106_charger_data, jeita_work.work);
+	int temp, want_in, want_chg;
+	bool taper;
+
+	if (charger->is_charging) {
+		temp = s2mu106_jeita_fg_temp(charger);
+		if (temp < 0) {
+			taper = true;
+			want_in = S2MU106_JEITA_FAILSAFE_MA;
+			want_chg = S2MU106_JEITA_FAILSAFE_MA;
+		} else if (charger->jeita_tapered ?
+			   temp > S2MU106_JEITA_EXIT_DECI :
+			   temp >= S2MU106_JEITA_ENTER_DECI) {
+			taper = true;
+			want_in = S2MU106_JEITA_INPUT_MA;
+			if (charger->input_current > 0)
+				want_in = min(want_in, charger->input_current);
+			want_chg = S2MU106_JEITA_CHARGING_MA;
+			if (charger->charging_current > 0)
+				want_chg = min(want_chg, charger->charging_current);
+		} else {
+			taper = false;
+			want_in = charger->input_current;
+			want_chg = charger->charging_current;
+		}
+
+		if (taper != charger->jeita_tapered)
+			dev_warn_ratelimited(&charger->i2c->dev,
+				"JEITA taper %s temp=%d in=%d chg=%d\n",
+				taper ? "on" : "off", temp, want_in, want_chg);
+		/* reassert every poll: external psy writes must not undo it */
+		s2mu106_set_input_current_limit(charger, want_in);
+		if (!is_wireless_type(charger->cable_type))
+			s2mu106_set_fast_charging_current(charger, want_chg);
+		charger->jeita_tapered = taper;
+	}
+
+	if (!charger->jeita_stopping)
+		schedule_delayed_work(&charger->jeita_work,
+				      msecs_to_jiffies(S2MU106_JEITA_POLL_MS));
 }
 
 static bool s2mu106_chg_init(struct s2mu106_charger_data *charger)
@@ -769,6 +851,7 @@ static int s2mu106_charger_probe(struct platform_device *pdev)
 	charger->i2c = client;
 	platform_set_drvdata(pdev, charger);
 	INIT_DELAYED_WORK(&charger->wdt_work, s2mu106_wdt_work);
+	INIT_DELAYED_WORK(&charger->jeita_work, s2mu106_jeita_work);
 
 	ret = s2mu106_charger_parse_dt(&pdev->dev, charger);
 	if (ret)
@@ -821,6 +904,8 @@ static int s2mu106_charger_probe(struct platform_device *pdev)
 	 */
 	schedule_delayed_work(&charger->wdt_work,
 			      msecs_to_jiffies(S2MU106_WDT_KICK_MS));
+	schedule_delayed_work(&charger->jeita_work,
+			      msecs_to_jiffies(S2MU106_JEITA_POLL_MS));
 
 	dev_info(&pdev->dev, "S2MU106 charger driver loaded\n");
 	return 0;
@@ -832,6 +917,8 @@ static void s2mu106_charger_remove(struct platform_device *pdev)
 
 	charger->wdt_stopping = true;
 	cancel_delayed_work_sync(&charger->wdt_work);
+	charger->jeita_stopping = true;
+	cancel_delayed_work_sync(&charger->jeita_work);
 }
 
 static void s2mu106_charger_shutdown(struct platform_device *pdev)
@@ -843,6 +930,8 @@ static void s2mu106_charger_shutdown(struct platform_device *pdev)
 		return;
 	charger->wdt_stopping = true;
 	cancel_delayed_work_sync(&charger->wdt_work);
+	charger->jeita_stopping = true;
+	cancel_delayed_work_sync(&charger->jeita_work);
 	s2mu106_read_reg(charger->i2c, S2MU106_CHG_CTRL0, &reg_data);
 	if (!(reg_data & 0x30)) {
 		s2mu106_write_reg(charger->i2c, S2MU106_CHG_CTRL0, REG_MODE_BUCK);
