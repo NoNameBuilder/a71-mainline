@@ -751,6 +751,15 @@
 		input-enable;
 		bias-pull-up;
 	};
+
+	/* Stock grip_sub_int (frag94): pm6150l gpio6, normal input. */
+	grip_sub_int_default: grip-sub-int-default-state {
+		pins = "gpio6";
+		function = "normal";
+		power-source = <0>;
+		input-enable;
+		bias-disable;
+	};
 };
 
 &soc {
@@ -1024,7 +1033,9 @@
 		a96t356_sub: a96t356@20 {
 			compatible = "abov,a96t356-sub";
 			reg = <0x20>;
-			interrupt-parent = <&tlmm>;
+			/* Stock IRQ is pm6150l gpio6 (frag94/99), not TLMM6:
+			 * TLMM6 is SE7 SCL (qup11, &i2c7). */
+			interrupt-parent = <&pm6150l_gpios>;
 			interrupts = <6 IRQ_TYPE_LEVEL_LOW>;
 			wakeup-source;
 			dvdd-supply = <&pm6150_l16>;
@@ -1649,14 +1660,6 @@
 	/* Stock grip_int_active: gpio5, input-enable, bias-disable. */
 	grip_int_default: grip-int-default-state {
 		pins = "gpio5";
-		function = "gpio";
-		drive-strength = <2>;
-		bias-disable;
-		input-enable;
-	};
-
-	grip_sub_int_default: grip-sub-int-default-state {
-		pins = "gpio6";
 		function = "gpio";
 		drive-strength = <2>;
 		bias-disable;
