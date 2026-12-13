@@ -1328,8 +1328,15 @@ static int s6e3fa9_panel_probe(struct mipi_dsi_device *dsi)
 	ctx->panel.prepare_prev_first = true;
 
 	ctx->is_uk01 = (bool)(uintptr_t)of_device_get_match_data(dev);
-	/* Stock bootloader reports fitted panel on cmdline; prefer it over DT. */
-	if (saved_command_line && strstr(saved_command_line, "AMS667UK01"))
+	/* Stock bootloader reports fitted panel on cmdline; prefer it over DT.
+	 * ANA6705_* names contain the AMS667UK01 substring but are a
+	 * different DDI/panel (r00/r01 revs, lane_panelvar): never let the
+	 * bare substring select the S6E uk01 variant for them. */
+	if (saved_command_line && strstr(saved_command_line, "ANA6705_AMS670TD01"))
+		dev_info(dev, "ANA6705 TD01 panel on cmdline; s6e3fa9 variant untouched\n");
+	else if (saved_command_line && strstr(saved_command_line, "ANA6705_AMS667UK01"))
+		dev_info(dev, "ANA6705 UK01 panel on cmdline; s6e3fa9 variant untouched\n");
+	else if (saved_command_line && strstr(saved_command_line, "AMS667UK01"))
 		ctx->is_uk01 = true;
 	else if (saved_command_line && strstr(saved_command_line, "AMB667UM06"))
 		ctx->is_uk01 = false;
