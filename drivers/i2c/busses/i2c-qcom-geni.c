@@ -79,6 +79,11 @@ enum geni_i2c_err_code {
 
 #define GENI_SE_CLK_32MHZ	(32 * HZ_PER_MHZ)
 #define GENI_SE_CLK_19P2MHZ	19200000UL
+/* SE_GSI_EVENT_EN/SE_IRQ_EN: qcom-geni-se.c private; local copies for
+ * the GENI2-next falsifier readback below. Move to geni-se.h if kept. */
+#define SE_GSI_EVENT_EN			0xe18
+#define SE_IRQ_EN			0xe1c
+
 
 struct geni_i2c_dev {
 	struct geni_se se;
@@ -1057,6 +1062,31 @@ static int __maybe_unused geni_i2c_runtime_resume(struct device *dev)
 		dev_err(dev, "geni_se_resources_on failed: %d\n", ret);
 	if (ret)
 		goto out_clk_disable;
+
+	if (gi2c->gpi_mode) {
+		/* ponytail: F-next falsifier (GENI2 lane, not for upstream as-is).
+		 * Downstream selects GSI_DMA in runtime_resume after clocks-on
+		 * (se_mode==UNINITIALIZED, down_geni_i2c.c:1158-1172); mainline
+		 * selects GENI_GPI_DMA only at probe (setup_gpi_dma:794, plus
+		 * fw-load geni_configure_xfer_mode) and probe then powers the
+		 * SE off. If SE_GSI_EVENT_EN/DMA_MODE_EN do not survive that
+		 * power cycle, the GPI engine never gets events -> -110.
+		 * Readback prints are the discriminator: pre-select 0x0/0x0
+		 * proves register loss; pre-select 0xf/0x1 falsifies this.
+		 * Single variable vs HEAD (dma_map via GPI chan dev already
+		 * applied): re-select only, probe select kept. */
+		dev_info(dev, "geni2 resume pre-select gsi_event_en=0x%x dma_mode_en=0x%x se_irq_en=0x%x m_irq_en=0x%x\n",
+			 readl_relaxed(gi2c->se.base + SE_GSI_EVENT_EN),
+			 readl_relaxed(gi2c->se.base + SE_GENI_DMA_MODE_EN),
+			 readl_relaxed(gi2c->se.base + SE_IRQ_EN),
+			 readl_relaxed(gi2c->se.base + SE_GENI_M_IRQ_EN));
+		geni_se_select_mode(&gi2c->se, GENI_GPI_DMA);
+		dev_info(dev, "geni2 resume post-select gsi_event_en=0x%x dma_mode_en=0x%x se_irq_en=0x%x m_irq_en=0x%x\n",
+			 readl_relaxed(gi2c->se.base + SE_GSI_EVENT_EN),
+			 readl_relaxed(gi2c->se.base + SE_GENI_DMA_MODE_EN),
+			 readl_relaxed(gi2c->se.base + SE_IRQ_EN),
+			 readl_relaxed(gi2c->se.base + SE_GENI_M_IRQ_EN));
+	}
 
 	enable_irq(gi2c->irq);
 	gi2c->suspended = 0;

@@ -505,8 +505,9 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 	/* Core already POR'd by .full_reset in ufshcd_init; do not
 	 * pulse BCR a second time here (downstream has no core pulse).
 	 */
-	if (phy->power_count)
-		phy_power_off(phy);
+	/* PHY already powered on by qcom_init POST_CHANGE setup_clocks;
+	 * do not power-cycle it here (downstream power_up_sequence
+	 * has no phy_power_off/on). */
 
 
 	/* phy initialization - calibrate the phy */

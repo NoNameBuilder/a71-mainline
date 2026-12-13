@@ -32,6 +32,8 @@
 #include "dpu_encoder.h"
 #include "dpu_formats.h"
 #include "dpu_hw_vbif.h"
+#include "dpu_hw_pingpong.h"
+#include "dpu_hw_intf.h"
 #include "dpu_kms.h"
 #include "dpu_plane.h"
 #include "dpu_vbif.h"
@@ -1208,6 +1210,34 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
 	if (rc) {
 		DPU_ERROR("rm init failed: %d\n", rc);
 		goto err_pm_put;
+
+	/*
+	 * Bootloader may leave pingpong/INTF autorefresh armed fetching
+	 * its splash framebuffer (0x9c000000), which is not mapped in the
+	 * kernel MDP SMMU domain: cb12 faults on splash iova throughout
+	 * panel prepare/on, before encoder enable can stop the fetch.
+	 * Stop autorefresh now, while MDP clocks are on. Ops no-op when
+	 * the config register is clear.
+	 */
+	{
+		int j;
+
+		for (j = 0; j < ARRAY_SIZE(dpu_kms->rm.pingpong_blks); j++) {
+			struct dpu_hw_pingpong *pp;
+
+			if (!dpu_kms->rm.pingpong_blks[j])
+				continue;
+			pp = to_dpu_hw_pingpong(dpu_kms->rm.pingpong_blks[j]);
+			if (pp->ops.disable_autorefresh)
+				pp->ops.disable_autorefresh(pp, 0, 0);
+		}
+		for (j = 0; j < ARRAY_SIZE(dpu_kms->rm.hw_intf); j++) {
+			struct dpu_hw_intf *intf = dpu_kms->rm.hw_intf[j];
+
+			if (intf && intf->ops.disable_autorefresh)
+				intf->ops.disable_autorefresh(intf, 0, 0);
+		}
+	}
 	}
 
 	dpu_kms->hw_mdp = dpu_hw_mdptop_init(dev,
