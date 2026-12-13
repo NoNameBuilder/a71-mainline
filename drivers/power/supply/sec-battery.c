@@ -152,6 +152,14 @@ static int sec_battery_get_property(struct power_supply *psy,
 			      v.intval == POWER_SUPPLY_STATUS_FULL;
 		return 0;
 	case POWER_SUPPLY_PROP_STATUS:
+		/* charger psy absent (name lookup -EAGAIN): fall back to FG
+		 * STATUS (cached current sign) instead of erroring UPower.
+		 * Other charger errors propagate (charger stays authoritative).
+		 */
+		ret = sec_bat_chg_get(bat, psp, val);
+		if (ret == -EAGAIN)
+			return sec_bat_fg_get(bat, psp, val);
+		return ret;
 	case POWER_SUPPLY_PROP_HEALTH:
 	case POWER_SUPPLY_PROP_CHARGE_TYPE:
 		return sec_bat_chg_get(bat, psp, val);

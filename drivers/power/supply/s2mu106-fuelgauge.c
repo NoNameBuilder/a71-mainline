@@ -214,6 +214,7 @@ static const enum power_supply_property s2mu106_fuelgauge_props[] = {
 	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
 	POWER_SUPPLY_PROP_STATE_OF_HEALTH,
 	POWER_SUPPLY_PROP_PRESENT,
+	POWER_SUPPLY_PROP_STATUS,
 };
 static void s2mu106_set_trim_5mohm(struct s2mu106_fuelgauge_data *fuelgauge);
 static int s2mu106_get_vbat(struct s2mu106_fuelgauge_data *fuelgauge);
@@ -912,6 +913,7 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 	int ret = 0;
 	int float_voltage = 0;
 	int avg_current = 0, avg_vbat = 0, vbat = 0, curr = 0;
+	bool prev_is_charging;
 	u8 fg_mode_reg = 0;
 #if (BATCAP_LEARN)
 	int BATCAP_L_VBAT;
@@ -986,7 +988,10 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 	avg_vbat = s2mu106_get_avgvbat(fuelgauge);
 	vbat = s2mu106_get_vbat(fuelgauge);
 	curr = s2mu106_get_current(fuelgauge);
+	prev_is_charging = fuelgauge->is_charging;
 	fuelgauge->is_charging = (curr > 0);
+	if (prev_is_charging != fuelgauge->is_charging && fuelgauge->psy_fg)
+		power_supply_changed(fuelgauge->psy_fg);
 
 
 	ret = s2mu106_read_reg_byte(fuelgauge->i2c, 0x46, &temp);
@@ -1627,6 +1632,19 @@ static int s2mu106_fg_get_property(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_PRESENT:
 		val->intval = 1;
+		break;
+	case POWER_SUPPLY_PROP_STATUS:
+		/* ponytail: cached-flag STATUS, zero extra I2C; is_charging/ui_soc
+		 * refresh on every get_rawsoc (probe + capacity reads). curr==0
+		 * reads DISCHARGING not NOT_CHARGING; taper reads CHARGING until
+		 * ui_soc hits 100. Refine only with a fresh read after a distinct
+		 * read-fail sentinel exists (-EINVAL == -22 mA legit today). */
+		if (fuelgauge->is_charging)
+			val->intval = fuelgauge->ui_soc >= 100 ?
+				POWER_SUPPLY_STATUS_FULL :
+				POWER_SUPPLY_STATUS_CHARGING;
+		else
+			val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
 		break;
 	default:
 		return -EINVAL;
