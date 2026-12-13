@@ -4,20 +4,25 @@
  *
  * Copyright (C) 2016 Samsung Electronics Co.Ltd
  *
- * Mainline port: direct i2c (no MFD parent), no MUIC/CCIC/wireless-tx/
+ * Mainline port: platform child of the s2mu106 MFD (@0x3D parent
+ * client, drivers/mfd/s2mu106.c), no MUIC/CCIC/wireless-tx/
  * factory-mode helpers. Currents in mA and float voltage in mV
  * internally (downstream units); power_supply properties use uA/uV.
- * ponytail: no IRQs (downstream IRQs come from the absent MFD irq
- * chip) and no regmode voting - CTRL0 mode bits written directly.
- * Add irq/regmode when a DT irq-gpio for the charger block is proven.
+ * ponytail: polling only - MFD irq chip registers masked in
+ * Tier-B and no regmode voting, CTRL0 mode bits written directly.
+ * Add CHG IRQ consumer when TLMM68 drain is hw-verified.
  */
 #include <linux/delay.h>
 #include <linux/i2c.h>
+#include <linux/jiffies.h>
+#include <linux/mfd/samsung/s2mu106.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
+#include <linux/platform_device.h>
 #include <linux/power_supply.h>
 #include <linux/slab.h>
+#include <linux/workqueue.h>
 
 #define MASK(width, shift)	(((0x1 << (width)) - 1) << shift)
 #define ENABLE	1
@@ -60,6 +65,12 @@
 #define BAT_STATUS_MASK		MASK(3, 1)
 #define DET_BAT_STATUS_MASK	BIT(0)
 
+/* STATUS1 fault field. DN s2mu106_charger.h:119-126. */
+#define CHG_FAULT_STATUS_SHIFT	4
+#define CHG_FAULT_STATUS_MASK	MASK(4, 4)
+#define CHG_STATUS_WD_SUSPEND	1
+#define CHG_STATUS_WD_RST	2
+
 #define INPUT_CURRENT_LIMIT_MASK	MASK(7, 0)
 #define FAST_CHARGING_CURRENT_MASK	MASK(6, 0)
 #define SET_VF_VBAT_MASK		MASK(7, 0)
@@ -73,7 +84,8 @@
 #define SET_EN_WDT_MASK			BIT(4)
 #define SET_EN_WDT_AP_RESET_MASK	BIT(5)
 
-#define S2MU106_WDT_TIMER_80s		7
+/* DN enum: 80s=0x5, 90s=0x6, 100s=0x7 (lane_s2mu proven). */
+#define S2MU106_WDT_TIMER_80s		5
 #define S2MU106_TOPOFF_TIMER_90m	6
 #define S2MU106_FC_CHG_TIMER_16hr	7
 #define S2MU106_SET_OTG_TX_OCP_1200mA	2
@@ -98,36 +110,16 @@ struct s2mu106_charger_data {
 	bool is_charging;
 	bool otg_on;
 	unsigned char reg_0x9E;
+	struct delayed_work wdt_work;
+	bool wdt_stopping;
 };
 
 static char *s2mu106_supplied_to[] = { "battery", };
 
-static int s2mu106_read_reg(struct i2c_client *i2c, u8 reg, u8 *dest)
-{
-	int ret = i2c_smbus_read_byte_data(i2c, reg);
-
-	if (ret < 0)
-		return ret;
-	*dest = ret;
-	return 0;
-}
-
-static int s2mu106_write_reg(struct i2c_client *i2c, u8 reg, u8 value)
-{
-	return i2c_smbus_write_byte_data(i2c, reg, value);
-}
-
-static int s2mu106_update_reg(struct i2c_client *i2c, u8 reg, u8 val, u8 mask)
-{
-	u8 data;
-	int ret = s2mu106_read_reg(i2c, reg, &data);
-
-	if (ret < 0)
-		return ret;
-	data = (data & ~mask) | (val & mask);
-	return s2mu106_write_reg(i2c, reg, data);
-}
-
+/* s2mu106_read_reg/write_reg/update_reg: MFD core exports
+ * (drivers/mfd/s2mu106.c), same signatures, now locked + retried
+ * on the shared parent @0x3D client. Local copies deleted.
+ */
 static void s2mu106_set_mode(struct s2mu106_charger_data *charger, u8 mode)
 {
 	s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL0, mode, REG_MODE_MASK);
@@ -297,9 +289,50 @@ static int s2mu106_get_regulation_voltage(struct s2mu106_charger_data *charger)
 	return reg_data * 5 + 3900;
 }
 
+/* WDT kick + downstream fault recovery (DN s2mu106_charger.c:932-953):
+ * if STATUS1 fault field shows WD_SUSPEND/WD_RST while charging,
+ * toggle the charger switch off->on to recover.
+ */
 static void s2mu106_wdt_clear(struct s2mu106_charger_data *charger)
 {
+	u8 reg_data, chg_fault_status;
+
 	s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL12, 1, WDT_CLR_MASK);
+
+	if (s2mu106_read_reg(charger->i2c, S2MU106_CHG_STATUS1, &reg_data) < 0)
+		return;
+	chg_fault_status = (reg_data & CHG_FAULT_STATUS_MASK) >>
+		CHG_FAULT_STATUS_SHIFT;
+
+	if ((chg_fault_status == CHG_STATUS_WD_SUSPEND ||
+	     chg_fault_status == CHG_STATUS_WD_RST) && charger->is_charging) {
+		dev_warn(&charger->i2c->dev,
+			 "watchdog fault status(0x%02x,%d), toggle charger\n",
+			 reg_data, chg_fault_status);
+		s2mu106_enable_charger_switch(charger, false);
+		s2mu106_enable_charger_switch(charger, true);
+	}
+}
+
+/* 80s WDT (CTRL12 timer=5) needs a guaranteed kick duty: the
+ * sec-battery hub only forwards HEALTH polls, it has no timer.
+ * Kick every 25s while charging. AP_RESET bit is off, so expiry
+ * in suspend only sets the fault status above, recovered on the
+ * next kick after resume. ponytail: no PM hooks needed for that.
+ */
+#define S2MU106_WDT_KICK_MS	25000
+
+static void s2mu106_wdt_work(struct work_struct *work)
+{
+	struct s2mu106_charger_data *charger =
+		container_of(work, struct s2mu106_charger_data, wdt_work.work);
+
+	if (charger->is_charging)
+		s2mu106_wdt_clear(charger);
+
+	if (!charger->wdt_stopping)
+		schedule_delayed_work(&charger->wdt_work,
+				      msecs_to_jiffies(S2MU106_WDT_KICK_MS));
 }
 
 static bool s2mu106_chg_init(struct s2mu106_charger_data *charger)
@@ -678,8 +711,10 @@ static int s2mu106_charger_parse_dt(struct device *dev,
 	return 0;
 }
 
-static int s2mu106_charger_probe(struct i2c_client *client)
+static int s2mu106_charger_probe(struct platform_device *pdev)
 {
+	struct s2mu106_dev *s2mu106;
+	struct i2c_client *client;
 	struct s2mu106_charger_data *charger;
 	struct power_supply_config psy_cfg = {};
 	static const struct power_supply_desc chg_desc = {
@@ -704,28 +739,41 @@ static int s2mu106_charger_probe(struct i2c_client *client)
 	int ret;
 	u8 data;
 
+	/* Platform child of the MFD core: parent client is the
+	 * shared @0x3D i2c client (DN pattern, s2mu106_charger.c
+	 * probe via s2mu106->i2c). Its clientdata is the MFD dev,
+	 * which the core SMBus helpers lock through.
+	 */
+	if (!pdev->dev.parent)
+		return -ENODEV;
+	s2mu106 = dev_get_drvdata(pdev->dev.parent);
+	if (!s2mu106 || !s2mu106->i2c)
+		return -EPROBE_DEFER;
+	client = s2mu106->i2c;
+
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_SMBUS_BYTE_DATA))
 		return -EIO;
 
-	charger = devm_kzalloc(&client->dev, sizeof(*charger), GFP_KERNEL);
+	charger = devm_kzalloc(&pdev->dev, sizeof(*charger), GFP_KERNEL);
 	if (!charger)
 		return -ENOMEM;
 
 	mutex_init(&charger->lock);
 	charger->i2c = client;
-	i2c_set_clientdata(client, charger);
+	platform_set_drvdata(pdev, charger);
+	INIT_DELAYED_WORK(&charger->wdt_work, s2mu106_wdt_work);
 
-	ret = s2mu106_charger_parse_dt(&client->dev, charger);
+	ret = s2mu106_charger_parse_dt(&pdev->dev, charger);
 	if (ret)
 		return ret;
 
-	/* sanity on the separate charger i2c-gpio bus */
+	/* sanity on the shared @0x3D client */
 	ret = s2mu106_read_reg(client, S2MU106_REG_PMICID, &data);
 	if (ret < 0) {
-		dev_err(&client->dev, "PMICID read failed: %d\n", ret);
+		dev_err(&pdev->dev, "PMICID read failed: %d\n", ret);
 		return ret;
 	}
-	dev_info(&client->dev, "S2MU106 charger PMICID 0x%x\n", data);
+	dev_info(&pdev->dev, "S2MU106 charger PMICID 0x%x\n", data);
 
 	s2mu106_chg_init(charger);
 	/* topoff (full-check) current: register value, else A71 650 mA */
@@ -736,35 +784,58 @@ static int s2mu106_charger_probe(struct i2c_client *client)
 	charger->input_current = s2mu106_get_input_current_limit(charger);
 	charger->charging_current = s2mu106_get_fast_charging_current(charger);
 	charger->cable_type = SEC_BATTERY_CABLE_NONE;
-	charger->charge_mode = SEC_BAT_CHG_MODE_CHARGING_OFF;
+	/* ponytail: boot-on parity (lane_s2mu §4.6). DN kzalloc
+	 * semantics charge_mode==CHARGING(0); ML defaulted OFF so
+	 * nothing pushed AUTO at boot and charger never charged.
+	 * Execute AUTO branch body at probe. */
+	charger->charge_mode = SEC_BAT_CHG_MODE_CHARGING;
+	charger->is_charging = true;
+	s2mu106_enable_charger_switch(charger, true);
 
 	psy_cfg.drv_data = charger;
 	psy_cfg.supplied_to = s2mu106_supplied_to;
 	psy_cfg.num_supplicants = ARRAY_SIZE(s2mu106_supplied_to);
 
-	charger->psy_chg = devm_power_supply_register(&client->dev, &chg_desc,
+	charger->psy_chg = devm_power_supply_register(&pdev->dev, &chg_desc,
 						      &psy_cfg);
 	if (IS_ERR(charger->psy_chg))
-		return dev_err_probe(&client->dev, PTR_ERR(charger->psy_chg),
+		return dev_err_probe(&pdev->dev, PTR_ERR(charger->psy_chg),
 				     "failed to register psy_chg\n");
 
-	charger->psy_otg = devm_power_supply_register(&client->dev, &otg_desc,
+	charger->psy_otg = devm_power_supply_register(&pdev->dev, &otg_desc,
 						      &psy_cfg);
 	if (IS_ERR(charger->psy_otg))
-		return dev_err_probe(&client->dev, PTR_ERR(charger->psy_otg),
+		return dev_err_probe(&pdev->dev, PTR_ERR(charger->psy_otg),
 				     "failed to register psy_otg");
 
-	dev_info(&client->dev, "S2MU106 charger driver loaded\n");
+	/* Guaranteed WDT kick duty (25s << 80s timer), started only
+	 * after successful registration so probe error paths never
+	 * leave a queued work item behind.
+	 */
+	schedule_delayed_work(&charger->wdt_work,
+			      msecs_to_jiffies(S2MU106_WDT_KICK_MS));
+
+	dev_info(&pdev->dev, "S2MU106 charger driver loaded\n");
 	return 0;
 }
 
-static void s2mu106_charger_shutdown(struct i2c_client *client)
+static void s2mu106_charger_remove(struct platform_device *pdev)
 {
-	struct s2mu106_charger_data *charger = i2c_get_clientdata(client);
+	struct s2mu106_charger_data *charger = platform_get_drvdata(pdev);
+
+	charger->wdt_stopping = true;
+	cancel_delayed_work_sync(&charger->wdt_work);
+}
+
+static void s2mu106_charger_shutdown(struct platform_device *pdev)
+{
+	struct s2mu106_charger_data *charger = platform_get_drvdata(pdev);
 	u8 reg_data = 0;
 
 	if (!charger)
 		return;
+	charger->wdt_stopping = true;
+	cancel_delayed_work_sync(&charger->wdt_work);
 	s2mu106_read_reg(charger->i2c, S2MU106_CHG_CTRL0, &reg_data);
 	if (!(reg_data & 0x30)) {
 		s2mu106_write_reg(charger->i2c, S2MU106_CHG_CTRL0, REG_MODE_BUCK);
@@ -782,22 +853,16 @@ static const struct of_device_id s2mu106_charger_match_table[] = {
 };
 MODULE_DEVICE_TABLE(of, s2mu106_charger_match_table);
 
-static const struct i2c_device_id s2mu106_charger_id[] = {
-	{ "s2mu106-charger", 0 },
-	{ }
-};
-MODULE_DEVICE_TABLE(i2c, s2mu106_charger_id);
-
-static struct i2c_driver s2mu106_charger_driver = {
+static struct platform_driver s2mu106_charger_driver = {
 	.driver = {
 		.name = "s2mu106-charger",
 		.of_match_table = s2mu106_charger_match_table,
 	},
 	.probe = s2mu106_charger_probe,
+	.remove = s2mu106_charger_remove,
 	.shutdown = s2mu106_charger_shutdown,
-	.id_table = s2mu106_charger_id,
 };
-module_i2c_driver(s2mu106_charger_driver);
+module_platform_driver(s2mu106_charger_driver);
 
 MODULE_DESCRIPTION("Charger driver for S2MU106");
 MODULE_AUTHOR("Samsung Electronics");

@@ -472,10 +472,12 @@ config BATTERY_S2MU106_FUELGAUGE
 config CHARGER_S2MU106
 	tristate "Samsung S2MU106 Charger"
 	depends on I2C
+	depends on MFD_S2MU106
 	help
 	  S2MU106 is an AFC-compatible charging IC for lithium-ion
 	  (Li+) batteries in handheld and portable equipment.
-	  Direct i2c driver (no MFD parent needed).
+	  Platform child of the S2MU106 MFD core (shared @0x3D
+	  parent i2c client).
 
 	  Say Y to include support for the Samsung S2MU106 Charger.
 

@@ -40,6 +40,17 @@ config INPUT_88PM886_ONKEY
 	  Support the onkey of Marvell 88PM886 PMIC as an input device
 	  reporting power button status.
 
+config INPUT_A96T356
+	tristate "ABOV A96T356 grip sensor"
+	depends on I2C
+	help
+	  Say Y here if you want to support the ABOV A96T356 capacitive
+	  grip sensor (Samsung Galaxy A71). The driver reports grip
+	  press/release as REL_MISC input events (1 = press, 2 = release).
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called a96t356.
+
 config INPUT_AB8500_PONKEY
 	tristate "AB8500 Pon (PowerOn) Key"
 	depends on AB8500_CORE

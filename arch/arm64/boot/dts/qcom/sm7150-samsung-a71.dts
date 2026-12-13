@@ -41,6 +41,7 @@
 		i2c2 = &s2mpb03_i2c;
 		i2c3 = &fuelgauge_i2c;
 		i2c4 = &charger_i2c;
+		i2c5 = &grip_i2c;
 	};
 
 	chosen {
@@ -888,15 +889,25 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&charger_i2c_default>;
 
-		charger: charger@66 {
-			compatible = "samsung,s2mu106-charger";
-			reg = <0x66>;
-			/* Stock battery node: chg float 4350mV. No 0x66 device
-			 * on stock 12c@13 (real chip is MFD@3D, driverless);
-			 * disabled so probe never NAKs. FLIP POINT: enable
-			 * only if a scan ever proves a 0x66 charger. */
-			battery,chg_float_voltage = <4350>;
-			status = "disabled";
+		/* Tier-B MFD node (DT hunk separable from driver
+		 * hunks: drop/flip at apply time if scan-gate fails).
+		 * scan-gate: enable only after bus13 scan proves ACK
+		 * @0x3D (lane_s2mu section 6.1); polarity of TLMM68
+		 * (DN trigger-low) to confirm on hw. This hunk ships
+		 * status okay = gated-enable representation; main
+		 * thread decides disabled-vs-okay at apply time.
+		 */
+		s2mu106: s2mu106@3d {
+			compatible = "samsung,s2mu106mfd";
+			reg = <0x3d>;
+			s2mu106,irq-gpios = <&tlmm 68 GPIO_ACTIVE_LOW>;
+			s2mu106,wakeup;
+			status = "okay";
+
+			charger: s2mu106-charger {
+				compatible = "samsung,s2mu106-charger";
+				battery,chg_float_voltage = <4350>;
+			};
 		};
 
 		/*
@@ -920,6 +931,51 @@
 				led-max-microamp = <300000>;
 				flash-max-microamp = <1400000>;
 			};
+		};
+	};
+
+	/* ABOV A96T356 grip sensors x2 on i2c-gpio bitbang bus
+	 * (TLMM25/26, stock i2c@17 / fragment@99): main @0x21 on
+	 * TLMM5, sub @0x20 on TLMM6. ABL already merges an identical
+	 * stock i2c@17 at boot (ramoops node); if this node merges
+	 * with doubled children, drop the children here and reuse
+	 * the ABL ones instead. IRQ is level-low: downstream DT
+	 * a96t3x6,irq_gpio flag 1 is GPIO_ACTIVE_LOW and the stock
+	 * driver requests IRQF_TRIGGER_LOW, so both agree.
+	 */
+	grip_i2c: i2c@17 {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm 25 GPIO_ACTIVE_HIGH>;
+		scl-gpios = <&tlmm 26 GPIO_ACTIVE_HIGH>;
+		i2c-gpio,delay-us = <2>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&grip_i2c_default>;
+		pinctrl-1 = <&grip_i2c_sleep>;
+
+		a96t356_main: a96t356@21 {
+			compatible = "abov,a96t356";
+			reg = <0x21>;
+			interrupt-parent = <&tlmm>;
+			interrupts = <5 IRQ_TYPE_LEVEL_LOW>;
+			wakeup-source;
+			dvdd-supply = <&pm6150l_l11>;
+
+			pinctrl-names = "default";
+			pinctrl-0 = <&grip_int_default>;
+		};
+
+		a96t356_sub: a96t356@20 {
+			compatible = "abov,a96t356-sub";
+			reg = <0x20>;
+			interrupt-parent = <&tlmm>;
+			interrupts = <6 IRQ_TYPE_LEVEL_LOW>;
+			wakeup-source;
+			dvdd-supply = <&pm6150_l16>;
+
+			pinctrl-names = "default";
+			pinctrl-0 = <&grip_sub_int_default>;
 		};
 	};
 
@@ -1004,8 +1060,23 @@
 
 	sec_thermistor_ap: sec-thermistor-ap {
 		compatible = "iio-hwmon";
-		io-channels = <&pm6150l_adc ADC5_AMUX_THM3_100K_PU>;
+		/* lane_therm CONFIRMED bug: AP thermistor is pm6150l
+		 * THM2 (0x4e, sdm_therm, DS frag114/106), not THM3
+		 * camera channel this previously read. */
+		io-channels = <&pm6150l_adc ADC5_AMUX_THM2_100K_PU>;
 		io-channel-names = "ap_therm";
+	};
+
+	sec_thermistor_pa: sec-thermistor-pa {
+		compatible = "iio-hwmon";
+		io-channels = <&pm6150_adc ADC5_AMUX_THM2_100K_PU>;
+		io-channel-names = "pa_therm";
+	};
+
+	sec_thermistor_wf: sec-thermistor-wf {
+		compatible = "iio-hwmon";
+		io-channels = <&pm6150_adc ADC5_AMUX_THM3_100K_PU>;
+		io-channel-names = "wf_therm";
 	};
 
 	/*
@@ -1452,6 +1523,38 @@
 		input-enable;
 	};
 
+	/* Stock grip_i2c_active/suspend: gpio25/26, bias-disable. */
+	grip_i2c_default: grip-i2c-default-state {
+		pins = "gpio25", "gpio26";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	grip_i2c_sleep: grip-i2c-sleep-state {
+		pins = "gpio25", "gpio26";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	/* Stock grip_int_active: gpio5, input-enable, bias-disable. */
+	grip_int_default: grip-int-default-state {
+		pins = "gpio5";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		input-enable;
+	};
+
+	grip_sub_int_default: grip-sub-int-default-state {
+		pins = "gpio6";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		input-enable;
+	};
+
 	/* Stock qupv3_se0_amp_i2c (SE0): gpio49/50 qup00, both states
 	 * bias-disable per stock base DTB / overlay @91. */
 	qup_se0_default: qup-se0-default-state {
@@ -1583,15 +1686,22 @@
 	status = "okay";
 };
 
-/* Venus firmware not harvested yet (needs apnhlos pull); disabled stops
- * repeated firmware-load defer loop. Re-enable with firmware staged. */
+/* Venus firmware harvested from BL NON-HLOS (lane_vfw), staged in
+ * ramdisk lib/firmware/qcom/venus-5.4/; ELF span exactly fits
+ * 5 MiB video_mem. Enabled with firmware present (no defer loop). */
 &venus {
-	status = "disabled";
+	status = "okay";
 };
 
 /* ETR access is TZ-denied from non-secure (-EACCES in tmc_etr_setup_caps);
  * disabled until a non-secure sink path exists. */
 &etr {
+	status = "disabled";
+};
+
+/* Replicator feeds only the TZ-denied ETR sink; leaving it enabled
+ * deferred-probed forever (-517 x7, lane_log). Disable beside &etr. */
+&replicator {
 	status = "disabled";
 };
 
@@ -1861,6 +1971,13 @@
 };
 
 &pm6150l_adc {
+	channel@4e {
+		reg = <ADC5_AMUX_THM2_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		label = "sdm_therm";
+	};
+
 	channel@4d {
 		reg = <ADC5_AMUX_THM1_100K_PU>;
 		qcom,ratiometric;
