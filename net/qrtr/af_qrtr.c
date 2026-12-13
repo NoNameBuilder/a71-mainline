@@ -9,6 +9,7 @@
 #include <linux/termios.h>	/* For TIOCINQ/OUTQ */
 #include <linux/spinlock.h>
 #include <linux/wait.h>
+#include <linux/slab.h>
 
 #include <net/sock.h>
 
@@ -929,17 +930,62 @@ static int qrtr_bcast_enqueue(struct qrtr_node *node, struct sk_buff *skb,
 			      struct sockaddr_qrtr *to, unsigned int flags)
 {
 	struct sk_buff *skbn;
+	struct qrtr_node **targets = NULL;
+	struct qrtr_node *tgt;
+	unsigned int cap = 0, count = 0, i;
 
+	/* Snapshot targets under qrtr_node_lock, enqueue unlocked:
+	 * qrtr_node_enqueue() takes ep_lock and blocks in endpoint xmit;
+	 * that must not stall node lookup/register/unregister behind the
+	 * global mutex. Each snapped target holds one kref until it is
+	 * enqueued or released by the cleanup loop below. The incoming
+	 * node argument is unused by design (all callers pass NULL); it
+	 * is reused here only as the list cursor, as in the old loop.
+	 *
+	 * Sizing is by total list length (cap), NOT by non-AUTO count:
+	 * qrtr_node_assign() publishes nid under qrtr_nodes_lock, not
+	 * qrtr_node_lock, so a node can flip AUTO -> assigned between a
+	 * count pass and a fill pass (it never flips back). cap >= count
+	 * therefore always holds. List membership itself is stable here:
+	 * add/del both require qrtr_node_lock. */
 	mutex_lock(&qrtr_node_lock);
-	list_for_each_entry(node, &qrtr_all_nodes, item) {
-		skbn = pskb_copy(skb, GFP_KERNEL);
-		if (!skbn)
-			break;
-		skb_set_owner_w(skbn, skb->sk);
-		qrtr_node_enqueue(node, skbn, type, from, to, flags);
+	list_for_each_entry(node, &qrtr_all_nodes, item)
+		cap++;
+
+	if (cap) {
+		targets = kcalloc(cap, sizeof(*targets), GFP_KERNEL);
+		if (!targets) {
+			mutex_unlock(&qrtr_node_lock);
+			goto local; /* no refs held yet; still deliver locally */
+		}
+		list_for_each_entry(node, &qrtr_all_nodes, item) {
+			if (READ_ONCE(node->nid) == QRTR_EP_NID_AUTO)
+				continue; /* N2b: dst would be 0xffffffff */
+			targets[count++] = qrtr_node_acquire(node);
+		}
 	}
 	mutex_unlock(&qrtr_node_lock);
 
+	for (i = 0; i < count; i++) {
+		tgt = targets[i];
+		targets[i] = NULL; /* claim slot before any exit from this body */
+		skbn = pskb_copy(skb, GFP_KERNEL);
+		if (skbn) {
+			skb_set_owner_w(skbn, skb->sk);
+			qrtr_node_enqueue(tgt, skbn, type, from, to, flags);
+		}
+		qrtr_node_release(tgt);
+		if (!skbn)
+			break; /* preserve old stop-on-copy-fail behaviour */
+	}
+	/* Every slot is NULL (already released above) or holds exactly
+	 * one outstanding snapshot ref. qrtr_node_release() is NULL-safe,
+	 * so this single loop is the complete cleanup on every path. */
+	for (i = 0; i < count; i++)
+		qrtr_node_release(targets[i]);
+	kfree(targets);
+
+local:
 	qrtr_local_enqueue(NULL, skb, type, from, to, flags);
 
 	return 0;
