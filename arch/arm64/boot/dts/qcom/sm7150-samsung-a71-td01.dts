@@ -34,3 +34,23 @@
 		compatible = "samsung,ana6705-ams670td01";
 	};
 };
+
+/* ABL e1 (Rev0.0/board-id 00) fragment@22 qcom,dsi-display pinctrl-0/1 references
+ * sde_te_active/suspend as external __fixups__; e2-e7 define pmx_sde_te
+ * inside their overlays, e0/e1 do not. Bare soc stubs (same pattern as
+ * sde_te1_* in sm7150.dtsi) so the fixup phandle resolves. Mainline TE
+ * pinmux is panel_default (gpio10/mdp_vsync) on panel@0.
+ */
+&soc {
+	sde_te_active: sde_te_active {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+	};
+
+	sde_te_suspend: sde_te_suspend {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+	};
+};
