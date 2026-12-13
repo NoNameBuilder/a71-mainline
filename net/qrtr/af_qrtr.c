@@ -153,10 +153,10 @@ struct qrtr_tx_flow {
 
 static int qrtr_local_enqueue(struct qrtr_node *node, struct sk_buff *skb,
 			      int type, struct sockaddr_qrtr *from,
-			      struct sockaddr_qrtr *to);
+			      struct sockaddr_qrtr *to, unsigned int flags);
 static int qrtr_bcast_enqueue(struct qrtr_node *node, struct sk_buff *skb,
 			      int type, struct sockaddr_qrtr *from,
-			      struct sockaddr_qrtr *to);
+			      struct sockaddr_qrtr *to, unsigned int flags);
 static struct qrtr_sock *qrtr_port_lookup(int port);
 static void qrtr_port_put(struct qrtr_sock *ipc);
 
@@ -254,12 +254,14 @@ static void qrtr_tx_resume(struct qrtr_node *node, struct sk_buff *skb)
  * Return: 1 if confirm_rx should be set, 0 otherwise or errno failure
  */
 static int qrtr_tx_wait(struct qrtr_node *node, int dest_node, int dest_port,
-			int type)
+			int type, struct sock *sk, unsigned int flags)
 {
 	unsigned long key = (u64)dest_node << 32 | dest_port;
 	struct qrtr_tx_flow *flow;
 	int confirm_rx = 0;
-	int ret;
+	long timeo = sk ? sock_sndtimeo(sk, flags & MSG_DONTWAIT) :
+			  MAX_SCHEDULE_TIMEOUT;
+	long rc;
 
 	/* Never set confirm_rx on non-data packets */
 	if (type != QRTR_TYPE_DATA)
@@ -284,25 +286,36 @@ static int qrtr_tx_wait(struct qrtr_node *node, int dest_node, int dest_port,
 	if (!flow)
 		return 1;
 
-	spin_lock_irq(&flow->resume_tx.lock);
-	ret = wait_event_interruptible_locked_irq(flow->resume_tx,
-						  flow->pending < QRTR_TX_FLOW_HIGH ||
-						  flow->tx_failed ||
-						  !node->ep);
-	if (ret < 0) {
-		confirm_rx = ret;
-	} else if (!node->ep) {
-		confirm_rx = -EPIPE;
-	} else if (flow->tx_failed) {
-		flow->tx_failed = 0;
-		confirm_rx = 1;
-	} else {
-		flow->pending++;
-		confirm_rx = flow->pending == QRTR_TX_FLOW_LOW;
-	}
-	spin_unlock_irq(&flow->resume_tx.lock);
+	for (;;) {
+		spin_lock_irq(&flow->resume_tx.lock);
+		if (!node->ep) {
+			spin_unlock_irq(&flow->resume_tx.lock);
+			return -EPIPE;
+		}
+		if (flow->tx_failed) {
+			flow->tx_failed = 0;
+			spin_unlock_irq(&flow->resume_tx.lock);
+			return 1;
+		}
+		if (flow->pending < QRTR_TX_FLOW_HIGH) {
+			flow->pending++;
+			confirm_rx = flow->pending == QRTR_TX_FLOW_LOW;
+			spin_unlock_irq(&flow->resume_tx.lock);
+			return confirm_rx;
+		}
+		spin_unlock_irq(&flow->resume_tx.lock);
 
-	return confirm_rx;
+		if (!timeo)
+			return -EAGAIN;
+		rc = wait_event_interruptible_timeout(flow->resume_tx,
+			flow->pending < QRTR_TX_FLOW_HIGH || flow->tx_failed ||
+			!node->ep || (sk && READ_ONCE(sk->sk_err)), timeo);
+		if (rc < 0)
+			return rc;
+		if (rc == 0)
+			return -EAGAIN;
+		timeo = MAX_SCHEDULE_TIMEOUT; /* woken by resume: re-loop */
+	}
 }
 
 /**
@@ -335,13 +348,14 @@ static void qrtr_tx_flow_failed(struct qrtr_node *node, int dest_node,
 /* Pass an outgoing packet socket buffer to the endpoint driver. */
 static int qrtr_node_enqueue(struct qrtr_node *node, struct sk_buff *skb,
 			     int type, struct sockaddr_qrtr *from,
-			     struct sockaddr_qrtr *to)
+			     struct sockaddr_qrtr *to, unsigned int flags)
 {
 	struct qrtr_hdr_v1 *hdr;
 	size_t len = skb->len;
 	int rc, confirm_rx;
 
-	confirm_rx = qrtr_tx_wait(node, to->sq_node, to->sq_port, type);
+	confirm_rx = qrtr_tx_wait(node, to->sq_node, to->sq_port, type,
+				  skb->sk, flags);
 	if (confirm_rx < 0) {
 		kfree_skb(skb);
 		return confirm_rx;
@@ -639,7 +653,7 @@ void qrtr_endpoint_unregister(struct qrtr_endpoint *ep)
 		skb = qrtr_alloc_ctrl_packet(&pkt, GFP_ATOMIC);
 		if (skb) {
 			pkt->cmd = cpu_to_le32(QRTR_TYPE_BYE);
-			qrtr_local_enqueue(NULL, skb, QRTR_TYPE_BYE, &src, &dst);
+			qrtr_local_enqueue(NULL, skb, QRTR_TYPE_BYE, &src, &dst, 0);
 		}
 	}
 	spin_unlock_irqrestore(&qrtr_nodes_lock, flags);
@@ -649,6 +663,12 @@ void qrtr_endpoint_unregister(struct qrtr_endpoint *ep)
 	xa_for_each(&node->qrtr_tx_flow, index, flow)
 		wake_up_interruptible_all(&flow->resume_tx);
 	mutex_unlock(&node->qrtr_tx_lock);
+
+	/* Reset data sockets: endpoint loss must error-report clients
+	 * blocked in recvmsg/poll, not leave them hanging. Blanket
+	 * reset also hits sockets on surviving endpoints (spurious
+	 * ENETRESET); exact on A71's single SMD endpoint. */
+	qrtr_reset_ports();
 
 	qrtr_node_release(node);
 	ep->node = NULL;
@@ -701,7 +721,7 @@ static void qrtr_port_remove(struct qrtr_sock *ipc)
 
 		skb_set_owner_w(skb, &ipc->sk);
 		qrtr_bcast_enqueue(NULL, skb, QRTR_TYPE_DEL_CLIENT, &ipc->us,
-				   &to);
+				   &to, 0);
 	}
 
 	if (port == QRTR_PORT_CTRL)
@@ -842,7 +862,7 @@ static int qrtr_bind(struct socket *sock, struct sockaddr *saddr, int len)
 /* Queue packet to local peer socket. */
 static int qrtr_local_enqueue(struct qrtr_node *node, struct sk_buff *skb,
 			      int type, struct sockaddr_qrtr *from,
-			      struct sockaddr_qrtr *to)
+			      struct sockaddr_qrtr *to, unsigned int flags)
 {
 	struct qrtr_sock *ipc;
 	struct qrtr_cb *cb;
@@ -883,11 +903,11 @@ static int qrtr_bcast_enqueue(struct qrtr_node *node, struct sk_buff *skb,
 		if (!skbn)
 			break;
 		skb_set_owner_w(skbn, skb->sk);
-		qrtr_node_enqueue(node, skbn, type, from, to);
+		qrtr_node_enqueue(node, skbn, type, from, to, flags);
 	}
 	mutex_unlock(&qrtr_node_lock);
 
-	qrtr_local_enqueue(NULL, skb, type, from, to);
+	qrtr_local_enqueue(NULL, skb, type, from, to, flags);
 
 	return 0;
 }
@@ -896,7 +916,8 @@ static int qrtr_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
 {
 	DECLARE_SOCKADDR(struct sockaddr_qrtr *, addr, msg->msg_name);
 	int (*enqueue_fn)(struct qrtr_node *, struct sk_buff *, int,
-			  struct sockaddr_qrtr *, struct sockaddr_qrtr *);
+			  struct sockaddr_qrtr *, struct sockaddr_qrtr *,
+			  unsigned int);
 	__le32 qrtr_type = cpu_to_le32(QRTR_TYPE_DATA);
 	struct qrtr_sock *ipc = qrtr_sk(sock->sk);
 	struct sock *sk = sock->sk;
@@ -959,10 +980,8 @@ static int qrtr_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
 	plen = (len + 3) & ~3;
 	skb = sock_alloc_send_skb(sk, plen + QRTR_HDR_MAX_SIZE,
 				  msg->msg_flags & MSG_DONTWAIT, &rc);
-	if (!skb) {
-		rc = -ENOMEM;
+	if (!skb)
 		goto out_node;
-	}
 
 	skb_reserve(skb, QRTR_HDR_MAX_SIZE);
 
@@ -984,7 +1003,7 @@ static int qrtr_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
 	}
 
 	type = le32_to_cpu(qrtr_type);
-	rc = enqueue_fn(node, skb, type, &ipc->us, addr);
+	rc = enqueue_fn(node, skb, type, &ipc->us, addr, msg->msg_flags);
 	if (rc >= 0)
 		rc = len;
 
@@ -1018,7 +1037,7 @@ static int qrtr_send_resume_tx(struct qrtr_cb *cb)
 	pkt->client.node = cpu_to_le32(cb->dst_node);
 	pkt->client.port = cpu_to_le32(cb->dst_port);
 
-	ret = qrtr_node_enqueue(node, skb, QRTR_TYPE_RESUME_TX, &local, &remote);
+	ret = qrtr_node_enqueue(node, skb, QRTR_TYPE_RESUME_TX, &local, &remote, 0);
 
 	qrtr_node_release(node);
 

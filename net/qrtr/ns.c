@@ -771,6 +771,10 @@ int qrtr_ns_init(void)
 	sq.sq_port = QRTR_PORT_CTRL;
 	qrtr_ns.local_node = sq.sq_node;
 
+	/* Bound NS sends (single ordered worker: one stalled send
+	 * wedges all NS processing). Shutdown on remove wakes waiters. */
+	qrtr_ns.sock->sk->sk_sndtimeo = msecs_to_jiffies(1000);
+
 	ret = kernel_bind(qrtr_ns.sock, (struct sockaddr *)&sq, sizeof(sq));
 	if (ret < 0) {
 		pr_err("failed to bind to socket\n");
@@ -819,6 +823,9 @@ EXPORT_SYMBOL_GPL(qrtr_ns_init);
 
 void qrtr_ns_remove(void)
 {
+	kernel_sock_shutdown(qrtr_ns.sock, SHUT_RDWR);
+	qrtr_ns.sock->sk->sk_sndtimeo = msecs_to_jiffies(1);
+
 	write_lock_bh(&qrtr_ns.sock->sk->sk_callback_lock);
 	qrtr_ns.sock->sk->sk_data_ready = qrtr_ns.saved_data_ready;
 	write_unlock_bh(&qrtr_ns.sock->sk->sk_callback_lock);
