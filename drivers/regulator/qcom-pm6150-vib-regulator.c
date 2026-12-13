@@ -149,6 +149,10 @@ static int vib_reg_get_voltage_sel(struct regulator_dev *rdev)
 	return regulator_map_voltage_linear_range(rdev, uV, INT_MAX);
 }
 
+static const struct linear_range vib_reg_ranges[] = {
+	REGULATOR_LINEAR_RANGE(VIB_MIN_UV, 0, VIB_MAX_UV, VIB_STEP_UV),
+};
+
 static const struct regulator_ops vib_reg_ops = {
 	.enable			= vib_reg_enable,
 	.disable		= regulator_disable_regmap,
@@ -176,9 +180,9 @@ static int vib_reg_probe(struct platform_device *pdev)
 	}
 
 	vib = devm_kzalloc(dev, sizeof(*vib), GFP_KERNEL);
-	vib->dev = dev;
 	if (!vib)
 		return -ENOMEM;
+	vib->dev = dev;
 	vib->base = base;
 
 	vib->regmap = dev_get_regmap(dev->parent, NULL);
@@ -195,6 +199,8 @@ static int vib_reg_probe(struct platform_device *pdev)
 	desc->min_uV = VIB_MIN_UV;
 	desc->uV_step = VIB_STEP_UV;
 	desc->n_voltages = (VIB_MAX_UV - VIB_MIN_UV) / VIB_STEP_UV + 1;
+	desc->linear_ranges = vib_reg_ranges;
+	desc->n_linear_ranges = ARRAY_SIZE(vib_reg_ranges);
 	desc->enable_reg = base + VIB_EN_CTL;
 	desc->enable_mask = VIB_EN;
 	desc->enable_val = VIB_EN;
