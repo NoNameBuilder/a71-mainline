@@ -910,6 +910,36 @@
 				battery,chg_float_voltage = <4350>;
 				monitored-battery = <&battery_data>;
 			};
+
+			/*
+			 * S2MU106 FLED (Tier-B+ platform child: regs via
+			 * the parent @0x3d client, never a second client;
+			 * mfd-core skips this cell while disabled).
+			 * ADR-FLED gate: scan bus13 (TLMM42/43) on device,
+			 * then enable EXACTLY ONE fled node:
+			 *  ACK @0x74        -> standalone node below, okay
+			 *  ACK @0x3a only   -> standalone node, reg=<0x3a>
+			 *  CTRL0(0x15) via @0x3d, no @0x74/@0x3a ACK
+			 *                   -> this child, status okay
+			 * Both nodes ship disabled (zero bus traffic, no
+			 * probe) until the scan decides. Never enable
+			 * both (double TLMM22/24 claim + reg writes).
+			 * Boost regs 0x3c/0x8c stay skipped (v1).
+			 */
+			s2mu106_fled: s2mu106-fled {
+				compatible = "qcom,s2mu106-fled";
+				flash-gpios = <&tlmm 22 GPIO_ACTIVE_HIGH>;
+				torch-gpios = <&tlmm 24 GPIO_ACTIVE_HIGH>;
+				status = "disabled";
+
+				led-0 {
+					function = LED_FUNCTION_FLASH;
+					color = <LED_COLOR_ID_WHITE>;
+					function-enumerator = <0>;
+					led-max-microamp = <300000>;
+					flash-max-microamp = <1400000>;
+				};
+			};
 		};
 
 		/*
@@ -917,7 +947,9 @@
 		 * DT says reg <0x74>, but the S2MU107 MFD header
 		 * describes the FLED slave as 0x74 >> 1 = 0x3a.
 		 * Enable only after an on-device bus scan confirms
-		 * 0x3a vs 0x74.
+		 * 0x3a vs 0x74. ADR-FLED matrix + the alternative
+		 * @0x3d platform child: see s2mu106-fled above.
+		 * Enable exactly one fled node.
 		 */
 		flash_led_s2mu: flash_led {
 			compatible = "qcom,s2mu107-fled";

@@ -8,15 +8,29 @@
  * The downstream charger-side boost handling (charger regs 0x3C/0x8C),
  * the TEST2 auto-boost bit and the reg 0x25 init write are skipped in
  * v1; add them only after the flash path is verified on device.
+ *
+ * Two probe modes share this file:
+ *  - standalone i2c client ("qcom,s2mu107-fled", S2MU107 population);
+ *  - platform/MFD child ("qcom,s2mu106-fled", CONFIG_LEDS_S2MU106_FLASH):
+ *    registers go through the parent s2mu106 MFD client (@0x3D shared
+ *    slave, Tier-B), using the core SMBus helpers so charger+FLED
+ *    RMWs serialize on the core i2c_lock. DT enables exactly one mode
+ *    (both fled nodes ship disabled pending the bus13 address scan).
  */
 
 #include <linux/bits.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
+#include <linux/kconfig.h>
 #include <linux/led-class-flash.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/property.h>
+
+#if IS_ENABLED(CONFIG_LEDS_S2MU106_FLASH)
+#include <linux/mfd/samsung/s2mu106.h>
+#include <linux/platform_device.h>
+#endif
 
 #define S2MU107_REG_FLASH_CURR		0x12
 #define S2MU107_REG_TORCH_CURR		0x13
@@ -45,6 +59,7 @@
 
 struct s2mu107_priv {
 	struct i2c_client *client;
+	bool shared;	/* client is parent MFD @0x3D: use core helpers */
 	struct mutex lock;
 	struct gpio_desc *flash_gpio;
 	struct gpio_desc *torch_gpio;
@@ -59,6 +74,11 @@ struct s2mu107_priv {
 
 static int s2mu107_read_reg(struct s2mu107_priv *priv, u8 reg, u8 *val)
 {
+#if IS_ENABLED(CONFIG_LEDS_S2MU106_FLASH)
+	/* Shared @0x3D client: core helper (retry x3, core i2c_lock). */
+	if (priv->shared)
+		return s2mu106_read_reg(priv->client, reg, val);
+#endif
 	int ret = i2c_smbus_read_byte_data(priv->client, reg);
 
 	if (ret < 0)
@@ -70,6 +90,11 @@ static int s2mu107_read_reg(struct s2mu107_priv *priv, u8 reg, u8 *val)
 
 static int s2mu107_update_reg(struct s2mu107_priv *priv, u8 reg, u8 val, u8 mask)
 {
+#if IS_ENABLED(CONFIG_LEDS_S2MU106_FLASH)
+	/* Atomic RMW under the core lock (charger shares this client). */
+	if (priv->shared)
+		return s2mu106_update_reg(priv->client, reg, val, mask);
+#endif
 	u8 old;
 	int ret;
 
@@ -235,9 +260,9 @@ static int s2mu107_init_locked(struct s2mu107_priv *priv)
 	return ret;
 }
 
-static int s2mu107_probe(struct i2c_client *client)
+static int s2mu107_probe_common(struct device *dev, struct i2c_client *client,
+				  bool shared)
 {
-	struct device *dev = &client->dev;
 	struct fwnode_handle *child;
 	struct led_classdev *lcdev;
 	struct led_flash_setting *s;
@@ -251,7 +276,11 @@ static int s2mu107_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	priv->client = client;
-	i2c_set_clientdata(client, priv);
+	priv->shared = shared;
+	if (shared)
+		dev_set_drvdata(dev, priv);
+	else
+		i2c_set_clientdata(client, priv);
 	mutex_init(&priv->lock);
 
 	priv->flash_gpio = devm_gpiod_get(dev, "flash", GPIOD_OUT_LOW);
@@ -312,16 +341,59 @@ static int s2mu107_probe(struct i2c_client *client)
 	return 0;
 }
 
-static void s2mu107_shutdown(struct i2c_client *client)
+static int s2mu107_probe(struct i2c_client *client)
 {
-	struct s2mu107_priv *priv = i2c_get_clientdata(client);
+	return s2mu107_probe_common(&client->dev, client, false);
+}
+
+#if IS_ENABLED(CONFIG_LEDS_S2MU106_FLASH)
+static int s2mu107_platform_probe(struct platform_device *pdev)
+{
+	struct s2mu106_dev *s2mu106;
+
+	/* Platform child of the MFD core, mirroring s2mu106-charger:
+	 * parent drvdata is struct s2mu106_dev, its client is the
+	 * shared @0x3D i2c client (clientdata = MFD dev, which the
+	 * core SMBus helpers lock through). No second i2c client.
+	 */
+	if (!pdev->dev.parent)
+		return -ENODEV;
+	s2mu106 = dev_get_drvdata(pdev->dev.parent);
+	if (!s2mu106 || !s2mu106->i2c)
+		return -EPROBE_DEFER;
+
+	if (!i2c_check_functionality(s2mu106->i2c->adapter,
+					  I2C_FUNC_SMBUS_BYTE_DATA))
+		return -EIO;
+
+	return s2mu107_probe_common(&pdev->dev, s2mu106->i2c, true);
+}
+#endif
+
+static void s2mu107_shutdown_common(struct s2mu107_priv *priv)
+{
+	if (!priv)
+		return;
 
 	gpiod_set_value_cansleep(priv->flash_gpio, 0);
 	gpiod_set_value_cansleep(priv->torch_gpio, 0);
 }
 
+static void s2mu107_shutdown(struct i2c_client *client)
+{
+	s2mu107_shutdown_common(i2c_get_clientdata(client));
+}
+
+#if IS_ENABLED(CONFIG_LEDS_S2MU106_FLASH)
+static void s2mu107_platform_shutdown(struct platform_device *pdev)
+{
+	s2mu107_shutdown_common(platform_get_drvdata(pdev));
+}
+#endif
+
 static const struct of_device_id __maybe_unused s2mu107_match[] = {
 	{ .compatible = "qcom,s2mu107-fled" },
+	{ .compatible = "qcom,s2mu106-fled" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, s2mu107_match);
@@ -334,8 +406,43 @@ static struct i2c_driver s2mu107_driver = {
 	.probe = s2mu107_probe,
 	.shutdown = s2mu107_shutdown,
 };
-module_i2c_driver(s2mu107_driver);
+
+#if IS_ENABLED(CONFIG_LEDS_S2MU106_FLASH)
+static struct platform_driver s2mu107_platform_driver = {
+	.driver = {
+		.name = "leds-s2mu106",
+		.of_match_table = of_match_ptr(s2mu107_match),
+	},
+	.probe = s2mu107_platform_probe,
+	.shutdown = s2mu107_platform_shutdown,
+};
+#endif
+
+static int __init s2mu107_init(void)
+{
+	int ret = i2c_add_driver(&s2mu107_driver);
+
+	if (ret)
+		return ret;
+
+#if IS_ENABLED(CONFIG_LEDS_S2MU106_FLASH)
+	ret = platform_driver_register(&s2mu107_platform_driver);
+	if (ret)
+		i2c_del_driver(&s2mu107_driver);
+#endif
+	return ret;
+}
+module_init(s2mu107_init);
+
+static void __exit s2mu107_exit(void)
+{
+#if IS_ENABLED(CONFIG_LEDS_S2MU106_FLASH)
+	platform_driver_unregister(&s2mu107_platform_driver);
+#endif
+	i2c_del_driver(&s2mu107_driver);
+}
+module_exit(s2mu107_exit);
 
 MODULE_AUTHOR("Keunho Hwang <keunho.hwang@samsung.com>");
-MODULE_DESCRIPTION("Samsung S2MU107 flash LED driver");
+MODULE_DESCRIPTION("Samsung S2MU107/S2MU106 flash LED driver");
 MODULE_LICENSE("GPL");

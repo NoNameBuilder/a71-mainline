@@ -13,8 +13,8 @@
  *    Tier-B (see s2mu106-irq.c), nothing to quiesce.
  *  - downstream remove bug i2c_unregister_device(own client):
  *    devm_mfd_add_devices() removes children; remove only frees IRQ.
- *  - bulk_write/read_word/write_word helpers: no Tier-B caller.
- *    Add with the FLED cell when it lands.
+ *  - bulk_write/read_word/write_word helpers: no Tier-B/B+ caller
+ *    (FLED platform mode uses read_reg/update_reg only).
  * ponytail: raw SMBus helpers, no regmap (downstream never uses
  * regmap either; a regmap rewrite touches every call site for
  * zero functional gain).
@@ -33,14 +33,19 @@
 
 #define I2C_RETRY_CNT	3
 
-/* Charger cell only in Tier-B. FLED cell (leds-s2mu106 /
- * "qcom,s2mu106-fled") lands with the Tier-B+ platform mode of
- * leds-s2mu107.c; adding it changes mfd-core of_node assignment.
+/* Charger cell (Tier-B) + FLED cell (Tier-B+ platform mode of
+ * leds-s2mu107.c). The FLED cell carries .of_compatible so mfd-core
+ * assigns the child's of_node itself (and skips the cell entirely
+ * while the DT child is disabled - scan gate, see board DTS).
  */
 static const struct mfd_cell s2mu106_devs[] = {
 #if IS_ENABLED(CONFIG_CHARGER_S2MU106)
 	{ .name = "s2mu106-charger",
 	  .of_compatible = "samsung,s2mu106-charger" },
+#endif
+#if IS_ENABLED(CONFIG_LEDS_S2MU106_FLASH)
+	{ .name = "leds-s2mu106",
+	  .of_compatible = "qcom,s2mu106-fled" },
 #endif
 };
 
