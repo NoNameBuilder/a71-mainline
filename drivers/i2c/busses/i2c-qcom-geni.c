@@ -388,6 +388,9 @@ static void geni_i2c_abort_xfer(struct geni_i2c_dev *gi2c)
 	geni_se_abort_m_cmd(&gi2c->se);
 	spin_unlock_irqrestore(&gi2c->lock, flags);
 
+	/* Fresh completion: a stale done from the timed-out transfer
+	 * would make this wait return instantly forever (busy spin). */
+	reinit_completion(&gi2c->done);
 	do {
 		time_left = wait_for_completion_timeout(&gi2c->done, time_left);
 	} while (!gi2c->abort_done && time_left);
@@ -401,6 +404,7 @@ static void geni_i2c_rx_fsm_rst(struct geni_i2c_dev *gi2c)
 	u32 val;
 	unsigned long time_left = RST_TIMEOUT;
 
+	reinit_completion(&gi2c->done);
 	writel_relaxed(1, gi2c->se.base + SE_DMA_RX_FSM_RST);
 	do {
 		time_left = wait_for_completion_timeout(&gi2c->done, time_left);
@@ -416,6 +420,7 @@ static void geni_i2c_tx_fsm_rst(struct geni_i2c_dev *gi2c)
 	u32 val;
 	unsigned long time_left = RST_TIMEOUT;
 
+	reinit_completion(&gi2c->done);
 	writel_relaxed(1, gi2c->se.base + SE_DMA_TX_FSM_RST);
 	do {
 		time_left = wait_for_completion_timeout(&gi2c->done, time_left);
@@ -466,6 +471,7 @@ static int geni_i2c_rx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	else
 		geni_se_select_mode(se, GENI_SE_FIFO);
 
+	reinit_completion(&gi2c->done);
 	writel_relaxed(len, se->base + SE_I2C_RX_TRANS_LEN);
 	geni_se_setup_m_cmd(se, I2C_READ, m_param);
 
@@ -505,6 +511,7 @@ static int geni_i2c_tx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	else
 		geni_se_select_mode(se, GENI_SE_FIFO);
 
+	reinit_completion(&gi2c->done);
 	writel_relaxed(len, se->base + SE_I2C_TX_TRANS_LEN);
 	geni_se_setup_m_cmd(se, I2C_WRITE, m_param);
 
@@ -663,6 +670,7 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 	for (i = 0; i < num; i++) {
 		gi2c->cur = &msgs[i];
 		gi2c->err = 0;
+		reinit_completion(&gi2c->done);
 		dev_dbg(gi2c->se.dev, "msg[%d].len:%d\n", i, gi2c->cur->len);
 
 		peripheral.stretch = 0;
