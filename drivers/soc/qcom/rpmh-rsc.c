@@ -661,6 +661,9 @@ int rpmh_rsc_send_data(struct rsc_drv *drv, const struct tcs_request *msg)
 		return -ETIMEDOUT;
 	}
 
+	/* GENPD-BC breadcrumbs (lane_genpd): remove after diagnosis. */
+	pr_info("GENPD-BC tcs claimed id=%d state=%d addr=%#x\n",
+		tcs_id, msg->state, msg->num_cmds ? msg->cmds[0].addr : 0);
 	tcs->req[tcs_id - tcs->offset] = msg;
 	set_bit(tcs_id, drv->tcs_in_use);
 	if (msg->state == RPMH_ACTIVE_ONLY_STATE && tcs->type != ACTIVE_TCS) {

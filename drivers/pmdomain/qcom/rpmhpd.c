@@ -892,10 +892,15 @@ static int rpmhpd_power_on(struct generic_pm_domain *domain)
 	unsigned int corner;
 	int ret;
 
+	corner = max(pd->corner, pd->enable_corner);
+	/* GENPD-BC breadcrumbs (lane_genpd): split 7.9s mdss power_on gap; remove after diagnosis. */
+	pr_info("GENPD-BC %s on enter corner=%u active=%u unsynced=%d\n",
+		pd->res_name, corner, pd->active_corner, !pd->state_synced);
 	mutex_lock(&rpmhpd_lock);
 
-	corner = max(pd->corner, pd->enable_corner);
 	ret = rpmhpd_aggregate_corner(pd, corner);
+	pr_info("GENPD-BC %s on done ret=%d active=%u\n",
+		pd->res_name, ret, pd->active_corner);
 	if (!ret)
 		pd->enabled = true;
 

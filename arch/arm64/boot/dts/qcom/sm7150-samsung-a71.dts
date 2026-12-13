@@ -1747,12 +1747,10 @@
 
 &usb_1 {
 	status = "okay";
-	/* ponytail: force peripheral role. otg + pmic-typec role-switch
-	 * left DWC3 in host/unknown role at configfs bind time in
-	 * pstore_d2ec boot: "failed to start g1: -22", no /dev/ttyACM0.
-	 * Device-role cable (laptop logs/shell) is the bring-up use;
-	 * restore otg once typec role-switch proven live. */
-	dr_mode = "peripheral";
+	/* dr_mode = "otg" inherited from sm7150.dtsi: DWC3 registers the
+	 * usb-role-switch (below) and defaults to DEVICE; pm6150-tcpm
+	 * drives HOST/DEVICE. The pstore_d2ec -22 was the configfs
+	 * symlink in init, not the role. */
 	usb-role-switch;
 	/* A71 wiring is USB2-only: stock r06 overlay sets
 	 * maximum-speed="high-speed" and disables usb_qmp_dp_phy.
