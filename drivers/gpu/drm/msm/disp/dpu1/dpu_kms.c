@@ -1202,7 +1202,7 @@ static int _dpu_kms_splash_map(struct dpu_kms *dpu_kms)
 	}
 
 	base = ALIGN_DOWN(res.start, PAGE_SIZE);
-	size = ALIGN_UP(res.end + 1, PAGE_SIZE) - base;
+	size = ALIGN(res.end + 1, PAGE_SIZE) - base;
 
 	dpu_kms->splash_node.start = base;
 	dpu_kms->splash_node.size = size;
