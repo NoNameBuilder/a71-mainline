@@ -2445,8 +2445,10 @@
 		 * shared net.
 		 */
 
-		pinctrl-names = "default";
-		pinctrl-0 = <&sec_mi2s_active>;
+		/* No pinctrl here: MI2S mux owned by a71_snd (below).
+		 * Double-select of one state hard-fails -EINVAL for
+		 * the second consumer pure-DT (AUDIOPIN); merged f81
+		 * replaces this list with TLMM int/rst anyway. */
 
 		#sound-dai-cells = <0>;
 	};
@@ -2648,6 +2650,14 @@ bolero: wcd937x: audio-codec {
 a71_snd: sound {
 	compatible = "qcom,sm7150-sndcard";
 	model = "Samsung Galaxy A71";
+
+	/* MI2S mux owned by soundcard (stock msm-cdc-pinctrl does
+	 * this at stream start; mainline has no such driver).
+	 * ABL merge replaces tas2562 pinctrl-0 and drops
+	 * sec_mi2s_active there (f81, TASCHK); no fragment targets
+	 * this node, so the state survives merge here. */
+	pinctrl-names = "default";
+	pinctrl-0 = <&sec_mi2s_active>;
 
 	/*
 	 * Only routes whose widgets exist in mainline wcd937x

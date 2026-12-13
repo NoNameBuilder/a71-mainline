@@ -3617,9 +3617,11 @@
 		compatible = "qcom,sm7150-lpass-va-macro";
 		reg = <0 0x62f20000 0 0x1000>;
 		clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-			 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-			 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
-		clock-names = "mclk", "macro", "dcodec";
+			 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
+		/* No DCODEC vote: A71 downstream never votes block 4 and
+		 * this DSP rejects it (ADSP_EUNSUPPORTED 0x3, log-proven).
+		 * Macro drivers get "dcodec" as optional clk (NULL-safe). */
+		clock-names = "mclk", "macro";
 
 		pinctrl-names = "default";
 		pinctrl-0 = <&dmic01_active &dmic23_active>;
@@ -3640,9 +3642,8 @@
 		clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 			 <&q6afecc LPASS_CLK_ID_TX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 			 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-			 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 			 <&vamacro>;
-		clock-names = "mclk", "npl", "macro", "dcodec", "fsgen";
+		clock-names = "mclk", "npl", "macro", "fsgen";
 
 		#clock-cells = <0>;
 		clock-output-names = "mclk";
@@ -3687,9 +3688,8 @@
 		clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 			 <&q6afecc LPASS_CLK_ID_TX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 			 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-			 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 			 <&vamacro>;
-		clock-names = "mclk", "npl", "macro", "dcodec", "fsgen";
+		clock-names = "mclk", "npl", "macro", "fsgen";
 
 		#clock-cells = <0>;
 		clock-output-names = "mclk";
@@ -3730,9 +3730,8 @@
 		clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 			 <&q6afecc LPASS_CLK_ID_TX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 			 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-			 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 			 <&vamacro>;
-		clock-names = "mclk", "npl", "macro", "dcodec", "fsgen";
+		clock-names = "mclk", "npl", "macro", "fsgen";
 
 		#clock-cells = <0>;
 		clock-output-names = "mclk";
@@ -3765,9 +3764,13 @@
 		compatible = "qcom,sm7150-lpass-lpi-pinctrl";
 		reg = <0 0x62b40000 0 0x20000>;
 
-		clocks = <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-			 <&q6afecc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
-		clock-names = "core", "audio";
+		/* Downstream sm6150-lpi.dtsi: lpi pinctrl votes MACRO only;
+		 * DCODEC vote is bogged on bolero/soundcard, not pinctrl.
+		 * Driver uses devm_clk_bulk_get_optional: missing "audio"
+		 * leaves NULL clk, clk_prepare(NULL) is a no-op.
+		 */
+		clocks = <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
+		clock-names = "core";
 
 		gpio-controller;
 		#gpio-cells = <2>;
