@@ -724,11 +724,19 @@ static const struct pinconf_ops pmic_gpio_pinconf_ops = {
 static int pmic_gpio_direction_input(struct gpio_chip *chip, unsigned pin)
 {
 	struct pmic_gpio_state *state = gpiochip_get_data(chip);
-	unsigned long config;
+	unsigned long config[2];
 
-	config = pinconf_to_config_packed(PIN_CONFIG_INPUT_ENABLE, 1);
+	/*
+	 * Pure input: also clear output_enabled. PIN_CONFIG_INPUT_ENABLE
+	 * alone leaves a previously set output flag in place, so
+	 * pmic_gpio_config_set() recomputes DIGITAL_INPUT_OUTPUT and the
+	 * pad keeps driving. Both flags are applied before any register
+	 * write in pmic_gpio_config_set().
+	 */
+	config[0] = pinconf_to_config_packed(PIN_CONFIG_INPUT_ENABLE, 1);
+	config[1] = pinconf_to_config_packed(PIN_CONFIG_OUTPUT_ENABLE, 0);
 
-	return pmic_gpio_config_set(state->ctrl, pin, &config, 1);
+	return pmic_gpio_config_set(state->ctrl, pin, config, 2);
 }
 
 static int pmic_gpio_direction_output(struct gpio_chip *chip,
