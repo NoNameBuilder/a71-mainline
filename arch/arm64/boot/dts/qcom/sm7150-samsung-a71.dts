@@ -2148,6 +2148,13 @@
 		/* Stock downstream st,x-flip/st,y-flip. */
 		touchscreen-inverted-x;
 		touchscreen-inverted-y;
+		/* No ST-populated A715F proven (lane_touchst audit): all 8
+		 * stock DTBO revs carry st_fts@49 as frag35 template residue,
+		 * but stock + Lineage a71_defconfig leave TOUCHSCREEN_ST
+		 * unset, so no shipping A715F can drive it. Re-enable by
+		 * deleting this status line if a genuine ST unit surfaces;
+		 * both-enabled probe failure is verified clean/bounded. */
+		status = "disabled";
 	};
 
 	/* Stock fragment@88 sec_ts variant (per-unit alternate
