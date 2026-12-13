@@ -30,6 +30,7 @@ struct qcom_sysmon {
 
 	int shutdown_irq;
 	int ssctl_version;
+	bool ssctl_connected;
 	int ssctl_instance;
 
 	struct notifier_block nb;
@@ -292,6 +293,8 @@ static void sysmon_ind_cb(struct qmi_handle *qmi, struct sockaddr_qrtr *sq,
 	struct qcom_sysmon *sysmon = container_of(qmi, struct qcom_sysmon, qmi);
 
 	complete(&sysmon->ind_comp);
+	/* Indication counts as shutdown ack too (LOS single completion). */
+	complete(&sysmon->shutdown_comp);
 }
 
 static const struct qmi_msg_handler qmi_indication_handler[] = {
@@ -350,7 +353,12 @@ static bool ssctl_request_shutdown(struct qcom_sysmon *sysmon)
 		return false;
 	}
 
-	ret = qmi_txn_wait(&txn, 5 * HZ);
+	if (!sysmon->ssctl_connected) {
+		qmi_txn_cancel(&txn);
+		return false;
+	}
+
+	ret = qmi_txn_wait(&txn, msecs_to_jiffies(500));
 	if (ret < 0) {
 		dev_err(sysmon->dev, "timeout waiting for shutdown response\n");
 	} else if (resp.resp.result) {
@@ -360,10 +368,9 @@ static bool ssctl_request_shutdown(struct qcom_sysmon *sysmon)
 		acked = true;
 	}
 
-	if (sysmon->shutdown_irq > 0)
-		return ssctl_request_shutdown_wait(sysmon);
-
-	return acked;
+	/* SSCTL v2 always reports readiness via indication and/or IRQ
+	 * (LOS unconditional ack wait). */
+	return ssctl_request_shutdown_wait(sysmon);
 }
 
 /**
@@ -378,6 +385,9 @@ static void ssctl_send_event(struct qcom_sysmon *sysmon,
 	struct ssctl_subsys_event_req req;
 	struct qmi_txn txn;
 	int ret;
+
+	if (!sysmon->ssctl_connected)
+		return;
 
 	memset(&resp, 0, sizeof(resp));
 	ret = qmi_txn_init(&sysmon->qmi, &txn, ssctl_subsys_event_resp_ei, &resp);
@@ -402,7 +412,7 @@ static void ssctl_send_event(struct qcom_sysmon *sysmon,
 		return;
 	}
 
-	ret = qmi_txn_wait(&txn, 5 * HZ);
+	ret = qmi_txn_wait(&txn, msecs_to_jiffies(500));
 	if (ret < 0)
 		dev_err(sysmon->dev, "timeout waiting for subsystem event response\n");
 	else if (resp.resp.result)
@@ -438,6 +448,7 @@ static int ssctl_new_server(struct qmi_handle *qmi, struct qmi_service *svc)
 	}
 
 	sysmon->ssctl_version = svc->version;
+	sysmon->ssctl_connected = true;
 
 	sysmon->ssctl.sq_family = AF_QIPCRTR;
 	sysmon->ssctl.sq_node = svc->node;
@@ -460,6 +471,7 @@ static void ssctl_del_server(struct qmi_handle *qmi, struct qmi_service *svc)
 	struct qcom_sysmon *sysmon = svc->priv;
 
 	sysmon->ssctl_version = 0;
+	sysmon->ssctl_connected = false;
 }
 
 static const struct qmi_ops ssctl_ops = {
@@ -671,6 +683,8 @@ struct qcom_sysmon *qcom_add_sysmon_subdev(struct rproc *rproc,
 
 	ret = qmi_handle_init(&sysmon->qmi, SSCTL_MAX_MSG_LEN, &ssctl_ops,
 			      qmi_indication_handler);
+	if (!ret)
+		qmi_set_sndtimeo(&sysmon->qmi, HZ);
 	if (ret < 0) {
 		dev_err(sysmon->dev, "failed to initialize qmi handle\n");
 		kfree(sysmon);

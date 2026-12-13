@@ -448,6 +448,8 @@ static void qmi_handle_net_reset(struct qmi_handle *qmi)
 		return;
 
 	mutex_lock(&qmi->sock_lock);
+	if (qmi->sock)
+		sock->sk->sk_sndtimeo = qmi->sock->sk->sk_sndtimeo;
 	sock_release(qmi->sock);
 	qmi->sock = NULL;
 	mutex_unlock(&qmi->sock_lock);
@@ -599,6 +601,7 @@ static struct socket *qmi_sock_create(struct qmi_handle *qmi,
 		return ERR_PTR(ret);
 	}
 
+	sock->sk->sk_sndtimeo = HZ * 10;
 	sock->sk->sk_user_data = qmi;
 	sock->sk->sk_data_ready = qmi_data_ready;
 	sock->sk->sk_error_report = qmi_data_ready;
@@ -618,6 +621,15 @@ static struct socket *qmi_sock_create(struct qmi_handle *qmi,
  *
  * Return: 0 on success, negative errno on failure.
  */
+void qmi_set_sndtimeo(struct qmi_handle *qmi, long timeo)
+{
+	mutex_lock(&qmi->sock_lock);
+	if (qmi->sock)
+		qmi->sock->sk->sk_sndtimeo = timeo;
+	mutex_unlock(&qmi->sock_lock);
+}
+EXPORT_SYMBOL_GPL(qmi_set_sndtimeo);
+
 int qmi_handle_init(struct qmi_handle *qmi, size_t recv_buf_size,
 		    const struct qmi_ops *ops,
 		    const struct qmi_msg_handler *handlers)

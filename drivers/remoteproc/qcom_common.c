@@ -121,6 +121,8 @@ static int qcom_add_minidump_segments(struct rproc *rproc, struct minidump_subsy
 	}
 
 	seg_cnt = le32_to_cpu(subsystem->region_count);
+	if (seg_cnt <= 0 || seg_cnt > 256)
+		return -EINVAL;
 	ptr = ioremap((unsigned long)le64_to_cpu(subsystem->regions_baseptr),
 		      seg_cnt * sizeof(struct minidump_region));
 	if (!ptr)
@@ -155,7 +157,7 @@ void qcom_minidump(struct rproc *rproc, unsigned int minidump_id,
 		size_t size))
 {
 	int ret;
-	size_t toc_size;
+	size_t toc_size = 0;
 	struct minidump_subsystem *subsystem;
 	struct minidump_global_toc *toc;
 
@@ -298,6 +300,10 @@ int qcom_register_dump_segments(struct rproc *rproc,
 	int i;
 
 	ehdr = (struct elf32_hdr *)fw->data;
+	if (fw->size < sizeof(*ehdr) || ehdr->e_phentsize != sizeof(*phdr) ||
+	    fw->size < sizeof(*ehdr) +
+		       (size_t)ehdr->e_phnum * sizeof(*phdr))
+		return -EINVAL;
 	phdrs = (struct elf32_phdr *)(ehdr + 1);
 
 	for (i = 0; i < ehdr->e_phnum; i++) {

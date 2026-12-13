@@ -126,10 +126,12 @@ static void qcom_pas_segment_dump(struct rproc *rproc,
 				  void *dest, size_t offset, size_t size)
 {
 	struct qcom_pas *pas = rproc->priv;
-	int total_offset;
+	long total_offset;
 
-	total_offset = segment->da + segment->offset + offset - pas->mem_phys;
-	if (total_offset < 0 || total_offset + size > pas->mem_size) {
+	total_offset = (long)segment->da + (long)segment->offset +
+		       (long)offset - (long)pas->mem_phys;
+	if (total_offset < 0 || size > pas->mem_size ||
+	    total_offset > (long)pas->mem_size - (long)size) {
 		dev_err(pas->dev,
 			"invalid copy request for segment %pad with offset %zu and size %zu)\n",
 			&segment->da, offset, size);
@@ -425,10 +427,11 @@ static int qcom_pas_stop(struct rproc *rproc)
 static void *qcom_pas_da_to_va(struct rproc *rproc, u64 da, size_t len, bool *is_iomem)
 {
 	struct qcom_pas *pas = rproc->priv;
-	int offset;
+	long offset;
 
-	offset = da - pas->mem_reloc;
-	if (offset < 0 || offset + len > pas->mem_size)
+	offset = (long)da - (long)pas->mem_reloc;
+	if (offset < 0 || len > pas->mem_size ||
+	    offset > (long)pas->mem_size - (long)len)
 		return NULL;
 
 	if (is_iomem)

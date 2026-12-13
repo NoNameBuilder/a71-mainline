@@ -1150,6 +1150,10 @@
 		a96t356_sub: a96t356@20 {
 			compatible = "abov,a96t356-sub";
 			reg = <0x20>;
+			/* Disabled: pm6150l gpio6 pad owned by GP1 vibrator
+			 * (frag120 func1). One pad, two always-on consumers;
+			 * play-time pinctrl arbitration does not exist yet. */
+			status = "disabled";
 			/* Stock IRQ is pm6150l gpio6 (frag94/99), not TLMM6:
 			 * TLMM6 is SE7 SCL (qup11, &i2c7). */
 			interrupt-parent = <&pm6150l_gpios>;
