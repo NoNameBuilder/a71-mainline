@@ -1042,6 +1042,30 @@ int q6afe_get_port_id(int index)
 }
 EXPORT_SYMBOL_GPL(q6afe_get_port_id);
 
+/* Bounded afe->lock acquire: healthy holder releases in ms; a holder
+ * still present after 500 ms is in its 3s dead-DSP wait. Queueing
+ * behind it wedged the lpass pinctrl async probe thread on device
+ * (CPU hard lockup reports). Fail fast with -ETIMEDOUT instead. */
+#define AFE_LOCK_TIMEOUT_MS 500
+
+static int afe_lock_timeout(struct q6afe *afe, unsigned int opcode)
+{
+	unsigned long deadline = jiffies + msecs_to_jiffies(AFE_LOCK_TIMEOUT_MS);
+
+	for (;;) {
+		if (mutex_trylock(&afe->lock))
+			return 0;
+		if (time_after_eq(jiffies, deadline)) {
+			dev_warn_ratelimited(afe->dev,
+				"AFE lock busy >%u ms (opcode 0x%x, owner %p) — failing fast\n",
+				AFE_LOCK_TIMEOUT_MS, opcode,
+				(void *)mutex_get_owner(&afe->lock));
+			return -ETIMEDOUT;
+		}
+		schedule_timeout_interruptible(msecs_to_jiffies(10));
+	}
+}
+
 static int afe_apr_send_pkt(struct q6afe *afe, struct apr_pkt *pkt,
 			    struct q6afe_port *port, uint32_t rsp_opcode)
 {
@@ -1049,7 +1073,9 @@ static int afe_apr_send_pkt(struct q6afe *afe, struct apr_pkt *pkt,
 	struct aprv2_ibasic_rsp_result_t *result;
 	int ret;
 
-	mutex_lock(&afe->lock);
+	ret = afe_lock_timeout(afe, rsp_opcode);
+	if (ret)
+		return ret;
 	if (port) {
 		wait = &port->wait;
 		result = &port->result;
