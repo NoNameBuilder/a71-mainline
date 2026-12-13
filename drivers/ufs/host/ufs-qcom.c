@@ -502,11 +502,9 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 
 	mode = host_params->hs_rate == PA_HS_MODE_B ? PHY_MODE_UFS_HS_B : PHY_MODE_UFS_HS_A;
 
-	/* Reset UFS Host Controller and PHY */
-	ret = ufs_qcom_host_reset(hba);
-	if (ret)
-		return ret;
-
+	/* Core already POR'd by .full_reset in ufshcd_init; do not
+	 * pulse BCR a second time here (downstream has no core pulse).
+	 */
 	if (phy->power_count)
 		phy_power_off(phy);
 

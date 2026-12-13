@@ -660,24 +660,23 @@ static void dpu_encoder_phys_cmd_enable_te(struct dpu_encoder_phys *phys_enc)
 	if (!dpu_encoder_phys_cmd_is_master(phys_enc))
 		return;
 
-	if (phys_enc->has_intf_te) {
-		if (!phys_enc->hw_intf->ops.disable_autorefresh)
-			return;
-
+	/* Bootloader splash autorefresh may be armed at pingpong level even
+	 * on has_intf_te parts (sm7150, PP_AUTOREFRESH_CONFIG): stopping only
+	 * INTF autorefresh leaves PP fetching splash under the kernel SMMU
+	 * domain (cb12 splash-iova faults during panel prepare, corrupting
+	 * the shared DSI link). PP disable no-ops when its config is clear.
+	 */
+	if (phys_enc->has_intf_te && phys_enc->hw_intf->ops.disable_autorefresh)
 		phys_enc->hw_intf->ops.disable_autorefresh(
 				phys_enc->hw_intf,
 				DRMID(phys_enc->parent),
 				phys_enc->cached_mode.vdisplay);
-	} else {
-		if (!phys_enc->hw_pp ||
-		    !phys_enc->hw_pp->ops.disable_autorefresh)
-			return;
 
+	if (phys_enc->hw_pp && phys_enc->hw_pp->ops.disable_autorefresh)
 		phys_enc->hw_pp->ops.disable_autorefresh(
 				phys_enc->hw_pp,
 				DRMID(phys_enc->parent),
 				phys_enc->cached_mode.vdisplay);
-	}
 }
 
 static int _dpu_encoder_phys_cmd_wait_for_ctl_start(

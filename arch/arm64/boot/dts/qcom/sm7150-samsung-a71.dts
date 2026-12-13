@@ -2198,9 +2198,14 @@
 };
 
 &i2c7 {
-	pinctrl-names = "default", "sleep";
+	/* No sleep state: stock qupv3_se7_i2c_sleep (gpio6/7) is
+	 * unselectable on mainline pinctrl — GPIO6 is legitimately
+	 * co-owned by grip-sub IRQ (5-0020, stock frag94), and mainline
+	 * pinmux owner-tracking rejects a84000's sleep select at probe
+	 * (resources_off) with -EINVAL. Default state stays selected
+	 * across runtime PM; SE7 pins remain qup11 while suspended. */
+	pinctrl-names = "default";
 	pinctrl-0 = <&qup_i2c7_default>;
-	pinctrl-1 = <&qup_i2c7_sleep>;
 	/* Stock runtime 400 kHz (downstream geni-i2c default). */
 	clock-frequency = <400000>;
 	status = "okay";
