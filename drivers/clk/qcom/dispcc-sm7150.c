@@ -248,17 +248,27 @@ static struct clk_rcg2 dispcc_mdss_dp_crypto_clk_src = {
 	},
 };
 
+/* LOS ftbl_disp_cc_mdss_dp_link_clk_src */
+static const struct freq_tbl ftbl_dispcc_mdss_dp_link_clk_src[] = {
+	F(162000, P_DP_PHY_PLL_LINK_CLK, 1, 0, 0),
+	F(270000, P_DP_PHY_PLL_LINK_CLK, 1, 0, 0),
+	F(540000, P_DP_PHY_PLL_LINK_CLK, 1, 0, 0),
+	F(810000, P_DP_PHY_PLL_LINK_CLK, 1, 0, 0),
+	{ }
+};
+
 static struct clk_rcg2 dispcc_mdss_dp_link_clk_src = {
 	.cmd_rcgr = 0x2178,
 	.mnd_width = 0,
 	.hid_width = 5,
 	.parent_map = dispcc_parent_map_1,
+	.freq_tbl = ftbl_dispcc_mdss_dp_link_clk_src,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "dispcc_mdss_dp_link_clk_src",
 		.parent_data = dispcc_parent_data_1,
 		.num_parents = ARRAY_SIZE(dispcc_parent_data_1),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_byte2_ops,
+		.ops = &clk_rcg2_ops,
 	},
 };
 

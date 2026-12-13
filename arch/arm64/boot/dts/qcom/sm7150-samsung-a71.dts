@@ -2008,6 +2008,138 @@
 		bias-disable;
 	};
 
+
+	cam_sensor_mclk0_active: cam-sensor-mclk0-active-state {
+		pins = "gpio13";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	cam_sensor_mclk0_sleep: cam-sensor-mclk0-sleep-state {
+		pins = "gpio13";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-pull-down;
+		output-low;
+	};
+
+	cam_sensor_mclk1_active: cam-sensor-mclk1-active-state {
+		pins = "gpio14";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	cam_sensor_mclk1_sleep: cam-sensor-mclk1-sleep-state {
+		pins = "gpio14";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-pull-down;
+		output-low;
+	};
+
+	cam_sensor_mclk2_active: cam-sensor-mclk2-active-state {
+		pins = "gpio16";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	cam_sensor_mclk2_sleep: cam-sensor-mclk2-sleep-state {
+		pins = "gpio16";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-pull-down;
+		output-low;
+	};
+
+	cam_sensor_mclk3_active: cam-sensor-mclk3-active-state {
+		pins = "gpio15";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	cam_sensor_mclk3_sleep: cam-sensor-mclk3-sleep-state {
+		pins = "gpio15";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-pull-down;
+		output-low;
+	};
+
+	cam_sensor_rear_active: cam-sensor-rear-active-state {
+		pins = "gpio33";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_sensor_rear_sleep: cam-sensor-rear-sleep-state {
+		pins = "gpio33";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	cam_sensor_front_active: cam-sensor-front-active-state {
+		pins = "gpio23";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_sensor_front_sleep: cam-sensor-front-sleep-state {
+		pins = "gpio23";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	cam_sensor_rear3sw_active: cam-sensor-rear3sw-active-state {
+		pins = "gpio53";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_sensor_rear3sw_sleep: cam-sensor-rear3sw-sleep-state {
+		pins = "gpio53";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	cam_rear3_pwr_active: cam-rear3-pwr-active-state {
+		pins = "gpio4";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_rear3_pwr_sleep: cam-rear3-pwr-sleep-state {
+		pins = "gpio4";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	tas2562_int_default: tas2562-int-default-state {
+		pins = "gpio89";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	nfc_sleep: nfc-sleep-state {
+		pins = "gpio12", "gpio31", "gpio36";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		input-enable;
+	};
+
 	/* Stock ufs_reset dedicated pad states (sdmmagpie-pinctrl.dtsi):
 	 * no function= (pad has no mux funcs), pull-down, HDRV3. */
 	ufs_dev_reset_assert: ufs-dev-reset-assert-state {
@@ -2933,6 +3065,9 @@ bolero: wcd937x: audio-codec {
 
 	/* LPI GPIO24 (stock wcd937x reset). */
 	reset-gpios = <&lpass_tlmm 24 GPIO_ACTIVE_LOW>;
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&wcd937x_reset_active>;
+	pinctrl-1 = <&wcd937x_reset_sleep>;
 
 	vdd-buck-supply = <&pm6150_l15>;
 	vdd-rxtx-supply = <&pm6150_l10>;
@@ -2980,8 +3115,9 @@ a71_snd: sound {
 	 * ABL merge replaces tas2562 pinctrl-0 and drops
 	 * sec_mi2s_active there (f81, TASCHK); no fragment targets
 	 * this node, so the state survives merge here. */
-	pinctrl-names = "default";
+	pinctrl-names = "default", "sleep";
 	pinctrl-0 = <&sec_mi2s_active>;
+	pinctrl-1 = <&sec_mi2s_sleep>;
 
 	/*
 	 * Only routes whose widgets exist in mainline wcd937x
@@ -3188,6 +3324,9 @@ a71_snd: sound {
 		clocks = <&camcc CAMCC_MCLK0_CLK>;
 		clock-names = "xvclk";
 		reset-gpios = <&tlmm 33 GPIO_ACTIVE_LOW>; /* clean:111 */
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&cam_sensor_mclk0_active &cam_sensor_rear_active>;
+		pinctrl-1 = <&cam_sensor_mclk0_sleep &cam_sensor_rear_sleep>;
 		rotation = <90>; /* clean:83 sensor-position-roll */
 
 		port {
@@ -3213,6 +3352,9 @@ a71_snd: sound {
 		clocks = <&camcc CAMCC_MCLK2_CLK>;
 		clock-names = "xvclk";
 		reset-gpios = <&tlmm 53 GPIO_ACTIVE_LOW>; /* clean:342 */
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&cam_sensor_mclk2_active &cam_sensor_rear3sw_active &cam_rear3_pwr_active>;
+		pinctrl-1 = <&cam_sensor_mclk2_sleep &cam_sensor_rear3sw_sleep &cam_rear3_pwr_sleep>;
 		vana-gpios = <&tlmm 4 GPIO_ACTIVE_HIGH>; /* clean:343, polarity TODO */
 		rotation = <90>; /* clean:323 sensor-position-roll */
 
@@ -3244,6 +3386,9 @@ a71_snd: sound {
 		clocks = <&camcc CAMCC_MCLK1_CLK>;
 		clock-names = "xvclk";
 		reset-gpios = <&tlmm 23 GPIO_ACTIVE_LOW>; /* clean:171, polarity TODO */
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&cam_sensor_mclk1_active &cam_sensor_front_active>;
+		pinctrl-1 = <&cam_sensor_mclk1_sleep &cam_sensor_front_sleep>;
 		rotation = <270>; /* clean:146 */
 
 		port {

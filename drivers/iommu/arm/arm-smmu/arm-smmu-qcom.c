@@ -771,6 +771,7 @@ static int qcom_smmu_tbu_probe(struct platform_device *pdev)
 static const struct of_device_id qcom_smmu_tbu_of_match[] = {
 	{ .compatible = "qcom,sc7280-tbu" },
 	{ .compatible = "qcom,sdm845-tbu" },
+	{ .compatible = "qcom,sm7150-tbu" },
 	{ }
 };
 

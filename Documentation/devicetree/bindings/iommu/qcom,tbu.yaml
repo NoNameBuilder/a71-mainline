@@ -20,6 +20,7 @@ properties:
     enum:
       - qcom,sc7280-tbu
       - qcom,sdm845-tbu
+      - qcom,sm7150-tbu
 
   reg:
     maxItems: 1

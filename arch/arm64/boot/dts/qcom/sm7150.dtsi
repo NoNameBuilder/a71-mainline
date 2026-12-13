@@ -2816,6 +2816,71 @@
 			dma-coherent;
 		};
 
+		/* LOS TBU siblings (upstream form; GDSCs ALWAYS_ON in gcc). */
+		anoc_1_tbu: tbu@15185000 {
+			compatible = "qcom,sm7150-tbu";
+			reg = <0 0x15185000 0 0x1000>;
+			interconnects = <&gem_noc MASTER_GEM_NOC_SNOC 0 &mc_virt SLAVE_IMEM_CFG 0>;
+			power-domains = <&gcc HLOS1_VOTE_AGGRE_NOC_MMU_TBU1_GDSC>;
+			qcom,stream-id-range = <&apps_smmu 0x0 0x400>;
+		};
+
+		anoc_2_tbu: tbu@15189000 {
+			compatible = "qcom,sm7150-tbu";
+			reg = <0 0x15189000 0 0x1000>;
+			interconnects = <&gem_noc MASTER_GEM_NOC_SNOC 0 &mc_virt SLAVE_IMEM_CFG 0>;
+			power-domains = <&gcc HLOS1_VOTE_AGGRE_NOC_MMU_TBU2_GDSC>;
+			qcom,stream-id-range = <&apps_smmu 0x400 0x400>;
+		};
+
+		mnoc_hf_0_tbu: tbu@1518d000 {
+			compatible = "qcom,sm7150-tbu";
+			reg = <0 0x1518d000 0 0x1000>;
+			interconnects = <&mmss_noc MASTER_MDP_PORT0 0 &mmss_noc SLAVE_MNOC_HF_MEM_NOC 0>;
+			power-domains = <&gcc HLOS1_VOTE_MMNOC_MMU_TBU_HF0_GDSC>;
+			qcom,stream-id-range = <&apps_smmu 0x800 0x400>;
+		};
+
+		mnoc_hf_1_tbu: tbu@15191000 {
+			compatible = "qcom,sm7150-tbu";
+			reg = <0 0x15191000 0 0x1000>;
+			interconnects = <&mmss_noc MASTER_MDP_PORT0 0 &mmss_noc SLAVE_MNOC_HF_MEM_NOC 0>;
+			power-domains = <&gcc HLOS1_VOTE_MMNOC_MMU_TBU_HF1_GDSC>;
+			qcom,stream-id-range = <&apps_smmu 0xc00 0x400>;
+		};
+
+		mnoc_sf_0_tbu: tbu@15195000 {
+			compatible = "qcom,sm7150-tbu";
+			reg = <0 0x15195000 0 0x1000>;
+			interconnects = <&mmss_noc MASTER_CAMNOC_SF 0 &mmss_noc SLAVE_MNOC_SF_MEM_NOC 0>;
+			power-domains = <&gcc HLOS1_VOTE_MMNOC_MMU_TBU_SF_GDSC>;
+			qcom,stream-id-range = <&apps_smmu 0x1000 0x400>;
+		};
+
+		compute_dsp_tbu: tbu@15199000 {
+			compatible = "qcom,sm7150-tbu";
+			reg = <0 0x15199000 0 0x1000>;
+			interconnects = <&gem_noc MASTER_GEM_NOC_SNOC 0 &mc_virt SLAVE_IMEM_CFG 0>;
+			qcom,stream-id-range = <&apps_smmu 0x1400 0x400>;
+		};
+
+		adsp_tbu: tbu@1519d000 {
+			compatible = "qcom,sm7150-tbu";
+			reg = <0 0x1519d000 0 0x1000>;
+			interconnects = <&gem_noc MASTER_GEM_NOC_SNOC 0 &mc_virt SLAVE_IMEM_CFG 0>;
+			power-domains = <&gcc HLOS1_VOTE_AGGRE_NOC_MMU_AUDIO_TBU_GDSC>;
+			qcom,stream-id-range = <&apps_smmu 0x1800 0x400>;
+		};
+
+		anoc_1_pcie_tbu: tbu@151a1000 {
+			compatible = "qcom,sm7150-tbu";
+			reg = <0 0x151a1000 0 0x1000>;
+			clocks = <&gcc GCC_AGGRE_NOC_PCIE_TBU_CLK>;
+			interconnects = <&gem_noc MASTER_GEM_NOC_SNOC 0 &mc_virt SLAVE_IMEM_CFG 0>;
+			power-domains = <&gcc HLOS1_VOTE_AGGRE_NOC_MMU_PCIE_TBU_GDSC>;
+			qcom,stream-id-range = <&apps_smmu 0x1c00 0x400>;
+		};
+
 		watchdog@17c10000 {
 			compatible = "qcom,apss-wdt-sm7150", "qcom,kpss-wdt";
 			reg = <0 0x17c10000 0 0x1000>;
@@ -3727,8 +3792,9 @@
 		 * Macro drivers get "dcodec" as optional clk (NULL-safe). */
 		clock-names = "mclk", "macro";
 
-		pinctrl-names = "default";
+		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&dmic01_active &dmic23_active>;
+		pinctrl-1 = <&dmic01_sleep &dmic23_sleep>;
 
 		#clock-cells = <0>;
 		clock-output-names = "fsgen";
@@ -3740,8 +3806,9 @@
 		reg = <0 0x62ec0000 0 0x1000>;
 		status = "disabled";
 
-		pinctrl-names = "default";
+		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&tx_swr_active>;
+		pinctrl-1 = <&tx_swr_sleep>;
 
 		clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 			 <&q6afecc LPASS_CLK_ID_TX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
@@ -3786,8 +3853,9 @@
 		reg = <0 0x62ee0000 0 0x1000>;
 		status = "disabled";
 
-		pinctrl-names = "default";
+		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&rx_swr_active>;
+		pinctrl-1 = <&rx_swr_sleep>;
 
 		clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 			 <&q6afecc LPASS_CLK_ID_TX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
@@ -3968,6 +4036,115 @@
 				drive-strength = <8>;
 				input-enable;
 			};
+		};
+
+		dmic01_sleep: dmic01-sleep-state {
+			clk-pins {
+				pins = "gpio26";
+				function = "dmic01_clk";
+				drive-strength = <2>;
+				bias-disable;
+				output-low;
+			};
+
+			data-pins {
+				pins = "gpio27";
+				function = "dmic01_data";
+				drive-strength = <2>;
+				bias-pull-down;
+				input-enable;
+			};
+		};
+
+		dmic23_sleep: dmic23-sleep-state {
+			clk-pins {
+				pins = "gpio28";
+				function = "dmic23_clk";
+				drive-strength = <2>;
+				bias-disable;
+				output-low;
+			};
+
+			data-pins {
+				pins = "gpio29";
+				function = "dmic23_data";
+				drive-strength = <2>;
+				bias-pull-down;
+				input-enable;
+			};
+		};
+
+		tx_swr_sleep: tx-swr-sleep-state {
+			clk-pins {
+				pins = "gpio18";
+				function = "swr_tx_clk";
+				drive-strength = <2>;
+				bias-bus-hold;
+			};
+
+			data-pins {
+				pins = "gpio19", "gpio20";
+				function = "swr_tx_data";
+				drive-strength = <2>;
+				bias-bus-hold;
+			};
+		};
+
+		rx_swr_sleep: rx-swr-sleep-state {
+			clk-pins {
+				pins = "gpio21";
+				function = "swr_rx_clk";
+				drive-strength = <2>;
+				bias-bus-hold;
+			};
+
+			data-pins {
+				pins = "gpio22", "gpio23";
+				function = "swr_rx_data";
+				drive-strength = <2>;
+				bias-bus-hold;
+			};
+		};
+
+		sec_mi2s_sleep: sec-mi2s-sleep-state {
+			clk-pins {
+				pins = "gpio8";
+				function = "sec_mi2s_clk";
+				drive-strength = <2>;
+			};
+
+			ws-pins {
+				pins = "gpio9";
+				function = "sec_mi2s_ws";
+				drive-strength = <2>;
+			};
+
+			sd0-pins {
+				pins = "gpio10";
+				function = "sec_mi2s_sd0";
+				drive-strength = <2>;
+			};
+
+			sd1-pins {
+				pins = "gpio11";
+				function = "sec_mi2s_sd1";
+				drive-strength = <2>;
+			};
+		};
+
+		wcd937x_reset_active: wcd937x-reset-active-state {
+			pins = "gpio24";
+			function = "gpio";
+			drive-strength = <16>;
+			output-high;
+		};
+
+		wcd937x_reset_sleep: wcd937x-reset-sleep-state {
+			pins = "gpio24";
+			function = "gpio";
+			drive-strength = <16>;
+			bias-disable;
+			output-low;
 		};
 	};
 

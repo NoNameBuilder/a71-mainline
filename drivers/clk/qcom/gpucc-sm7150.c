@@ -80,7 +80,7 @@ static struct clk_branch gpu_cc_ahb_clk = {
 
 static struct clk_branch gpu_cc_crc_ahb_clk = {
 	.halt_reg = 0x107c,
-	.halt_check = BRANCH_HALT,
+	.halt_check = BRANCH_HALT_DELAY,
 	.clkr = {
 		.enable_reg = 0x107c,
 		.enable_mask = BIT(0),
@@ -124,7 +124,7 @@ static struct clk_branch gpu_cc_cx_gmu_clk = {
 
 static struct clk_branch gpu_cc_cx_snoc_dvm_clk = {
 	.halt_reg = 0x108c,
-	.halt_check = BRANCH_HALT,
+	.halt_check = BRANCH_HALT_DELAY,
 	.clkr = {
 		.enable_reg = 0x108c,
 		.enable_mask = BIT(0),
@@ -137,7 +137,7 @@ static struct clk_branch gpu_cc_cx_snoc_dvm_clk = {
 
 static struct clk_branch gpu_cc_cxo_aon_clk = {
 	.halt_reg = 0x1004,
-	.halt_check = BRANCH_HALT,
+	.halt_check = BRANCH_HALT_DELAY,
 	.clkr = {
 		.enable_reg = 0x1004,
 		.enable_mask = BIT(0),
