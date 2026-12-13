@@ -997,6 +997,7 @@ void mmc_set_initial_state(struct mmc_host *host)
 	host->ios.bus_width = MMC_BUS_WIDTH_1;
 	host->ios.timing = MMC_TIMING_LEGACY;
 	host->ios.drv_type = 0;
+	host->ios.signal_voltage = MMC_SIGNAL_VOLTAGE_330;
 	host->ios.enhanced_strobe = false;
 
 	/*
@@ -1182,6 +1183,9 @@ void mmc_set_initial_signal_voltage(struct mmc_host *host)
 		dev_dbg(mmc_dev(host), "Initial signal voltage of 1.8v\n");
 	else if (!mmc_set_signal_voltage(host, MMC_SIGNAL_VOLTAGE_120))
 		dev_dbg(mmc_dev(host), "Initial signal voltage of 1.2v\n");
+	else
+		dev_warn(mmc_dev(host), "Initial signal voltage: all levels failed, keeping %u\n",
+			 host->ios.signal_voltage);
 }
 
 int mmc_host_set_uhs_voltage(struct mmc_host *host)
