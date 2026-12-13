@@ -47,6 +47,7 @@ enum qphy_reg_layout {
 	QPHY_START_CTRL,
 	QPHY_PCS_READY_STATUS,
 	QPHY_PCS_POWER_DOWN_CONTROL,
+	QPHY_PCS_LINECFG_DISABLE,
 	/* Keep last to ensure regs_layout arrays are properly initialized */
 	QPHY_LAYOUT_SIZE
 };
@@ -61,6 +62,7 @@ static const unsigned int ufsphy_v3_regs_layout[QPHY_LAYOUT_SIZE] = {
 	[QPHY_START_CTRL]		= QPHY_V3_PCS_UFS_PHY_START,
 	[QPHY_PCS_READY_STATUS]		= QPHY_V3_PCS_UFS_READY_STATUS,
 	[QPHY_PCS_POWER_DOWN_CONTROL]	= QPHY_V3_PCS_UFS_POWER_DOWN_CONTROL,
+	[QPHY_PCS_LINECFG_DISABLE]	= QPHY_V3_PCS_UFS_LINECFG_DISABLE,
 };
 
 static const unsigned int ufsphy_v4_regs_layout[QPHY_LAYOUT_SIZE] = {
@@ -1890,6 +1892,15 @@ static int qmp_ufs_phy_calibrate(struct phy *phy)
 	if (ret) {
 		dev_err(qmp->dev, "phy initialization timed-out\n");
 		return ret;
+	}
+
+	/* Enable RX LineCfg before link startup (downstream v3:
+	 * ctrl_rx_linecfg(true) clears BIT(1) in link PRE). Mainline
+	 * never touches LINECFG_DISABLE; offset is 0 on non-v3 PHYs.
+	 */
+	if (cfg->regs[QPHY_PCS_LINECFG_DISABLE]) {
+		qphy_clrbits(pcs, cfg->regs[QPHY_PCS_LINECFG_DISABLE], BIT(1));
+		dev_info(qmp->dev, "rx linecfg enabled\n");
 	}
 
 	return 0;
