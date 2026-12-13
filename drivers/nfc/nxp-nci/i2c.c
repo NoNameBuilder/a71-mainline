@@ -336,7 +336,7 @@ static int nxp_nci_i2c_probe(struct i2c_client *client)
 	 * downstream pn547.c: VEN pulse, then 4-byte send ACK
 	 * scan (retries included). Absent chip = clean -ENODEV. */
 	{
-		u8 probe_cmd[4] = { 0x20, 0x00, 0x00, 0x00 };
+		u8 probe_cmd[4] = { 0x20, 0x00, 0x01, 0x01 };
 		int tries, pret = -ENODEV;
 
 		gpiod_set_value_cansleep(phy->gpiod_en, 1);
