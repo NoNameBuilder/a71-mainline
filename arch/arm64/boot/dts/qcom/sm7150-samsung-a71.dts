@@ -2310,6 +2310,10 @@
 	status = "okay";
 
 	etspi-spi@0 {
+		/* Disabled: probe stalls boot 44s silent + 500ms xfer
+		 * timeout loop on device (pstore 0ef3f5d1). DEVICE-PROOF
+		 * gate: SE6 SPI transfer debug, not boot-critical. */
+		status = "disabled";
 		compatible = "egis,et713";
 		reg = <0>;
 		spi-max-frequency = <20000000>;
