@@ -76,6 +76,9 @@ enum {
 /* maximum number of link-startup retries */
 #define DME_LINKSTARTUP_RETRIES 3
 
+/* maximum retries for UFS link setup */
+#define UFS_LINK_SETUP_RETRIES	5
+
 /* maximum number of reset retries before giving up */
 #define MAX_HOST_RESET_RETRIES 5
 
@@ -10701,6 +10704,32 @@ remove_scsi_host:
 	return err;
 }
 
+static int ufshcd_reset_all_before_retry_setup_link(struct ufs_hba *hba)
+{
+	int err = 0;
+
+	err = ufshcd_vops_full_reset(hba);
+	if (err)
+		dev_warn(hba->dev, "%s: full reset returned %d\n",
+			 __func__, err);
+
+	ufshcd_device_reset(hba);
+	/* mainline wrapper sets device-active; clear so each retry
+	 * runs two DME passes, as attempt 1 (cf. dirty :10869). */
+	ufshcd_set_ufs_dev_poweroff(hba);
+	ufshcd_hba_stop(hba);
+
+	/* scale up clocks to max frequency before full reinitialization */
+	ufshcd_set_clk_freq(hba, true);
+
+	err = ufshcd_hba_enable(hba);
+	if (err)
+		dev_warn(hba->dev, "%s: hba_enable failed. err %d\n",
+			 __func__, err);
+
+	return err;
+}
+
 /**
  * ufshcd_init - Driver initialization routine
  * @hba: per-adapter instance
@@ -10895,13 +10924,16 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 	/* Device-active is set by ufshcd_complete_dev_init() on success. */
 	/* Initialize hba, detect and initialize UFS device */
 	ktime_t probe_start = ktime_get();
+	int link_retry_count = 0;
 
+retry:
+	mdelay(5);
 	hba->ufshcd_state = UFSHCD_STATE_RESET;
 
 	err = ufshcd_link_startup(hba);
 	dev_info(dev, "UFS seg: link_startup done, verify next\n"); /* hang breadcrumb (CX) */
 	if (err)
-		goto out_disable;
+		goto retry_link;
 
 	if (hba->quirks & UFSHCD_QUIRK_SKIP_PH_CONFIGURATION)
 		goto initialized;
@@ -10915,14 +10947,24 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 	/* Verify device initialization by sending NOP OUT UPIU */
 	err = ufshcd_verify_dev_init(hba);
 	if (err)
-		goto out_disable;
+		goto retry_link;
 
 	dev_info(dev, "UFS seg: link_startup+verify done\n"); /* hang breadcrumb (CC) */
 	/* Initiate UFS initialization, and waiting until completion */
 	err = ufshcd_complete_dev_init(hba);
-	if (err)
-		goto out_disable;
+	if (!err)
+		goto link_setup_done;
 
+retry_link:
+	if (link_retry_count++ < UFS_LINK_SETUP_RETRIES) {
+		dev_err(dev, "%s: error %d, and will be reset.(%d)\n",
+			__func__, err, link_retry_count);
+		if (!ufshcd_reset_all_before_retry_setup_link(hba))
+			goto retry;
+	}
+	goto out_disable;
+
+link_setup_done:
 	err = ufshcd_device_params_init(hba);
 	if (err)
 		goto out_disable;
