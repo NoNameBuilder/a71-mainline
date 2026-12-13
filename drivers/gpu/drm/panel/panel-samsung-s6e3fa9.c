@@ -199,16 +199,21 @@ static int s6e3fa9_panel_aod_enter(struct s6e3fa9_panel *ctx)
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
 	if (ctx->is_uk01) {
 		const u8 *bb = s6e3fa9_hlpm_bb_uk01[idx];
+		u8 buf[] = { 0xbb, bb[0], bb[1], bb[2], bb[3] };
 
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbb, bb[0], bb[1],
-					     bb[2], bb[3]);
+		mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, buf, sizeof(buf));
 	} else {
 		const u8 *bb = s6e3fa9_hlpm_bb_um06[idx];
+		u8 buf[] = { 0xbb, bb[0], bb[1] };
 
 		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x02, 0xbb);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbb, bb[0], bb[1]);
+		mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, buf, sizeof(buf));
 	}
-	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x53, idx == 0 ? 0x23 : 0x22);
+	{
+		u8 buf[] = { 0x53, idx == 0 ? 0x23 : 0x22 };
+
+		mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, buf, sizeof(buf));
+	}
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
 
 	if (dsi_ctx.accum_err)
