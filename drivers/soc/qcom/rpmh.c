@@ -114,7 +114,6 @@ static struct cache_req *cache_rpm_request(struct rpmh_ctrlr *ctrlr,
 {
 	struct cache_req *req;
 	unsigned long flags;
-	u32 old_sleep_val, old_wake_val;
 
 	spin_lock_irqsave(&ctrlr->cache_lock, flags);
 	req = __find_req(ctrlr, cmd->addr);
@@ -132,23 +131,29 @@ static struct cache_req *cache_rpm_request(struct rpmh_ctrlr *ctrlr,
 	list_add_tail(&req->list, &ctrlr->cache);
 
 existing:
-	old_sleep_val = req->sleep_val;
-	old_wake_val = req->wake_val;
-
 	switch (state) {
 	case RPMH_ACTIVE_ONLY_STATE:
+		/* ACTIVE only updates wake cache once a SLEEP vote exists
+		 * (LOS parity; avoids clobbering/seeding wake from every
+		 * regulator ACTIVE vote). */
+		if (req->sleep_val != UINT_MAX && req->wake_val != cmd->data) {
+			req->wake_val = cmd->data;
+			ctrlr->dirty = true;
+		}
+		break;
 	case RPMH_WAKE_ONLY_STATE:
-		req->wake_val = cmd->data;
+		if (req->wake_val != cmd->data) {
+			req->wake_val = cmd->data;
+			ctrlr->dirty = true;
+		}
 		break;
 	case RPMH_SLEEP_STATE:
-		req->sleep_val = cmd->data;
+		if (req->sleep_val != cmd->data) {
+			req->sleep_val = cmd->data;
+			ctrlr->dirty = true;
+		}
 		break;
 	}
-
-	ctrlr->dirty |= (req->sleep_val != old_sleep_val ||
-			 req->wake_val != old_wake_val) &&
-			 req->sleep_val != UINT_MAX &&
-			 req->wake_val != UINT_MAX;
 
 unlock:
 	spin_unlock_irqrestore(&ctrlr->cache_lock, flags);
@@ -178,18 +183,29 @@ static int __rpmh_write(const struct device *dev, enum rpmh_state state,
 	/* Cache the request in our store and link the payload */
 	for (i = 0; i < rpm_msg->msg.num_cmds; i++) {
 		req = cache_rpm_request(ctrlr, state, &rpm_msg->msg.cmds[i]);
-		if (IS_ERR(req))
-			return PTR_ERR(req);
+		if (IS_ERR(req)) {
+			ret = PTR_ERR(req);
+			goto err;
+		}
 	}
 
 	if (state == RPMH_ACTIVE_ONLY_STATE) {
 		ret = rpmh_rsc_send_data(ctrlr_to_drv(ctrlr), &rpm_msg->msg);
+		if (ret)
+			goto err;
 	} else {
 		/* Clean up our call by spoofing tx_done */
 		ret = 0;
 		rpmh_tx_done(&rpm_msg->msg);
 	}
 
+	return ret;
+
+err:
+	/* Not queued anywhere yet: freeing via tx_done is safe (async
+	 * completion==NULL just frees when needs_free). */
+	if (state == RPMH_ACTIVE_ONLY_STATE)
+		rpmh_tx_done(&rpm_msg->msg);
 	return ret;
 }
 
@@ -265,9 +281,17 @@ int rpmh_write(const struct device *dev, enum rpmh_state state,
 	if (ret)
 		return ret;
 
-	ret = wait_for_completion_timeout(&compl, RPMH_TIMEOUT_MS);
-	WARN_ON(!ret);
-	return (ret > 0) ? 0 : -ETIMEDOUT;
+	/* Never return while the TCS still points at our stack slot:
+	 * retry-until-done (LOS wait_for_tx_done shape) instead of
+	 * freeing on timeout. Claim timeouts happen pre-queue in rsc. */
+	do {
+		ret = wait_for_completion_timeout(&compl, RPMH_TIMEOUT_MS);
+		if (!ret)
+			pr_err("RPMH response timeout addr=%#x data=%#x, retrying\n",
+			       cmd[0].addr, cmd[0].data);
+	} while (!ret);
+
+	return 0;
 }
 EXPORT_SYMBOL_GPL(rpmh_write);
 
@@ -328,7 +352,7 @@ int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 	struct rpmh_ctrlr *ctrlr = get_rpmh_ctrlr(dev);
 	unsigned long time_left;
 	int count = 0;
-	int ret, i;
+	int ret = 0, i;
 	void *ptr;
 
 	if (!cmd || !n)
@@ -336,7 +360,7 @@ int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 
 	while (n[count] > 0)
 		count++;
-	if (!count)
+	if (!count || count > 10)
 		return -EINVAL;
 
 	ptr = kzalloc(sizeof(*req) +
@@ -352,7 +376,9 @@ int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 	rpm_msgs = req->rpm_msgs;
 
 	for (i = 0; i < count; i++) {
-		__fill_rpmh_msg(rpm_msgs + i, state, cmd, n[i]);
+		ret = __fill_rpmh_msg(rpm_msgs + i, state, cmd, n[i]);
+		if (ret)
+			goto exit;
 		cmd += n[i];
 	}
 
@@ -374,19 +400,16 @@ int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 		}
 	}
 
-	time_left = RPMH_TIMEOUT_MS;
 	while (i--) {
-		time_left = wait_for_completion_timeout(&compls[i], time_left);
-		if (!time_left) {
-			/*
-			 * Better hope they never finish because they'll signal
-			 * the completion that we're going to free once
-			 * we've returned from this function.
-			 */
-			WARN_ON(1);
-			ret = -ETIMEDOUT;
-			goto exit;
-		}
+		/* Retry-until-done: freeing while TCS points at compls[]
+		 * would UAF (see rpmh_write). */
+		do {
+			time_left = wait_for_completion_timeout(&compls[i],
+								RPMH_TIMEOUT_MS);
+			if (!time_left)
+				pr_err("RPMH batch response timeout idx=%d addr=%#x, retrying\n",
+				       i, rpm_msgs[i].msg.cmds[0].addr);
+		} while (!time_left);
 	}
 
 exit:

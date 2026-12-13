@@ -661,9 +661,6 @@ int rpmh_rsc_send_data(struct rsc_drv *drv, const struct tcs_request *msg)
 		return -ETIMEDOUT;
 	}
 
-	/* GENPD-BC breadcrumbs (lane_genpd): remove after diagnosis. */
-	pr_info("GENPD-BC tcs claimed id=%d state=%d addr=%#x\n",
-		tcs_id, msg->state, msg->num_cmds ? msg->cmds[0].addr : 0);
 	tcs->req[tcs_id - tcs->offset] = msg;
 	set_bit(tcs_id, drv->tcs_in_use);
 	if (msg->state == RPMH_ACTIVE_ONLY_STATE && tcs->type != ACTIVE_TCS) {
@@ -675,17 +672,12 @@ int rpmh_rsc_send_data(struct rsc_drv *drv, const struct tcs_request *msg)
 		write_tcs_reg_sync(drv, drv->regs[RSC_DRV_CMD_ENABLE], tcs_id, 0);
 		enable_tcs_irq(drv, tcs_id, true);
 	}
+	/* Buffer write inside the lock: a second claimant's inflight
+	 * check reads CMD_ENABLE/ADDR, so programming must be atomic
+	 * with the claim (perf P1-5). Trigger stays outside (sync poll). */
+	__tcs_buffer_write(drv, tcs_id, 0, msg);
 	spin_unlock_irq(&drv->lock);
 
-	/*
-	 * These two can be done after the lock is released because:
-	 * - We marked "tcs_in_use" under lock.
-	 * - Once "tcs_in_use" has been marked nobody else could be writing
-	 *   to these registers until the interrupt goes off.
-	 * - The interrupt can't go off until we trigger w/ the last line
-	 *   of __tcs_set_trigger() below.
-	 */
-	__tcs_buffer_write(drv, tcs_id, 0, msg);
 	__tcs_set_trigger(drv, tcs_id, true);
 
 	return 0;

@@ -288,8 +288,10 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 	set_bit(WDOG_HW_RUNNING, &wdt->wdd.status);
 
 	ret = devm_watchdog_register_device(dev, &wdt->wdd);
-	if (ret)
+	if (ret) {
+		qcom_wdt_stop(&wdt->wdd);
 		return ret;
+	}
 
 	platform_set_drvdata(pdev, wdt);
 	dev_info(dev, "watchdog registered, timeout=%u hw_running=%d\n",
@@ -297,11 +299,15 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 	return 0;
 }
 
+/* LOS watchdog_v2 shape: HW armed at probe (hw_running) must stop in
+ * suspend even pre-open (no wakeup bit here), restart+pet on resume
+ * (qcom_wdt_start reprograms timeouts). watchdog_hw_running() covers
+ * the ACTIVE (opened) state too. */
 static int __maybe_unused qcom_wdt_suspend(struct device *dev)
 {
 	struct qcom_wdt *wdt = dev_get_drvdata(dev);
 
-	if (watchdog_active(&wdt->wdd))
+	if (watchdog_hw_running(&wdt->wdd))
 		qcom_wdt_stop(&wdt->wdd);
 
 	return 0;
@@ -311,14 +317,14 @@ static int __maybe_unused qcom_wdt_resume(struct device *dev)
 {
 	struct qcom_wdt *wdt = dev_get_drvdata(dev);
 
-	if (watchdog_active(&wdt->wdd))
+	if (watchdog_hw_running(&wdt->wdd))
 		qcom_wdt_start(&wdt->wdd);
 
 	return 0;
 }
 
 static const struct dev_pm_ops qcom_wdt_pm_ops = {
-	SET_LATE_SYSTEM_SLEEP_PM_OPS(qcom_wdt_suspend, qcom_wdt_resume)
+	SET_NOIRQ_SYSTEM_SLEEP_PM_OPS(qcom_wdt_suspend, qcom_wdt_resume)
 };
 
 static const struct of_device_id qcom_wdt_of_table[] = {
@@ -330,8 +336,17 @@ static const struct of_device_id qcom_wdt_of_table[] = {
 };
 MODULE_DEVICE_TABLE(of, qcom_wdt_of_table);
 
+static void qcom_wdt_remove(struct platform_device *pdev)
+{
+	struct qcom_wdt *wdt = platform_get_drvdata(pdev);
+
+	if (wdt)
+		qcom_wdt_stop(&wdt->wdd);
+}
+
 static struct platform_driver qcom_watchdog_driver = {
 	.probe	= qcom_wdt_probe,
+	.remove = qcom_wdt_remove,
 	.driver	= {
 		.name		= KBUILD_MODNAME,
 		.of_match_table	= qcom_wdt_of_table,

@@ -1117,6 +1117,10 @@ static int msm_gpio_irq_set_type(struct irq_data *d, unsigned int type)
 	}
 
 	if (test_bit(d->hwirq, pctrl->skip_wake_irqs)) {
+		/* Forward trigger type to PDC parent before returning:
+		 * skip pins program type only via the parent (perf4 P1). */
+		if (d->parent_data)
+			irq_chip_set_type_parent(d, type);
 		clear_bit(d->hwirq, pctrl->dual_edge_irqs);
 		irq_set_handler_locked(d, handle_fasteoi_irq);
 		return 0;
