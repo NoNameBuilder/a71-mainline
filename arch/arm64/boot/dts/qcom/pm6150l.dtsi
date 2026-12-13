@@ -13,7 +13,7 @@
 			thermal-sensors = <&pm6150l_temp>;
 
 			trips {
-				trip0 {
+				pm6150l_die_trip0: trip0 {
 					temperature = <95000>;
 					hysteresis = <0>;
 					type = "passive";
