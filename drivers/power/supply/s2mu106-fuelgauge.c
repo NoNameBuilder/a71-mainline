@@ -133,6 +133,7 @@ struct s2mu106_fuelgauge_data {
 	unsigned int standard_capacity;
 	int raw_capacity;
 	int current_avg;
+	int factory_internal_resistance_uohm; /* -EINVAL if no battery info */
 
 	bool initial_update_of_soc;
 	bool sleep_initial_update_of_soc;
@@ -1835,6 +1836,7 @@ static const struct power_supply_desc s2mu106_fuelgauge_power_supply_desc = {
 static int s2mu106_fuelgauge_probe(struct i2c_client *client)
 {
 	struct s2mu106_fuelgauge_data *fuelgauge;
+	struct power_supply_battery_info *bat_info = NULL;
 	union power_supply_propval raw_soc_val;
 	struct power_supply_config fuelgauge_cfg = {};
 	int ret = 0;
@@ -1850,6 +1852,7 @@ static int s2mu106_fuelgauge_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	mutex_init(&fuelgauge->fg_lock);
+	fuelgauge->factory_internal_resistance_uohm = -EINVAL;
 
 	fuelgauge->i2c = client;
 	fuelgauge->dev = &client->dev;
@@ -1910,6 +1913,28 @@ static int s2mu106_fuelgauge_probe(struct i2c_client *client)
 	if (IS_ERR(fuelgauge->psy_fg)) {
 		pr_err("%s: Failed to Register psy_fg\n", __func__);
 		return PTR_ERR(fuelgauge->psy_fg);
+	}
+
+	/* Cache optional monitored-battery info. Core already parsed
+	 * psy->battery_info at register (BATTERY type); this second
+	 * call follows the stc3117/bq27xxx idiom so the driver can
+	 * use charge/resistance directly. Absent phandle (-ENODEV)
+	 * keeps parse_dt defaults; hub name-string link untouched.
+	 */
+	ret = power_supply_get_battery_info(fuelgauge->psy_fg, &bat_info);
+	if (!ret && bat_info) {
+		if (bat_info->charge_full_design_uah > 0)
+			fuelgauge->pdata->capacity_full =
+				bat_info->charge_full_design_uah / 1000;
+		if (bat_info->factory_internal_resistance_uohm >= 0)
+			fuelgauge->factory_internal_resistance_uohm =
+				bat_info->factory_internal_resistance_uohm;
+		dev_info(&client->dev,
+			 "battery info: charge_full_design=%d uAh, "
+			 "voltage_max_design=%d uV, factory_resistance=%d uohm\n",
+			 bat_info->charge_full_design_uah,
+			 bat_info->voltage_max_design_uv,
+			 fuelgauge->factory_internal_resistance_uohm);
 	}
 
 	fuelgauge->is_fuel_alerted = false;

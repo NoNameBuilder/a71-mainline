@@ -832,6 +832,7 @@
 			reg = <0x3b>;
 			interrupt-parent = <&tlmm>;
 			interrupts = <104 IRQ_TYPE_EDGE_BOTH>;
+			monitored-battery = <&battery_data>;
 			wakeup-source;
 
 			pinctrl-names = "default";
@@ -907,6 +908,7 @@
 			charger: s2mu106-charger {
 				compatible = "samsung,s2mu106-charger";
 				battery,chg_float_voltage = <4350>;
+				monitored-battery = <&battery_data>;
 			};
 		};
 
@@ -1056,6 +1058,24 @@
 		battery,chg_float_voltage = <4350>;
 		battery,chg_input_limit_current = <1000>;
 		battery,chg_charging_limit_current = <1800>;
+	};
+
+	/* Static cell data for power_supply_get_battery_info()
+	 * (fg gap B1). Values already encoded in this DTS:
+	 * capacity_full 0xbb8 = 3000 mAh (FG node) and
+	 * chg_float_voltage 4350 mV (hub/charger nodes).
+	 * energy-full-design, voltage-min-design and
+	 * factory-internal-resistance deliberately omitted:
+	 * no cell-datasheet values in-tree, parser leaves
+	 * them -EINVAL. The FG node's battery,battery_data
+	 * property (805 cells) is a separate proprietary
+	 * age-table blob, unchanged.
+	 */
+	battery_data: battery-data {
+		compatible = "simple-battery";
+		device-chemistry = "lithium-ion";
+		charge-full-design-microamp-hours = <3000000>;
+		voltage-max-design-microvolt = <4350000>;
 	};
 
 	sec_thermistor_ap: sec-thermistor-ap {
