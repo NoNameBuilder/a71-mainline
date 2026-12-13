@@ -658,6 +658,12 @@ static int s2mu106_chg_set_property(struct power_supply *psy,
 	return 0;
 }
 
+static int s2mu106_charger_is_writeable(struct power_supply *psy,
+					enum power_supply_property psp)
+{
+	return psp == POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR;
+}
+
 static enum power_supply_property s2mu106_otg_props[] = {
 	POWER_SUPPLY_PROP_ONLINE,
 };
@@ -722,6 +728,7 @@ static int s2mu106_charger_probe(struct platform_device *pdev)
 		.type = POWER_SUPPLY_TYPE_UNKNOWN,
 		.get_property = s2mu106_chg_get_property,
 		.set_property = s2mu106_chg_set_property,
+		.property_is_writeable = s2mu106_charger_is_writeable,
 		.properties = s2mu106_charger_props,
 		.num_properties = ARRAY_SIZE(s2mu106_charger_props),
 		.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |

@@ -294,6 +294,12 @@ static void sec_battery_parse_dt(struct platform_device *pdev,
 		bat->technology = val;
 }
 
+static int sec_battery_is_writeable(struct power_supply *psy,
+				    enum power_supply_property psp)
+{
+	return psp == POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR;
+}
+
 static const struct power_supply_desc sec_battery_desc = {
 	.name = "battery",
 	.type = POWER_SUPPLY_TYPE_BATTERY,
@@ -301,6 +307,7 @@ static const struct power_supply_desc sec_battery_desc = {
 	.num_properties = ARRAY_SIZE(sec_battery_props),
 	.get_property = sec_battery_get_property,
 	.set_property = sec_battery_set_property,
+	.property_is_writeable = sec_battery_is_writeable,
 	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
 		BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE) |
 		BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE_AWAKE),
