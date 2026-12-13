@@ -1595,7 +1595,8 @@
 	 * pending the 0x3a vs 0x74 bus scan) and grip i2c@17 set
 	 * (25/26: A96T356 grip SDA/SCL; lane_ssc proven - driver
 	 * side south groups fine, mask exclusion caused -517 loop).
-	 * Trailing duplicate 119 keeps the u16 count odd: an even
+	 * Trailing duplicates keep the u16 count odd (119 is pinctrl-only
+	 * UFS_RESET, ngpios=119): an even
 	 * count makes the byte length a multiple of 4 and dtbs_check
 	 * then misreads this mask as a gpio-specifier phandle list.
 	 */
@@ -1609,7 +1610,7 @@
 		 78 79 80 81 82 83 84 85 86 87 88 89
 		 90 91 92 93 94 95 96 97 98 99 100 101 102
 		 103 104 105 106 107 110 111 112 113 114 115 116
-		 117 118 119 119 119>;
+		 117 118 118 118 118>;
 
 	qup_uart0_default: qup-uart0-default-state {
 		tx-pins {
