@@ -5163,7 +5163,13 @@ out:
  * device Transport Protocol (UTP) layer is ready after a reset.
  * If the UTP layer at the device side is not initialized, it may
  * not respond with NOP IN UPIU within timeout of %NOP_OUT_TIMEOUT
- * and we retry sending NOP OUT for %NOP_OUT_RETRIES iterations.
+ * and we retry sending NOP OUT for %NOP_OUT_RETRIES iterations.  A
+ * timeout whose tag was successfully cleared is reported as -EAGAIN
+ * by ufshcd_wait_for_dev_cmd() and is retried here.  A timeout whose
+ * clear failed is reported as -ETIMEDOUT: the reserved dev-cmd slot
+ * may still be owned by the controller (doorbell bit still set), so
+ * it must not be reissued.  -ETIMEDOUT is terminal for this pass;
+ * recovery is the caller's full reset/relinkup, not NOP retries.
  *
  * Return: 0 upon success; > 0 in case the UFS device reported an OCS error;
  * < 0 if another error occurred.
@@ -5187,8 +5193,13 @@ static int ufshcd_verify_dev_init(struct ufs_hba *hba)
 
 	ufshcd_dev_man_unlock(hba);
 
-	if (err)
+	if (err == -ETIMEDOUT)
+		dev_err(hba->dev,
+			"%s: NOP OUT timeout, dev_cmd clear failed, not retrying\n",
+			__func__);
+	else if (err)
 		dev_err(hba->dev, "%s: NOP OUT failed %d\n", __func__, err);
+
 	return err;
 }
 
