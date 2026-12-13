@@ -76,7 +76,10 @@ static int zap_shader_load_mdt(struct msm_gpu *gpu, const char *fwname,
 	if (signed_fwname) {
 		fwname = signed_fwname;
 		ret = request_firmware_direct(&fw, fwname, gpu->dev->dev);
-		if (ret)
+		if (ret == -ENOENT && to_adreno_gpu(gpu)->info->zapfw)
+			fw = adreno_request_fw(to_adreno_gpu(gpu),
+					       to_adreno_gpu(gpu)->info->zapfw);
+		else if (ret)
 			fw = ERR_PTR(ret);
 	} else if (fwname) {
 		/* Request the MDT file from the default location: */

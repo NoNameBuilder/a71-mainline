@@ -125,13 +125,14 @@ static inline bool _a6xx_check_idle(struct msm_gpu *gpu)
 		A6XX_RBBM_INT_0_MASK_RBBM_HANG_DETECT);
 }
 
-static bool a6xx_idle(struct msm_gpu *gpu, struct msm_ringbuffer *ring)
+static bool a6xx_idle_ms(struct msm_gpu *gpu, struct msm_ringbuffer *ring,
+			   unsigned int idle_ms)
 {
 	/* wait for CP to drain ringbuffer: */
 	if (!adreno_idle(gpu, ring))
 		return false;
 
-	if (spin_until(_a6xx_check_idle(gpu))) {
+	if (spin_until_ms(_a6xx_check_idle(gpu), idle_ms)) {
 		DRM_ERROR("%s: %ps: timeout waiting for GPU to idle: status %8.8X irq %8.8X rptr/wptr %d/%d\n",
 			gpu->name, __builtin_return_address(0),
 			gpu_read(gpu, REG_A6XX_RBBM_STATUS),
@@ -142,6 +143,11 @@ static bool a6xx_idle(struct msm_gpu *gpu, struct msm_ringbuffer *ring)
 	}
 
 	return true;
+}
+
+static bool a6xx_idle(struct msm_gpu *gpu, struct msm_ringbuffer *ring)
+{
+	return a6xx_idle_ms(gpu, ring, 1000);
 }
 
 static void update_shadow_rptr(struct msm_gpu *gpu, struct msm_ringbuffer *ring)
@@ -1506,8 +1512,9 @@ static int hw_init(struct msm_gpu *gpu)
 		OUT_RING(gpu->rb[0], 0x00000000);
 
 		a6xx_flush(gpu, gpu->rb[0]);
-		if (!a6xx_idle(gpu, gpu->rb[0]))
-		{
+		if (!a6xx_idle_ms(gpu, gpu->rb[0], 2000)) {
+			DRM_DEV_ERROR(gpu->dev->dev,
+				      "zap secure-mode exit idle timeout\n");
 			ret = -EINVAL;
 			goto out;
 		}
@@ -1643,7 +1650,13 @@ static void a6xx_recover(struct msm_gpu *gpu)
 	gpu->active_submits = active_submits;
 	mutex_unlock(&gpu->active_lock);
 
-	msm_gpu_hw_init(gpu);
+	{
+		int ret = msm_gpu_hw_init(gpu);
+
+		if (ret)
+			DRM_DEV_ERROR(gpu->dev->dev,
+				      "a6xx_recover: hw_init failed: %d\n", ret);
+	}
 	a6xx_gpu->hung = false;
 }
 
