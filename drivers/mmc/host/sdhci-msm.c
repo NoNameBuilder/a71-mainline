@@ -2332,6 +2332,7 @@ static int sdhci_msm_start_signal_voltage_switch(struct mmc_host *mmc,
 {
 	struct sdhci_host *host = mmc_priv(mmc);
 	u16 ctrl, status;
+	int ret;
 
 	/*
 	 * Signal Voltage Switching is only applicable for Host Controllers
@@ -2354,6 +2355,22 @@ static int sdhci_msm_start_signal_voltage_switch(struct mmc_host *mmc,
 		if (!(host->flags & SDHCI_SIGNALING_180))
 			return -EINVAL;
 
+		/*
+		 * Set vqmmc synchronously, before enabling 1.8V signalling,
+		 * like sdhci_start_signal_voltage_switch(). The pwr_irq
+		 * handler re-set can be skipped (done shortcut in
+		 * sdhci_msm_check_power_status, !pwr_state guard in the
+		 * handler), leaving the pads at 3.3V silently.
+		 */
+		if (!IS_ERR(mmc->supply.vqmmc)) {
+			ret = mmc_regulator_set_vqmmc(mmc, ios);
+			if (ret < 0) {
+				pr_warn("%s: Switching to 1.8V signalling voltage failed\n",
+					mmc_hostname(mmc));
+				return -EIO;
+			}
+		}
+
 		/* Enable 1.8V Signal Enable in the Host Control2 register */
 		ctrl |= SDHCI_CTRL_VDD_180;
 		break;
@@ -2363,6 +2380,16 @@ static int sdhci_msm_start_signal_voltage_switch(struct mmc_host *mmc,
 	}
 
 	sdhci_writew(host, ctrl, SDHCI_HOST_CONTROL2);
+
+	if (ios->signal_voltage == MMC_SIGNAL_VOLTAGE_330 &&
+	    !IS_ERR(mmc->supply.vqmmc)) {
+		ret = mmc_regulator_set_vqmmc(mmc, ios);
+		if (ret < 0) {
+			pr_warn("%s: Switching to 3.3V signalling voltage failed\n",
+				mmc_hostname(mmc));
+			return -EIO;
+		}
+	}
 
 	/* Wait for 5ms */
 	usleep_range(5000, 5500);
