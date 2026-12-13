@@ -72,20 +72,42 @@ static int imx616_power_on(struct device *dev)
 	struct imx616 *imx616 = to_imx616(sd);
 	int ret;
 
-	ret = regulator_bulk_enable(ARRAY_SIZE(imx616_supply_names),
-				    imx616->supplies);
-	if (ret < 0)
+	/* LOS IMX616 setfile: VANA,VDIG,VIO,CREG1 (1ms each), MCLK 1ms,
+	 * RESET release 10ms, +5ms A71 guard. */
+	ret = regulator_enable(imx616->supplies[1].consumer); /* vana */
+	if (ret)
 		return ret;
+	usleep_range(1000, 2000);
+	ret = regulator_enable(imx616->supplies[2].consumer); /* vdig */
+	if (ret)
+		goto err_vana;
+	usleep_range(1000, 2000);
+	ret = regulator_enable(imx616->supplies[0].consumer); /* vio */
+	if (ret)
+		goto err_vdig;
+	usleep_range(1000, 2000);
+	ret = regulator_enable(imx616->supplies[3].consumer); /* custom1/CREG1 */
+	if (ret)
+		goto err_vio;
+	usleep_range(1000, 2000);
 	ret = clk_prepare_enable(imx616->xclk);
-	if (ret < 0) {
-		regulator_bulk_disable(ARRAY_SIZE(imx616_supply_names),
-				       imx616->supplies);
-		return ret;
-	}
-	fsleep(2000);
+	if (ret)
+		goto err_creg;
+	usleep_range(1000, 2000);
 	gpiod_set_value_cansleep(imx616->reset_gpio, 0);
-	fsleep(2000);
+	usleep_range(10000, 11000);
+	msleep(5); /* A71 guard */
 	return 0;
+
+err_creg:
+	regulator_disable(imx616->supplies[3].consumer);
+err_vio:
+	regulator_disable(imx616->supplies[0].consumer);
+err_vdig:
+	regulator_disable(imx616->supplies[2].consumer);
+err_vana:
+	regulator_disable(imx616->supplies[1].consumer);
+	return ret;
 }
 
 static int imx616_power_off(struct device *dev)
@@ -93,12 +115,18 @@ static int imx616_power_off(struct device *dev)
 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
 	struct imx616 *imx616 = to_imx616(sd);
 
-	clk_disable_unprepare(imx616->xclk);
+	usleep_range(200, 300);
 	gpiod_set_value_cansleep(imx616->reset_gpio, 1);
-	regulator_bulk_disable(ARRAY_SIZE(imx616_supply_names),
-			       imx616->supplies);
+	usleep_range(1000, 2000);
+	clk_disable_unprepare(imx616->xclk);
+	usleep_range(1000, 2000);
+	regulator_disable(imx616->supplies[3].consumer); /* custom1 */
+	regulator_disable(imx616->supplies[0].consumer); /* vio */
+	regulator_disable(imx616->supplies[2].consumer); /* vdig */
+	regulator_disable(imx616->supplies[1].consumer); /* vana */
 	return 0;
 }
+
 
 static int imx616_parse_fwnode(struct imx616 *imx616)
 {
@@ -201,7 +229,7 @@ static int imx616_probe(struct i2c_client *client)
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "failed to get regulators\n");
 
-	imx616->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
+	imx616->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(imx616->reset_gpio))
 		return dev_err_probe(dev, PTR_ERR(imx616->reset_gpio),
 				     "failed to get reset gpio\n");

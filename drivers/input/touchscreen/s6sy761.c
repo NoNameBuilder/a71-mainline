@@ -974,6 +974,8 @@ static int s6sy761_probe(struct i2c_client *client)
 	if (err)
 		return err;
 
+	device_init_wakeup(&client->dev, true);
+
 	err = devm_request_threaded_irq(&client->dev, client->irq, NULL,
 					s6sy761_irq_handler,
 					IRQF_TRIGGER_LOW | IRQF_ONESHOT,
@@ -1012,6 +1014,14 @@ static int s6sy761_suspend(struct device *dev)
 {
 	struct s6sy761_data *sdata = dev_get_drvdata(dev);
 
+	/* Wake-capable: keep IC powered (IRQ line dead if powered off),
+	 * arm PDC wake instead (LOS sec_ts low-power entry). */
+	if (device_may_wakeup(dev)) {
+		enable_irq_wake(sdata->client->irq);
+		disable_irq(sdata->client->irq);
+		return 0;
+	}
+
 	s6sy761_power_off(sdata);
 
 	return 0;
@@ -1021,6 +1031,9 @@ static int s6sy761_resume(struct device *dev)
 {
 	struct s6sy761_data *sdata = dev_get_drvdata(dev);
 	int err;
+
+	if (device_may_wakeup(dev))
+		disable_irq_wake(sdata->client->irq);
 
 	err = s6sy761_power_on(sdata);
 	if (err)

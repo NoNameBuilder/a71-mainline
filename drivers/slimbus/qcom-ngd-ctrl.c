@@ -164,6 +164,7 @@ struct qcom_slim_ngd_ctrl {
 	struct mutex tx_lock;
 	struct mutex ssr_lock;
 	bool shutting_down;
+	bool probe_done;
 	unsigned int up_gen;
 	struct notifier_block nb;
 	void *notifier;
@@ -1490,8 +1491,10 @@ static void qcom_slim_ngd_up_worker(struct work_struct *work)
 	mutex_unlock(&ctrl->ssr_lock);
 	do {
 		mutex_lock(&ctrl->ssr_lock);
-		if (ctrl->shutting_down || ctrl->qmi.handle ||
-		    ctrl->up_gen != gen) {
+		/* !probe_done: scheduled mid-probe, before enable_irq.
+		 * ctrl_probe tail re-schedules once probed (perf B6). */
+		if (!ctrl->probe_done || ctrl->shutting_down ||
+		    ctrl->qmi.handle || ctrl->up_gen != gen) {
 			mutex_unlock(&ctrl->ssr_lock);
 			return;
 		}
@@ -1725,6 +1728,14 @@ static int qcom_slim_ngd_ctrl_probe(struct platform_device *pdev)
 	}
 
 	enable_irq(irq);
+
+	/* After enable_irq: worker power_up waits on reconf/IRQ (B6). */
+	mutex_lock(&ctrl->ssr_lock);
+	ctrl->probe_done = true;
+	mutex_unlock(&ctrl->ssr_lock);
+
+	if (completion_done(&ctrl->qmi_up))
+		schedule_work(&ctrl->ngd_up_work);
 
 	return 0;
 

@@ -113,20 +113,45 @@ static int s5kgw1_power_on(struct device *dev)
 	struct s5kgw1 *s5kgw1 = to_s5kgw1(sd);
 	int ret;
 
-	ret = regulator_bulk_enable(ARRAY_SIZE(s5kgw1_supply_names),
-				    s5kgw1->supplies);
-	if (ret < 0)
+	/* LOS GW1 setfile order: VANA,VDIG,VIO,VAF (1ms each), RESET
+	 * release (10ms), MCLK (2ms), +5ms A71 guard. custom1 has no
+	 * setfile step on GW1 (flagged follow-up). */
+	ret = regulator_enable(s5kgw1->supplies[2].consumer); /* vana */
+	if (ret)
 		return ret;
-	ret = clk_prepare_enable(s5kgw1->xclk);
-	if (ret < 0) {
-		regulator_bulk_disable(ARRAY_SIZE(s5kgw1_supply_names),
-				       s5kgw1->supplies);
-		return ret;
-	}
-	fsleep(2000);
+	usleep_range(1000, 2000);
+	ret = regulator_enable(s5kgw1->supplies[4].consumer); /* vdig */
+	if (ret)
+		goto err_vana;
+	usleep_range(1000, 2000);
+	ret = regulator_enable(s5kgw1->supplies[0].consumer); /* vio */
+	if (ret)
+		goto err_vdig;
+	usleep_range(1000, 2000);
+	ret = regulator_enable(s5kgw1->supplies[1].consumer); /* vaf */
+	if (ret)
+		goto err_vio;
+	usleep_range(1000, 2000);
+
 	gpiod_set_value_cansleep(s5kgw1->reset_gpio, 0);
-	fsleep(2000);
+	usleep_range(10000, 11000);
+
+	ret = clk_prepare_enable(s5kgw1->xclk);
+	if (ret)
+		goto err_vaf;
+	usleep_range(2000, 3000);
+	msleep(5); /* A71 MCLK-I2C timing guard (LOS cam_sensor_core) */
 	return 0;
+
+err_vaf:
+	regulator_disable(s5kgw1->supplies[1].consumer);
+err_vio:
+	regulator_disable(s5kgw1->supplies[0].consumer);
+err_vdig:
+	regulator_disable(s5kgw1->supplies[4].consumer);
+err_vana:
+	regulator_disable(s5kgw1->supplies[2].consumer);
+	return ret;
 }
 
 static int s5kgw1_power_off(struct device *dev)
@@ -134,12 +159,19 @@ static int s5kgw1_power_off(struct device *dev)
 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
 	struct s5kgw1 *s5kgw1 = to_s5kgw1(sd);
 
+	usleep_range(200, 300);
 	clk_disable_unprepare(s5kgw1->xclk);
+	usleep_range(2000, 3000);
 	gpiod_set_value_cansleep(s5kgw1->reset_gpio, 1);
-	regulator_bulk_disable(ARRAY_SIZE(s5kgw1_supply_names),
-			       s5kgw1->supplies);
+	usleep_range(1000, 2000);
+	regulator_disable(s5kgw1->supplies[1].consumer); /* vaf */
+	usleep_range(1000, 2000);
+	regulator_disable(s5kgw1->supplies[0].consumer); /* vio */
+	regulator_disable(s5kgw1->supplies[4].consumer); /* vdig */
+	regulator_disable(s5kgw1->supplies[2].consumer); /* vana */
 	return 0;
 }
+
 
 static int s5kgw1_parse_fwnode(struct s5kgw1 *s5kgw1)
 {
@@ -257,7 +289,7 @@ static int s5kgw1_probe(struct i2c_client *client)
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "failed to get regulators\n");
 
-	s5kgw1->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
+	s5kgw1->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(s5kgw1->reset_gpio))
 		return dev_err_probe(dev, PTR_ERR(s5kgw1->reset_gpio),
 				     "failed to get reset gpio\n");

@@ -485,22 +485,36 @@ static int hi1336_power_on(struct device *dev)
 	struct hi1336 *hi1336 = to_hi1336(sd);
 	int ret;
 
-	ret = regulator_bulk_enable(ARRAY_SIZE(hi1336_supply_names),
-				    hi1336->supplies);
-	if (ret < 0)
-		return ret;
+	/* LOS HI1336 setfile: VANA gpio first, then VDIG,VIO, MCLK,
+	 * RESET release 1ms, +5ms A71 guard. MIPI_SEL (CGPIO1) step
+	 * unowned on mainline (follow-up). */
 	if (hi1336->vana_gpio)
 		gpiod_set_value_cansleep(hi1336->vana_gpio, 1);
+	usleep_range(1000, 2000);
+	ret = regulator_enable(hi1336->supplies[1].consumer); /* vdig */
+	if (ret)
+		goto err_vana;
+	usleep_range(1000, 2000);
+	ret = regulator_enable(hi1336->supplies[0].consumer); /* vio */
+	if (ret)
+		goto err_vdig;
 	ret = clk_prepare_enable(hi1336->xclk);
-	if (ret < 0) {
-		regulator_bulk_disable(ARRAY_SIZE(hi1336_supply_names),
-				       hi1336->supplies);
-		return ret;
-	}
-	fsleep(2000);
+	if (ret)
+		goto err_vio;
+	usleep_range(1000, 2000);
 	gpiod_set_value_cansleep(hi1336->reset_gpio, 0);
-	fsleep(2000);
+	usleep_range(1000, 2000);
+	msleep(5); /* A71 guard */
 	return 0;
+
+err_vio:
+	regulator_disable(hi1336->supplies[0].consumer);
+err_vdig:
+	regulator_disable(hi1336->supplies[1].consumer);
+err_vana:
+	if (hi1336->vana_gpio)
+		gpiod_set_value_cansleep(hi1336->vana_gpio, 0);
+	return ret;
 }
 
 static int hi1336_power_off(struct device *dev)
@@ -508,14 +522,18 @@ static int hi1336_power_off(struct device *dev)
 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
 	struct hi1336 *hi1336 = to_hi1336(sd);
 
-	clk_disable_unprepare(hi1336->xclk);
+	usleep_range(200, 300);
 	gpiod_set_value_cansleep(hi1336->reset_gpio, 1);
+	usleep_range(1000, 2000);
+	clk_disable_unprepare(hi1336->xclk);
+	usleep_range(1000, 2000);
+	regulator_disable(hi1336->supplies[0].consumer); /* vio */
+	regulator_disable(hi1336->supplies[1].consumer); /* vdig */
 	if (hi1336->vana_gpio)
 		gpiod_set_value_cansleep(hi1336->vana_gpio, 0);
-	regulator_bulk_disable(ARRAY_SIZE(hi1336_supply_names),
-			       hi1336->supplies);
 	return 0;
 }
+
 
 static int hi1336_parse_fwnode(struct hi1336 *hi1336)
 {
@@ -624,7 +642,7 @@ static int hi1336_probe(struct i2c_client *client)
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "failed to get regulators\n");
 
-	hi1336->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
+	hi1336->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(hi1336->reset_gpio))
 		return dev_err_probe(dev, PTR_ERR(hi1336->reset_gpio),
 				     "failed to get reset gpio\n");

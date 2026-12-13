@@ -1390,7 +1390,9 @@
 
 		videocc: clock-controller@ab00000 {
 			compatible = "qcom,sm7150-videocc";
-			reg = <0 0x0ab00000 0 0x10000>;
+			reg = <0 0x0ab00000 0 0x10000>,
+			      <0 0x00786018 0 0x4>;
+			reg-names = "cc_base", "efuse";
 			clocks = <&xo_board>,
 				 <&xo_board>;
 			power-domains = <&rpmhpd RPMHPD_CX>;
@@ -2708,7 +2710,7 @@
 			      <0 0x0c40a000 0 0x26000>;
 			reg-names = "core", "chnls", "obsrvr", "intr", "cnfg";
 			interrupt-names = "periph_irq";
-			interrupts = <GIC_SPI 481 IRQ_TYPE_LEVEL_HIGH>;
+			interrupts-extended = <&pdc 1 IRQ_TYPE_LEVEL_HIGH>;
 			qcom,ee = <0>;
 			qcom,channel = <0>;
 			#address-cells = <2>;

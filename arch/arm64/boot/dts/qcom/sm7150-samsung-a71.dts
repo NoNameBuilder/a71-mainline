@@ -2211,13 +2211,17 @@
 	vdda-phy-dpdm-supply = <&pm6150_l17>;
 	/* Stock r06 fragment@121 tune seq (BIAS_CTRL2 0x1c, TUNE1 dev
 	 * 0x72 -> preemphasis EN=2, TUNE2 0x2b -> hsdisc trim=3; IMP/CHG
-	 * equal in base seq); mainline defaults differ.
+	 * equal in base seq); mainline defaults differ. diff-tune
+	 * host/device=2/4 applied by qusb2 set_mode on efuse trim
+	 * (HOST also sets TUNE1 BIT7, LOS r06 frag@121).
 	 */
 	qcom,imp-res-offset-value = <8>;
 	qcom,bias-ctrl-value = <0x1c>;
 	qcom,hsdisc-trim-value = <3>;
 	qcom,preemphasis-level = <2>;
 	qcom,charge-ctrl-value = <3>;
+	qcom,diff-tune-host = <2>;
+	qcom,diff-tune-device = <4>;
 	status = "okay";
 };
 
@@ -2677,6 +2681,7 @@
 		firmware-name = "tsp_sec/y771_a71_1l.bin", "tsp_sec/y771_a71.bin";
 		pinctrl-names = "default";
 		pinctrl-0 = <&ts_sec_default>;
+		wakeup-source;
 	};
 
 	/* MELFAS MSS100 alternate at 0x48 (stock frag81, r00:4694-4719):
@@ -3371,9 +3376,9 @@ a71_snd: sound {
 		clock-names = "xvclk";
 		reset-gpios = <&tlmm 53 GPIO_ACTIVE_LOW>; /* clean:342 */
 		pinctrl-names = "default", "sleep";
-		pinctrl-0 = <&cam_sensor_mclk2_active &cam_sensor_rear3sw_active &cam_rear3_pwr_active>;
-		pinctrl-1 = <&cam_sensor_mclk2_sleep &cam_sensor_rear3sw_sleep &cam_rear3_pwr_sleep>;
-		vana-gpios = <&tlmm 4 GPIO_ACTIVE_HIGH>; /* clean:343, polarity TODO */
+		pinctrl-0 = <&cam_sensor_mclk3_active &cam_sensor_rear3sw_active &cam_rear3_pwr_active>;
+		pinctrl-1 = <&cam_sensor_mclk3_sleep &cam_sensor_rear3sw_sleep &cam_rear3_pwr_sleep>;
+		vana-gpios = <&tlmm 4 GPIO_ACTIVE_HIGH>; /* clean:343; polarity ACTIVE_HIGH = LOS raw */
 		rotation = <90>; /* clean:323 sensor-position-roll */
 
 		port {
@@ -3403,7 +3408,7 @@ a71_snd: sound {
 		custom1-supply = <&pm6150_l13>;
 		clocks = <&camcc CAMCC_MCLK1_CLK>;
 		clock-names = "xvclk";
-		reset-gpios = <&tlmm 23 GPIO_ACTIVE_LOW>; /* clean:171, polarity TODO */
+		reset-gpios = <&tlmm 23 GPIO_ACTIVE_LOW>; /* clean:171; polarity ACTIVE_LOW proven vs LOS setfile */
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&cam_sensor_mclk1_active &cam_sensor_front_active>;
 		pinctrl-1 = <&cam_sensor_mclk1_sleep &cam_sensor_front_sleep>;
