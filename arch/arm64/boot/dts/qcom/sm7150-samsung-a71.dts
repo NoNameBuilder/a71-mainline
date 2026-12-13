@@ -688,6 +688,10 @@
 			};
 		};
 
+		pm6150-thermal {
+			polling-delay = <1000>;
+		};
+
 		pm6150l-thermal {
 			/* G4 sketch: 1s monitor poll = temp-alarm IRQ-loss backstop;
 			 * 100ms passive poll matches pm6150-thermal. Poll path is
@@ -1275,11 +1279,15 @@
 			regulator-always-on;
 		};
 
-		/* PM6150 L18: downstream VRM range 2.8-3.0 V, init 2.8 V.
-		 * DS consumers: display vdda-3p3 (votes 3.0 V) and bokeh
-		 * GC5035 cam_vana/avdd (votes 2.8 V exact). Mainline panel
-		 * draws no l18 (fixed vddi/vddr rails), so pin the stock
-		 * init/camera voltage 2.8 V; always-on mirrors ABL, see l13. */
+		/* PM6150 L18: stock base DTB pins min=max=3000000, no
+		 * init-voltage (DTBOEXTRACT, overlay-4). DS consumers:
+		 * bokeh GC5035 cam_vana/avdd (enable-only consumer in
+		 * held camera stack; downstream core votes explicit
+		 * 2.8 V). Mainline panel has no l18 supply at all
+		 * (fixed off-SoC vddi/vddr), so S1's 3.0 V pin only
+		 * over-volted the enable-only bokeh rail: restore
+		 * stock 2.8 V (L18CAM). ABL frag130 duplicate node
+		 * is inert, this base value governs. */
 		pm6150_l18: ldo18 {
 			regulator-min-microvolt = <2800000>;
 			regulator-max-microvolt = <2800000>;
@@ -1287,10 +1295,11 @@
 			regulator-always-on;
 		};
 
-		/* Stock rail, unused on mainline (ABL overlay symbol). */
+		/* Grip-sub dvdd (enable-only driver): stock pin 3.3V.
+		 * Unpinned sat at constraint min 2.424V (PMICREG). */
 		pm6150_l16: ldo16 {
-			regulator-min-microvolt = <2424000>;
-			regulator-max-microvolt = <3304000>;
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3300000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 	};
@@ -1320,9 +1329,11 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
+		/* ET713/stmfts avdd (enable-only, disabled today):
+		 * stock pin 3.3V, latent (PMICREG). */
 		pm6150l_l7: ldo7 {
-			regulator-min-microvolt = <3000000>;
-			regulator-max-microvolt = <3312000>;
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3300000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
@@ -1359,10 +1370,11 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
-		/* Stock rail, unused on mainline (ABL overlay symbol). */
+		/* Grip-main dvdd (enable-only driver): stock pin 3.3V.
+		 * Unpinned sat at constraint min 2.95V (PMICREG). */
 		pm6150l_l11: ldo11 {
-			regulator-min-microvolt = <2950000>;
-			regulator-max-microvolt = <3400000>;
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3300000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 	};
@@ -1495,8 +1507,9 @@
 	};
 
 	/* Stock qupv3_se1_spi: gpio0-3 qup01. Sleep = r06 frag@125.
-	 * gpio1 doubles as ese-det input (frag@126); sleep state
-	 * drives it low, same as stock. */
+	 * ese-det is pm6150l_gpios gpio1 (frag@126 nfc_det_gpio,
+	 * function normal), NOT tlmm gpio1 (SE1 SPI MISO); sleep
+	 * state driving tlmm gpio1 low is stock and unrelated. */
 	qup_spi1_default: qup-spi1-default-state {
 		pins = "gpio0", "gpio1", "gpio2", "gpio3";
 		function = "qup01";
@@ -2415,7 +2428,7 @@
 		spi-max-frequency = <16000000>;
 		/* TLMM94 pwr-req: stock owned it by the NFCC node. */
 		pwr-req-gpios = <&tlmm 94 GPIO_ACTIVE_HIGH>;
-		ese-det-gpios = <&tlmm 1 GPIO_ACTIVE_HIGH>;
+		ese-det-gpios = <&pm6150l_gpios 1 GPIO_ACTIVE_HIGH>;
 	};
 };
 
