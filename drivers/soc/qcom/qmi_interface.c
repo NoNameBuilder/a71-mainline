@@ -377,6 +377,30 @@ void qmi_txn_cancel(struct qmi_txn *txn)
 }
 EXPORT_SYMBOL_GPL(qmi_txn_cancel);
 
+/*
+ * Complete every outstanding transaction with @result and drop it from
+ * the IDR. Caller must guarantee no response handler is running for
+ * this handle (release: after cancel_work_sync; net_reset: inside the
+ * recv work). Removing the current entry inside idr_for_each_entry is
+ * safe: the macro advances via idr_get_next(&id) with id already bumped
+ * past the found id. Lock order txn_lock -> txn->lock matches all paths.
+ */
+static void qmi_txn_drain(struct qmi_handle *qmi, int result)
+{
+	struct qmi_txn *txn;
+	int id;
+
+	mutex_lock(&qmi->txn_lock);
+	idr_for_each_entry(&qmi->txns, txn, id) {
+		mutex_lock(&txn->lock);
+		idr_remove(&qmi->txns, txn->id);
+		txn->result = result;
+		complete(&txn->completion);
+		mutex_unlock(&txn->lock);
+	}
+	mutex_unlock(&qmi->txn_lock);
+}
+
 /**
  * qmi_invoke_handler() - find and invoke a handler for a message
  * @qmi:	qmi handle
@@ -444,15 +468,10 @@ static void qmi_handle_net_reset(struct qmi_handle *qmi)
 	struct socket *sock;
 
 	sock = qmi_sock_create(qmi, &sq);
-	if (IS_ERR(sock))
+	if (IS_ERR(sock)) {
+		qmi_txn_drain(qmi, -ENETRESET);
 		return;
-
-	mutex_lock(&qmi->sock_lock);
-	if (qmi->sock)
-		sock->sk->sk_sndtimeo = qmi->sock->sk->sk_sndtimeo;
-	sock_release(qmi->sock);
-	qmi->sock = NULL;
-	mutex_unlock(&qmi->sock_lock);
+	}
 
 	qmi_recv_del_server(qmi, -1, -1);
 
@@ -460,9 +479,19 @@ static void qmi_handle_net_reset(struct qmi_handle *qmi)
 		qmi->ops.net_reset(qmi);
 
 	mutex_lock(&qmi->sock_lock);
+	if (!qmi->sock) {	/* release claimed it; do not install */
+		mutex_unlock(&qmi->sock_lock);
+		sock_release(sock);
+		qmi_txn_drain(qmi, -ENETRESET);
+		return;
+	}
+	sock->sk->sk_sndtimeo = qmi->sock->sk->sk_sndtimeo;
+	sock_release(qmi->sock);
 	qmi->sock = sock;
 	qmi->sq = sq;
 	mutex_unlock(&qmi->sock_lock);
+
+	qmi_txn_drain(qmi, -ENETRESET);
 
 	list_for_each_entry(svc, &qmi->lookups, list_node)
 		qmi_send_new_lookup(qmi, svc);
@@ -570,18 +599,17 @@ static void qmi_data_ready_work(struct work_struct *work)
 
 static void qmi_data_ready(struct sock *sk)
 {
-	struct qmi_handle *qmi = sk->sk_user_data;
+	struct qmi_handle *qmi;
 
 	trace_sk_data_ready(sk);
-
-	/*
-	 * This will be NULL if we receive data while being in
-	 * qmi_handle_release()
-	 */
-	if (!qmi)
+	read_lock_bh(&sk->sk_callback_lock);
+	qmi = sk->sk_user_data;
+	if (!qmi) {
+		read_unlock_bh(&sk->sk_callback_lock);
 		return;
-
+	}
 	queue_work(qmi->wq, &qmi->work);
+	read_unlock_bh(&sk->sk_callback_lock);
 }
 
 static struct socket *qmi_sock_create(struct qmi_handle *qmi,
@@ -698,18 +726,27 @@ EXPORT_SYMBOL_GPL(qmi_handle_init);
  */
 void qmi_handle_release(struct qmi_handle *qmi)
 {
-	struct socket *sock = qmi->sock;
+	struct socket *sock;
 	struct qmi_service *svc, *tmp;
 
-	sock->sk->sk_user_data = NULL;
+	mutex_lock(&qmi->sock_lock);
+	sock = qmi->sock;
+	qmi->sock = NULL;	/* claim: net_reset final swap now bails */
+	if (sock) {
+		write_lock_bh(&sock->sk->sk_callback_lock);
+		sock->sk->sk_user_data = NULL;
+		write_unlock_bh(&sock->sk->sk_callback_lock);
+	}
+	mutex_unlock(&qmi->sock_lock);
+
 	cancel_work_sync(&qmi->work);
 
 	qmi_recv_del_server(qmi, -1, -1);
 
-	mutex_lock(&qmi->sock_lock);
-	sock_release(sock);
-	qmi->sock = NULL;
-	mutex_unlock(&qmi->sock_lock);
+	if (sock)
+		sock_release(sock);
+
+	qmi_txn_drain(qmi, -ENETRESET);
 
 	destroy_workqueue(qmi->wq);
 
