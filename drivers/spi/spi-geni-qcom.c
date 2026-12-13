@@ -6,6 +6,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/dma/qcom-gpi-dma.h>
 #include <linux/interrupt.h>
+#include <linux/irq.h>
 #include <linux/io.h>
 #include <linux/log2.h>
 #include <linux/module.h>
@@ -101,6 +102,7 @@ struct spi_geni_master {
 	struct dma_chan *tx;
 	struct dma_chan *rx;
 	int cur_xfer_mode;
+	bool hw_initialized;
 };
 
 static void spi_slv_setup(struct spi_geni_master *mas)
@@ -751,7 +753,36 @@ static int spi_geni_init(struct spi_geni_master *mas)
 		writel(spi_tx_cfg, se->base + SE_SPI_TRANS_CFG);
 	}
 
-	return ret;
+	if (ret)
+		return ret;
+
+	mas->hw_initialized = true;
+	/*
+	 * check the mode supported and set_cs for fifo mode only
+	 * for dma (gsi) mode, the gsi will set cs based on params passed in
+	 * TRE
+	 */
+	if (!spi->target && mas->cur_xfer_mode == GENI_SE_FIFO)
+		spi->set_cs = spi_geni_set_cs;
+
+	/*
+	 * TX is required per GSI spec, see setup_gsi_xfer().
+	 */
+	if (mas->cur_xfer_mode == GENI_GPI_DMA)
+		spi->flags = SPI_CONTROLLER_MUST_TX;
+
+	return 0;
+}
+
+static int spi_geni_prepare_transfer_hardware(struct spi_controller *spi)
+{
+	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
+
+	if (mas->hw_initialized)
+		return 0;
+
+	/* First SE MMIO access deferred from probe to first transfer. */
+	return spi_geni_init(mas);
 }
 
 static unsigned int geni_byte_per_fifo_word(struct spi_geni_master *mas)
@@ -1133,6 +1164,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 	spi->max_speed_hz = 50000000;
 	spi->max_dma_len = 0xffff0; /* 24 bits for tx/rx dma length */
 	spi->prepare_message = spi_geni_prepare_message;
+	spi->prepare_transfer_hardware = spi_geni_prepare_transfer_hardware;
 	spi->transfer_one = spi_geni_transfer_one;
 	spi->can_dma = geni_can_dma;
 	spi->dma_map_dev = dev->parent;
@@ -1168,24 +1200,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	ret = spi_geni_init(mas);
-	if (ret)
-		return ret;
-
-	/*
-	 * check the mode supported and set_cs for fifo mode only
-	 * for dma (gsi) mode, the gsi will set cs based on params passed in
-	 * TRE
-	 */
-	if (!spi->target && mas->cur_xfer_mode == GENI_SE_FIFO)
-		spi->set_cs = spi_geni_set_cs;
-
-	/*
-	 * TX is required per GSI spec, see setup_gsi_xfer().
-	 */
-	if (mas->cur_xfer_mode == GENI_GPI_DMA)
-		spi->flags = SPI_CONTROLLER_MUST_TX;
-
+	irq_set_status_flags(mas->irq, IRQ_NOAUTOEN);
 	ret = devm_request_irq(dev, mas->irq, geni_spi_isr, 0, dev_name(dev), spi);
 	if (ret)
 		return ret;
@@ -1202,6 +1217,7 @@ static int __maybe_unused spi_geni_runtime_suspend(struct device *dev)
 	/* Drop the performance state vote */
 	dev_pm_opp_set_rate(dev, 0);
 
+	disable_irq(mas->irq);
 	ret = geni_se_resources_off(&mas->se);
 	if (ret)
 		return ret;
@@ -1223,6 +1239,7 @@ static int __maybe_unused spi_geni_runtime_resume(struct device *dev)
 	if (ret)
 		return ret;
 
+	enable_irq(mas->irq);
 	return dev_pm_opp_set_rate(mas->dev, mas->cur_sclk_hz);
 }
 
