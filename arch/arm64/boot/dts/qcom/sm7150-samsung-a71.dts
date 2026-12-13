@@ -2275,6 +2275,25 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&nfc_default>;
 	};
+
+	/* NQ210 population variant @0x28 (lane_nfcvar): A71 units
+	 * carry PN547@0x2b OR NQ210@0x28 per-unit BOM; both nodes
+	 * present in every EUR overlay downstream. nxp-nci i2c
+	 * probe presence-gates (VEN pulse + ACK scan) so the
+	 * absent chip fails clean -ENODEV instead of phantom-bind.
+	 * LEVEL_HIGH per downstream nq-nci.c. */
+	nq210: nq210@28 {
+		compatible = "nxp,nq210", "nxp,nxp-nci-i2c";
+		reg = <0x28>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <37 IRQ_TYPE_LEVEL_HIGH>;
+		enable-gpios = <&tlmm 12 GPIO_ACTIVE_HIGH>;
+		firmware-gpios = <&tlmm 36 GPIO_ACTIVE_HIGH>;
+		pvdd-gpios = <&tlmm 65 GPIO_ACTIVE_HIGH>;
+		clkreq-gpios = <&tlmm 31 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&nfc_default>;
+	};
 };
 
 /*
