@@ -1223,13 +1223,18 @@ static int __maybe_unused spi_geni_runtime_suspend(struct device *dev)
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	int ret;
 
+	disable_irq(mas->irq);
+
 	/* Drop the performance state vote */
 	dev_pm_opp_set_rate(dev, 0);
 
-	disable_irq(mas->irq);
 	ret = geni_se_resources_off(&mas->se);
-	if (ret)
+	if (ret) {
+		/* Mirror I2C: re-enable IRQ on error path so depth stays
+		 * balanced for the next suspend attempt. */
+		enable_irq(mas->irq);
 		return ret;
+	}
 
 	return geni_icc_disable(&mas->se);
 }
@@ -1248,8 +1253,15 @@ static int __maybe_unused spi_geni_runtime_resume(struct device *dev)
 	if (ret)
 		return ret;
 
+	ret = dev_pm_opp_set_rate(mas->dev, mas->cur_sclk_hz);
+	if (ret)
+		return ret;
+
+	/* Enable IRQ last (mirror I2C resume): never leave IRQ enabled
+	 * against a device PM considers suspended on OPP failure. */
 	enable_irq(mas->irq);
-	return dev_pm_opp_set_rate(mas->dev, mas->cur_sclk_hz);
+
+	return 0;
 }
 
 static int __maybe_unused spi_geni_suspend(struct device *dev)

@@ -103,6 +103,14 @@ static int __scm_smc_do_quirk_handle_waitq(struct device *dev, struct arm_smccc_
 	struct arm_smccc_args resume;
 	struct arm_smccc_args *smc = waitq;
 
+	/* NOTE (perf B2): the 10 s bound in qcom_scm_wait_for_wq_completion
+	 * is per-sleep, not per-call. qcom_scm_lock is held across this
+	 * whole loop (caller), so a TZ service repeatedly returning
+	 * WAITQ_SLEEP holds the lock unboundedly in aggregate and blocks
+	 * all other SCM calls behind it. Dropping the lock across the
+	 * wait needs per-call state plumbing + TZ interleaving checks;
+	 * documented here until that lands. */
+
 	do {
 		__scm_smc_do_quirk(smc, res);
 

@@ -1617,29 +1617,44 @@ static int venus_suspend_3xx(struct venus_core *core)
 	ret = readx_poll_timeout(venus_cpu_and_video_core_idle, hdev, val, val,
 				 1500, 100 * 1500);
 	if (ret) {
-		/* Not idle yet: skip PC opportunistically (LOS -EAGAIN
-		 * semantics). Error return keeps device RPM_ACTIVE;
-		 * core.c must not cut clocks/GDSC under live FW.
+		/* Not idle yet. Runtime path: skip PC opportunistically
+		 * (-EAGAIN keeps RPM_ACTIVE; core.c must not cut
+		 * clocks/GDSC under live FW). System path: LOS falls
+		 * through to power_off (halt_axi in venus_power_off is
+		 * the safety gate; fails loud if FW truly live).
 		 */
-		dev_warn(dev, "skip PC: cpu/video core not idle (%d) cpu_status=%#x ctrl_status=%#x\n",
+		dev_warn_ratelimited(dev, "skip PC: cpu/video core not idle (%d) cpu_status=%#x ctrl_status=%#x\n",
 			 ret, venus_cpu_status(hdev),
 			 readl(cpu_cs_base + CPU_CS_SCIACMDARG0));
-		return -EAGAIN;
+		if (!core->in_system_suspend)
+			return -EAGAIN;
+		goto power_off;
 	}
 
 	ret = venus_prepare_power_collapse(hdev, false);
 	if (ret) {
-		dev_warn(dev, "skip PC: prepare for power collapse fail (%d)\n", ret);
-		return -EAGAIN;
+		/* Only poll timeouts become skips; fatal codes propagate. */
+		if (ret == -ETIMEDOUT && !core->in_system_suspend) {
+			dev_warn_ratelimited(dev, "skip PC: prepare for power collapse fail (%d)\n", ret);
+			return -EAGAIN;
+		}
+		if (ret == -ETIMEDOUT)
+			goto power_off;
+		dev_err(dev, "prepare for power collapse fail (%d)\n", ret);
+		return ret;
 	}
 
 	ret = readx_poll_timeout(venus_cpu_idle_and_pc_ready, hdev, val, val,
 				 1500, 100 * 1500);
 	if (ret) {
-		dev_warn(dev, "skip PC: PC_READY not set after prep (%d) cpu_status=%#x ctrl_status=%#x\n",
+		/* FW got PC_PREP already: accept if it became ready. */
+		if (venus_cpu_idle_and_pc_ready(hdev))
+			goto power_off;
+		dev_warn_ratelimited(dev, "skip PC: PC_READY not set after prep (%d) cpu_status=%#x ctrl_status=%#x\n",
 			 ret, venus_cpu_status(hdev),
 			 readl(cpu_cs_base + CPU_CS_SCIACMDARG0));
-		return -EAGAIN;
+		if (!core->in_system_suspend)
+			return -EAGAIN;
 	}
 
 power_off:

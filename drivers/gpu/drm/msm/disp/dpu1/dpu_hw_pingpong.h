@@ -71,6 +71,7 @@ struct dpu_hw_pingpong_ops {
 	 * Disable autorefresh if enabled
 	 */
 	void (*disable_autorefresh)(struct dpu_hw_pingpong *pp, uint32_t encoder_id, u16 vdisplay);
+	void (*clear_autorefresh)(struct dpu_hw_pingpong *pp);
 
 	/**
 	 * Setup dither matix for pingpong block

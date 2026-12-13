@@ -55,7 +55,9 @@ struct sec_battery_data {
 	bool thermal_stopping;
 	int swell_block_deci, swell_recov_deci;
 	int temp_high_deci, temp_high_recov_deci;
-	bool swelling_latched, overheat_latched, thermal_inhibited;
+	int temp_low_deci, temp_low_recov_deci;
+	bool swelling_latched, overheat_latched, cold_latched;
+	bool thermal_inhibited, user_inhibited;
 };
 
 static struct power_supply *sec_bat_fg(struct sec_battery_data *bat)
@@ -234,7 +236,16 @@ static void sec_bat_thermal_work(struct work_struct *work)
 		dev_warn_ratelimited(bat->dev,
 			"thermal recover swelling temp=%d\n", temp);
 	}
-	stop = bat->overheat_latched || bat->swelling_latched;
+	if (temp <= bat->temp_low_deci && !bat->cold_latched) {
+		bat->cold_latched = true; changed = true;
+		dev_warn_ratelimited(bat->dev,
+			"thermal stop cold temp=%d\n", temp);
+	} else if (temp >= bat->temp_low_recov_deci && bat->cold_latched) {
+		bat->cold_latched = false; changed = true;
+		dev_warn_ratelimited(bat->dev,
+			"thermal recover cold temp=%d\n", temp);
+	}
+	stop = bat->overheat_latched || bat->swelling_latched || bat->cold_latched;
 	/* reassert every poll: user AUTO writes must not undo a stop */
 	if (stop) {
 		val.intval = POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
@@ -244,7 +255,7 @@ static void sec_bat_thermal_work(struct work_struct *work)
 		else
 			dev_warn_ratelimited(bat->dev,
 				"thermal inhibit set err %d\n", ret);
-	} else if (bat->thermal_inhibited) {
+	} else if (bat->thermal_inhibited && !bat->user_inhibited) {
 		val.intval = POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
 		ret = sec_bat_chg_set(bat, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR, &val);
 		if (!ret)
@@ -311,7 +322,7 @@ static int sec_battery_get_property(struct power_supply *psy,
 			      v.intval == POWER_SUPPLY_STATUS_FULL;
 		return 0;
 	case POWER_SUPPLY_PROP_STATUS:
-		if (bat->swelling_latched || bat->overheat_latched) {
+		if (bat->swelling_latched || bat->overheat_latched || bat->cold_latched) {
 			val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
 			return 0;
 		}
@@ -324,6 +335,10 @@ static int sec_battery_get_property(struct power_supply *psy,
 			return sec_bat_fg_get(bat, psp, val);
 		return ret;
 	case POWER_SUPPLY_PROP_HEALTH:
+		if (bat->cold_latched && !bat->overheat_latched) {
+			val->intval = POWER_SUPPLY_HEALTH_COLD;
+			return 0;
+		}
 		if (bat->overheat_latched) {
 			val->intval = POWER_SUPPLY_HEALTH_OVERHEAT;
 			return 0;
@@ -346,7 +361,7 @@ static int sec_battery_get_property(struct power_supply *psy,
 			val->intval = 0;
 			return 0;
 		}
-		if (bat->swelling_latched || bat->overheat_latched) {
+		if (bat->swelling_latched || bat->overheat_latched || bat->cold_latched) {
 			val->intval = 0;
 			return 0;
 		}
@@ -432,6 +447,15 @@ static int sec_battery_set_property(struct power_supply *psy,
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+		/* Thermal latch owns AUTO while latched: reject user AUTO
+		 * (worker reasserts INHIBIT every poll anyway). User
+		 * INHIBIT is tracked so latch recovery won't undo it. */
+		if ((bat->overheat_latched || bat->swelling_latched || bat->cold_latched) &&
+		    val->intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO)
+			return -EBUSY;
+		bat->user_inhibited =
+			val->intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE ||
+			val->intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE_AWAKE;
 		/* charger maps behaviour to SEC_BAT_CHG_MODE_* */
 		v = *val;
 		ret = sec_bat_chg_set(bat, psp, &v);
@@ -516,6 +540,14 @@ static void sec_battery_parse_dt(struct platform_device *pdev,
 	bat->temp_high_recov_deci = 480;
 	if (np && !of_property_read_u32(np, "battery,temp_high_recovery_normal", &val))
 		bat->temp_high_recov_deci = val;
+
+	bat->temp_low_deci = 0;
+	if (np && !of_property_read_u32(np, "battery,temp_low_threshold_normal", &val))
+		bat->temp_low_deci = val;
+
+	bat->temp_low_recov_deci = 20;
+	if (np && !of_property_read_u32(np, "battery,temp_low_recovery_normal", &val))
+		bat->temp_low_recov_deci = val;
 
 	bat->cv_data = NULL;
 	bat->cv_data_length = 0;

@@ -1221,10 +1221,14 @@ static void dpu_crtc_enable(struct drm_crtc *crtc,
 	struct drm_encoder *encoder;
 	bool request_bandwidth = false;
 	struct drm_crtc_state *old_crtc_state;
+	int pm_ret;
 
 	old_crtc_state = drm_atomic_get_old_crtc_state(state, crtc);
 
-	pm_runtime_get_sync(crtc->dev->dev);
+	pm_ret = pm_runtime_get_sync(crtc->dev->dev);
+	if (pm_ret)
+		dev_warn(crtc->dev->dev, "dpu_crtc_enable: pm_runtime_get_sync failed (%d), skipping early autorefresh stop\n",
+			 pm_ret);
 
 	DRM_DEBUG_KMS("crtc%d\n", crtc->base.id);
 	dev_info(crtc->dev->dev, "dpu_crtc enable begin crtc=%d\n", crtc->base.id); /* hang breadcrumb (FQ) */
@@ -1251,8 +1255,9 @@ static void dpu_crtc_enable(struct drm_crtc *crtc,
 		/* Stop LK PP/INTF autorefresh before bridge pre_enable
 		 * panel prepare reads the panel over DSI (PP contention
 		 * corrupts reads). Late stops in phys enable stay. */
-		drm_for_each_encoder_mask(encoder, crtc->dev, crtc->state->encoder_mask)
-			dpu_encoder_stop_bootloader_autorefresh(encoder);
+		if (!pm_ret)
+			drm_for_each_encoder_mask(encoder, crtc->dev, crtc->state->encoder_mask)
+				dpu_encoder_stop_bootloader_autorefresh(encoder);
 	}
 
 	/* Enable/restore vblank irq handling */

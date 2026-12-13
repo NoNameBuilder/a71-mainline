@@ -314,6 +314,7 @@ struct ufs_qcom_host {
 	struct reset_controller_dev rcdev;
 
 	struct gpio_desc *device_reset;
+	bool is_phy_pwr_on;
 	struct pinctrl *pctrl;
 	struct pinctrl_state *dev_reset_assert;
 	struct pinctrl_state *dev_reset_deassert;

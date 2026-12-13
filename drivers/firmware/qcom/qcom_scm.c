@@ -43,13 +43,22 @@ static u32 download_mode;
 #define GIC_ESPI_BASE     4096
 #define GIC_MAX_ESPI      5119 // ESPIs in GICv3 spec range from 4096..5119
 
+/* Generation-scoped TZ waitq wakeup: a wake arriving while no waiter
+ * is armed is dropped, never latched for the next user of the ctx. */
+struct qcom_scm_wq_ctx {
+	wait_queue_head_t wq;
+	unsigned int gen;
+	bool armed;
+};
+
 struct qcom_scm {
 	struct device *dev;
 	struct clk *core_clk;
 	struct clk *iface_clk;
 	struct clk *bus_clk;
 	struct icc_path *path;
-	struct completion *waitq_comps;
+	struct qcom_scm_wq_ctx *waitq_ctxs;
+	spinlock_t wq_lock;
 	struct reset_controller_dev reset;
 
 	/* control access to the interconnect path */
@@ -2335,32 +2344,48 @@ static int qcom_scm_get_waitq_irq(struct qcom_scm *scm)
 	return irq_create_fwspec_mapping(&fwspec);
 }
 
-static struct completion *qcom_scm_get_completion(struct qcom_scm *scm, u32 wq_ctx)
+static struct qcom_scm_wq_ctx *qcom_scm_get_wq_ctx(struct qcom_scm *scm,
+						   u32 wq_ctx)
 {
 	if (WARN_ON_ONCE(wq_ctx >= scm->wq_cnt))
 		return ERR_PTR(-EINVAL);
 
-	return &scm->waitq_comps[wq_ctx];
+	return &scm->waitq_ctxs[wq_ctx];
 }
 
 int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
 {
 	struct qcom_scm *scm = dev_get_drvdata(dev);
-	struct completion *wq;
+	struct qcom_scm_wq_ctx *ctx;
+	unsigned int gen;
+	unsigned long flags;
+	long ret;
 
-	wq = qcom_scm_get_completion(scm, wq_ctx);
-	if (IS_ERR(wq))
-		return PTR_ERR(wq);
+	ctx = qcom_scm_get_wq_ctx(scm, wq_ctx);
+	if (IS_ERR(ctx))
+		return PTR_ERR(ctx);
 
 	/*
-	 * Bound the TZ waitq sleep. LOS/stock SCM has no waitq path
-	 * to copy (synchronous SMC); 10000 ms matches the numeric
-	 * LOS PROXY_TIMEOUT_MS budget, not BOOT_FSM_TIMEOUT (10000 us).
-	 * No reinit_completion(): a wake arriving before this wait
-	 * must stay latched in completion.done, and each successful
-	 * wait already consumes exactly one complete().
+	 * Bound the TZ waitq sleep (10000 ms, LOS PROXY_TIMEOUT_MS
+	 * budget; LOS/stock SCM itself is synchronous, no waitq path
+	 * to copy). Generation-scoped: arm + snapshot gen before
+	 * waiting; on timeout disarm so a late wake is dropped by the
+	 * handler instead of latching done=1 and poisoning the next
+	 * waiter on this ctx (stale wake => RESUME for wrong call).
 	 */
-	if (!wait_for_completion_timeout(wq, msecs_to_jiffies(10000))) {
+	spin_lock_irqsave(&scm->wq_lock, flags);
+	ctx->armed = true;
+	gen = ctx->gen;
+	spin_unlock_irqrestore(&scm->wq_lock, flags);
+
+	ret = wait_event_timeout(ctx->wq, READ_ONCE(ctx->gen) != gen,
+				 msecs_to_jiffies(10000));
+
+	spin_lock_irqsave(&scm->wq_lock, flags);
+	ctx->armed = false;
+	spin_unlock_irqrestore(&scm->wq_lock, flags);
+
+	if (!ret) {
 		dev_err(dev, "scm: waitq ctx %u timeout after 10000 ms\n", wq_ctx);
 		return -ETIMEDOUT;
 	}
@@ -2370,13 +2395,23 @@ int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
 
 static int qcom_scm_waitq_wakeup(struct qcom_scm *scm, unsigned int wq_ctx)
 {
-	struct completion *wq;
+	struct qcom_scm_wq_ctx *ctx;
+	unsigned long flags;
 
-	wq = qcom_scm_get_completion(scm, wq_ctx);
-	if (IS_ERR(wq))
-		return PTR_ERR(wq);
+	ctx = qcom_scm_get_wq_ctx(scm, wq_ctx);
+	if (IS_ERR(ctx))
+		return PTR_ERR(ctx);
 
-	complete(wq);
+	spin_lock_irqsave(&scm->wq_lock, flags);
+	if (ctx->armed) {
+		ctx->armed = false;
+		ctx->gen++;
+		wake_up_interruptible(&ctx->wq);
+	} else {
+		dev_warn_ratelimited(scm->dev,
+			"scm: dropping stale waitq wakeup ctx %u\n", wq_ctx);
+	}
+	spin_unlock_irqrestore(&scm->wq_lock, flags);
 
 	return 0;
 }
@@ -2522,13 +2557,14 @@ static int qcom_scm_probe(struct platform_device *pdev)
 	dev_info(scm->dev, "scm: query waitq count\n"); /* hang breadcrumb (DA) */
 	ret = qcom_scm_query_waitq_count(scm);
 	scm->wq_cnt = ret < 0 ? QCOM_SCM_DEFAULT_WAITQ_COUNT : ret;
-	scm->waitq_comps = devm_kcalloc(&pdev->dev, scm->wq_cnt, sizeof(*scm->waitq_comps),
+	scm->waitq_ctxs = devm_kcalloc(&pdev->dev, scm->wq_cnt, sizeof(*scm->waitq_ctxs),
 					GFP_KERNEL);
-	if (!scm->waitq_comps)
+	if (!scm->waitq_ctxs)
 		return -ENOMEM;
 
+	spin_lock_init(&scm->wq_lock);
 	for (i = 0; i < scm->wq_cnt; i++)
-		init_completion(&scm->waitq_comps[i]);
+		init_waitqueue_head(&scm->waitq_ctxs[i].wq);
 
 	dev_info(scm->dev, "scm: get waitq irq\n"); /* hang breadcrumb (DA) */
 	irq = qcom_scm_get_waitq_irq(scm);

@@ -740,7 +740,7 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 	return err;
 }
 
-static void ufs_qcom_device_reset_ctrl(struct ufs_hba *hba, bool asserted)
+static int ufs_qcom_device_reset_ctrl(struct ufs_hba *hba, bool asserted)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct pinctrl_state *state;
@@ -752,11 +752,12 @@ static void ufs_qcom_device_reset_ctrl(struct ufs_hba *hba, bool asserted)
 		ret = pinctrl_select_state(host->pctrl, state);
 		if (ret)
 			dev_err(hba->dev, "device_reset pinctrl failed: %d\n", ret);
-		return;
+		return ret;
 	}
 	if (!host->device_reset)
-		return;
+		return -EOPNOTSUPP;
 	gpiod_set_value_cansleep(host->device_reset, asserted);
+	return 0;
 }
 
 static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
@@ -1250,19 +1251,25 @@ static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 				ufs_qcom_dev_ref_clk_ctrl(host, false);
 			}
 
-			err = phy_power_off(phy);
-			if (err) {
-				dev_err(hba->dev, "phy power off failed, ret=%d\n", err);
-				return err;
+			if (host->is_phy_pwr_on) {
+				err = phy_power_off(phy);
+				if (err) {
+					dev_err(hba->dev, "phy power off failed, ret=%d\n", err);
+					return err;
+				}
+				host->is_phy_pwr_on = false;
 			}
 		}
 		break;
 	case POST_CHANGE:
 		if (on) {
-			err = phy_power_on(phy);
-			if (err) {
-				dev_err(hba->dev, "phy power on failed, ret = %d\n", err);
-				return err;
+			if (!host->is_phy_pwr_on) {
+				err = phy_power_on(phy);
+				if (err) {
+					dev_err(hba->dev, "phy power on failed, ret = %d\n", err);
+					return err;
+				}
+				host->is_phy_pwr_on = true;
 			}
 
 			/* enable the device ref clock for HS mode*/
@@ -1405,12 +1412,17 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 							       "dev-reset-assert");
 		host->dev_reset_deassert = pinctrl_lookup_state(host->pctrl,
 								 "dev-reset-deassert");
-		if (IS_ERR(host->dev_reset_assert) ||
-		    IS_ERR(host->dev_reset_deassert)) {
-			dev_warn(dev, "UFS dev-reset pinctrl states missing, using gpio\n");
+		if (IS_ERR(host->dev_reset_assert)) {
+			dev_warn(dev, "UFS dev-reset-assert state missing (%ld)\n",
+				 PTR_ERR(host->dev_reset_assert));
 			host->dev_reset_assert = NULL;
+		}
+		if (IS_ERR(host->dev_reset_deassert)) {
+			dev_warn(dev, "UFS dev-reset-deassert state missing (%ld)\n",
+				 PTR_ERR(host->dev_reset_deassert));
 			host->dev_reset_deassert = NULL;
-		} else {
+		}
+		if (host->dev_reset_assert && host->dev_reset_deassert) {
 			dev_info(dev, "device_reset pinctrl states acquired\n");
 		}
 	} else {
@@ -1460,7 +1472,11 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	if (err)
 		goto out_variant_clear;
 
-	ufs_qcom_setup_clocks(hba, true, POST_CHANGE);
+	err = ufs_qcom_setup_clocks(hba, true, POST_CHANGE);
+	if (err) {
+		phy_exit(host->generic_phy);
+		goto out_variant_clear;
+	}
 
 	ufs_qcom_get_default_testbus_cfg(host);
 	err = ufs_qcom_testbus_config(host);
@@ -1485,7 +1501,10 @@ static void ufs_qcom_exit(struct ufs_hba *hba)
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 
 	ufs_qcom_disable_lane_clks(host);
-	phy_power_off(host->generic_phy);
+	if (host->is_phy_pwr_on) {
+		phy_power_off(host->generic_phy);
+		host->is_phy_pwr_on = false;
+	}
 	phy_exit(host->generic_phy);
 }
 
@@ -2002,6 +2021,7 @@ static void ufs_qcom_dump_dbg_regs(struct ufs_hba *hba)
 static int ufs_qcom_device_reset(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	int err;
 
 	/* reset line is optional */
 	if (!host->device_reset && !host->dev_reset_assert)
@@ -2011,13 +2031,15 @@ static int ufs_qcom_device_reset(struct ufs_hba *hba)
 	 * The UFS device shall detect reset pulses of 1us, sleep for 10us to
 	 * be on the safe side.
 	 */
-	ufs_qcom_device_reset_ctrl(hba, true);
+	err = ufs_qcom_device_reset_ctrl(hba, true);
+	if (err)
+		return err;
 	usleep_range(10, 15);
 
-	ufs_qcom_device_reset_ctrl(hba, false);
+	err = ufs_qcom_device_reset_ctrl(hba, false);
 	usleep_range(10, 15);
 
-	return 0;
+	return err;
 }
 
 static void ufs_qcom_config_scaling_param(struct ufs_hba *hba,

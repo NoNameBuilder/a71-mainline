@@ -215,6 +215,7 @@ struct venus_core {
 	struct device *dev_dec;
 	struct device *dev_enc;
 	unsigned int use_tz;
+	bool in_system_suspend;
 	struct video_firmware {
 		struct device *dev;
 		struct iommu_domain *iommu_domain;

@@ -1811,6 +1811,10 @@ static int qmp_ufs_get_gear_overlay(struct qmp_ufs *qmp, const struct qmp_phy_cf
 		}
 	}
 
+	/* Below smallest overlay gear: base tbls, not lowest overlay */
+	if (ret >= 0 && qmp->submode < cfg->tbls_hs_overlay[ret].max_gear)
+		return -EINVAL;
+
 	return ret;
 }
 

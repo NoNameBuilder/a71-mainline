@@ -161,26 +161,51 @@ static unsigned int qcom_cpufreq_get_freq(struct cpufreq_policy *policy)
 	return policy->freq_table[index].frequency;
 }
 
+/* Validated LMH throttle freq in kHz, or 0 if unusable.
+ * Pre-vote register holds garbage (e.g. 2995200 kHz): range-reject
+ * vs policy cpuinfo, exact-match preferred, otherwise floor-snap to
+ * nearest valid LUT entry so legitimate between-step throttles
+ * report the nearest lower OPP. 0 is never valid (LUT hole rows). */
+static unsigned int qcom_lmh_validated_khz(struct qcom_cpufreq_data *data,
+					   struct cpufreq_policy *policy)
+{
+	unsigned int lmh_khz, best = 0;
+	struct cpufreq_frequency_table *pos;
+
+	if (!policy || !policy->freq_table)
+		return 0;
+
+	lmh_khz = qcom_lmh_get_throttle_freq(data) / HZ_PER_KHZ;
+	if (!lmh_khz || lmh_khz < policy->cpuinfo.min_freq ||
+	    lmh_khz > policy->cpuinfo.max_freq)
+		return 0;
+
+	cpufreq_for_each_valid_entry(pos, policy->freq_table) {
+		if (pos->frequency == lmh_khz)
+			return lmh_khz;
+		if (pos->frequency < lmh_khz && pos->frequency > best)
+			best = pos->frequency;
+	}
+
+	return best;
+}
+
 static unsigned int __qcom_cpufreq_hw_get(struct cpufreq_policy *policy)
 {
 	struct qcom_cpufreq_data *data;
+	unsigned int khz;
 
 	if (!policy)
 		return 0;
 
 	data = policy->driver_data;
+	if (!data)
+		return qcom_cpufreq_get_freq(policy);
 
 	if (data->throttle_irq >= 0) {
-		unsigned int lmh_khz = qcom_lmh_get_throttle_freq(data) / HZ_PER_KHZ;
-		struct cpufreq_frequency_table *pos;
-
-		/* Pre-vote LMH register holds garbage (e.g. 2995200 kHz);
-		 * only trust values present in the policy freq table
-		 * (LOS reads LMH only after DCVSH algo-enable). */
-		cpufreq_for_each_valid_entry(pos, policy->freq_table) {
-			if (pos->frequency == lmh_khz)
-				return lmh_khz;
-		}
+		khz = qcom_lmh_validated_khz(data, policy);
+		if (khz)
+			return khz;
 	}
 
 	return qcom_cpufreq_get_freq(policy);
@@ -338,28 +363,30 @@ static void qcom_get_related_cpus(int index, struct cpumask *m)
 static void qcom_lmh_dcvs_notify(struct qcom_cpufreq_data *data)
 {
 	struct cpufreq_policy *policy = data->policy;
-	int cpu = cpumask_first(policy->related_cpus);
+	int cpu;
+
+	if (!policy)
+		return;
+	cpu = cpumask_first(policy->related_cpus);
 	struct device *dev = get_cpu_device(cpu);
-	unsigned long freq_hz, throttled_freq;
-	struct dev_pm_opp *opp;
+	unsigned int throttled_freq;
 
 	/*
 	 * Get the h/w throttled frequency, normalize it using the
 	 * registered opp table and use it to calculate thermal pressure.
 	 */
-	freq_hz = qcom_lmh_get_throttle_freq(data);
-
-	opp = dev_pm_opp_find_freq_floor(dev, &freq_hz);
-	if (IS_ERR(opp) && PTR_ERR(opp) == -ERANGE)
-		opp = dev_pm_opp_find_freq_ceil(dev, &freq_hz);
-
-	if (IS_ERR(opp)) {
-		dev_warn(dev, "Can't find the OPP for throttling: %pe!\n", opp);
-	} else {
-		dev_pm_opp_put(opp);
+	/* Validated LMH freq (same gate as .get): on garbage, skip the
+	 * pressure update and keep polling instead of deciding from
+	 * unvalidated register values. */
+	throttled_freq = qcom_lmh_validated_khz(data, policy);
+	if (!throttled_freq) {
+		mutex_lock(&data->throttle_lock);
+		if (!data->cancel_throttle)
+			mod_delayed_work(system_highpri_wq, &data->throttle_work,
+					 msecs_to_jiffies(10));
+		mutex_unlock(&data->throttle_lock);
+		return;
 	}
-
-	throttled_freq = freq_hz / HZ_PER_KHZ;
 
 	/* Update HW pressure (the boost frequencies are accepted) */
 	arch_update_hw_pressure(policy->related_cpus, throttled_freq);

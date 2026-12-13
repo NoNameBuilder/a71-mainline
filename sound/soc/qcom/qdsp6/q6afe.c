@@ -3,6 +3,7 @@
 // Copyright (c) 2018, Linaro Limited
 
 #include <dt-bindings/sound/qcom,q6afe.h>
+#include <linux/semaphore.h>
 #include <linux/slab.h>
 #include <linux/kernel.h>
 #include <linux/uaccess.h>
@@ -367,9 +368,10 @@ struct q6afe {
 	struct apr_device *apr;
 	struct device *dev;
 	struct q6core_svc_api_info ainfo;
-	struct mutex lock;
+	struct semaphore lock;
 	struct aprv2_ibasic_rsp_result_t result;
 	uint32_t vote_result;
+	bool txn_active;
 	wait_queue_head_t wait;
 	struct list_head port_list;
 	spinlock_t port_list_lock;
@@ -628,6 +630,7 @@ struct q6afe_port {
 	union afe_port_config port_cfg;
 	struct afe_param_id_slot_mapping_cfg *scfg;
 	struct aprv2_ibasic_rsp_result_t result;
+	bool txn_active;
 	int token;
 	int id;
 	int cfg_type;
@@ -978,12 +981,22 @@ static int q6afe_callback(struct apr_device *adev, struct apr_resp_pkt *data)
 		case AFE_SVC_CMD_SET_PARAM:
 			port = q6afe_find_port(afe, hdr->token);
 			if (port) {
-				port->result = *res;
-				wake_up(&port->wait);
+				if (!port->txn_active) {
+					dev_warn_ratelimited(afe->dev, "dropping stale AFE reply opcode 0x%x token %d\n",
+							     res->opcode, hdr->token);
+				} else {
+					port->result = *res;
+					wake_up(&port->wait);
+				}
 				kref_put(&port->refcount, q6afe_port_free);
 			} else if (hdr->token == AFE_CLK_TOKEN) {
-				afe->result = *res;
-				wake_up(&afe->wait);
+				if (!afe->txn_active) {
+					dev_warn_ratelimited(afe->dev, "dropping stale AFE clk reply opcode 0x%x\n",
+							     res->opcode);
+				} else {
+					afe->result = *res;
+					wake_up(&afe->wait);
+				}
 			}
 			break;
 		case AFE_CMD_REMOTE_LPASS_CORE_HW_VOTE_REQUEST:
@@ -998,7 +1011,7 @@ static int q6afe_callback(struct apr_device *adev, struct apr_resp_pkt *data)
 			 * ponytail: if basic-success-only ever proven on
 			 * device, set vote_result=0 and wake here too.
 			 */
-			if (res->status) {
+			if (res->status && afe->txn_active) {
 				afe->vote_result = 0;
 				afe->result.opcode =
 					AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST;
@@ -1013,6 +1026,10 @@ static int q6afe_callback(struct apr_device *adev, struct apr_resp_pkt *data)
 	}
 		break;
 	case AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST:
+		if (!afe->txn_active) {
+			dev_warn_ratelimited(afe->dev, "dropping stale vote reply\n");
+			break;
+		}
 		vote_res = data->payload;
 		afe->result.opcode = hdr->opcode;
 		afe->result.status = 0;
@@ -1042,28 +1059,27 @@ int q6afe_get_port_id(int index)
 }
 EXPORT_SYMBOL_GPL(q6afe_get_port_id);
 
-/* Bounded afe->lock acquire: healthy holder releases in ms; a holder
- * still present after 500 ms is in its 3s dead-DSP wait. Queueing
- * behind it wedged the lpass pinctrl async probe thread on device
- * (CPU hard lockup reports). Fail fast with -ETIMEDOUT instead. */
-#define AFE_LOCK_TIMEOUT_MS 500
+/* Bounded afe->lock acquire (semaphore, FIFO): holder legitimately
+ * holds across its 3s reply wait, so the timeout must exceed that
+ * (TIMEOUT_MS + slack) or healthy contenders false-timeout. Queueing
+ * unbounded behind a dead-DSP holder wedged the lpass pinctrl async
+ * probe thread on device; bound at 3.5s instead. Structural fix
+ * (don't hold across reply wait, per-transaction tokens) is tracked
+ * separately (perf A1/A3); this keeps FIFO fairness of mutex_lock. */
+#define AFE_LOCK_TIMEOUT_MS (TIMEOUT_MS + 500)
 
 static int afe_lock_timeout(struct q6afe *afe, unsigned int opcode)
 {
-	unsigned long deadline = jiffies + msecs_to_jiffies(AFE_LOCK_TIMEOUT_MS);
+	int ret;
 
-	for (;;) {
-		if (mutex_trylock(&afe->lock))
-			return 0;
-		if (time_after_eq(jiffies, deadline)) {
-			dev_warn_ratelimited(afe->dev,
-				"AFE lock busy >%u ms (opcode 0x%x, owner %p) — failing fast\n",
-				AFE_LOCK_TIMEOUT_MS, opcode,
-				(void *)mutex_get_owner(&afe->lock));
-			return -ETIMEDOUT;
-		}
-		schedule_timeout_interruptible(msecs_to_jiffies(10));
+	ret = down_timeout(&afe->lock, msecs_to_jiffies(AFE_LOCK_TIMEOUT_MS));
+	if (ret) {
+		dev_warn_ratelimited(afe->dev,
+			"AFE lock busy >%u ms (opcode 0x%x) — failing fast\n",
+			AFE_LOCK_TIMEOUT_MS, opcode);
+		return -ETIMEDOUT;
 	}
+	return 0;
 }
 
 static int afe_apr_send_pkt(struct q6afe *afe, struct apr_pkt *pkt,
@@ -1086,6 +1102,13 @@ static int afe_apr_send_pkt(struct q6afe *afe, struct apr_pkt *pkt,
 
 	result->opcode = 0;
 	result->status = 0;
+	/* Arm txn: callback drops replies while inactive (stale-reply
+	 * guard, perf A3 interim; per-transaction tokens are the
+	 * structural fix). */
+	if (port)
+		port->txn_active = true;
+	else
+		afe->txn_active = true;
 
 	ret = apr_send_pkt(afe->apr, pkt);
 	if (ret < 0) {
@@ -1107,7 +1130,11 @@ static int afe_apr_send_pkt(struct q6afe *afe, struct apr_pkt *pkt,
 	}
 
 err:
-	mutex_unlock(&afe->lock);
+	if (port)
+		port->txn_active = false;
+	else
+		afe->txn_active = false;
+	up(&afe->lock);
 
 	return ret;
 }
@@ -1972,7 +1999,7 @@ static int q6afe_probe(struct apr_device *adev)
 
 	q6core_get_svc_api_info(adev->svc_id, &afe->ainfo);
 	afe->apr = adev;
-	mutex_init(&afe->lock);
+	sema_init(&afe->lock, 1);
 	init_waitqueue_head(&afe->wait);
 	afe->dev = dev;
 	INIT_LIST_HEAD(&afe->port_list);

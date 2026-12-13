@@ -666,7 +666,8 @@ static void dpu_encoder_phys_cmd_enable_te(struct dpu_encoder_phys *phys_enc)
 	 * domain (cb12 splash-iova faults during panel prepare, corrupting
 	 * the shared DSI link). PP disable no-ops when its config is clear.
 	 */
-	if (phys_enc->has_intf_te && phys_enc->hw_intf->ops.disable_autorefresh)
+	if (phys_enc->has_intf_te && phys_enc->hw_intf &&
+	    phys_enc->hw_intf->ops.disable_autorefresh)
 		phys_enc->hw_intf->ops.disable_autorefresh(
 				phys_enc->hw_intf,
 				DRMID(phys_enc->parent),
@@ -682,11 +683,23 @@ static void dpu_encoder_phys_cmd_enable_te(struct dpu_encoder_phys *phys_enc)
 static void dpu_encoder_phys_cmd_stop_autorefresh(
 		struct dpu_encoder_phys *phys_enc)
 {
-	/* Same sequence as phys .enable: disable_autorefresh()
-	 * reconnects external TE internally; undo so panel prepare runs
-	 * with PP/INTF autorefresh off and TE disconnected. No-op when
-	 * already clear. */
-	dpu_encoder_phys_cmd_enable_te(phys_enc);
+	/* Clear-only early stop (perf B1): config cleared before any
+	 * drain poll; skipping the wr_ptr poll avoids up to 84 ms x2
+	 * stalls under enc_lock before tearcheck is configured. The
+	 * polling disable in phys .enable/prepare_for_kickoff stays as
+	 * the draining path. No-op when already clear. */
+	if (!phys_enc)
+		return;
+	if (!dpu_encoder_phys_cmd_is_master(phys_enc))
+		return;
+
+	if (phys_enc->has_intf_te && phys_enc->hw_intf &&
+	    phys_enc->hw_intf->ops.clear_autorefresh)
+		phys_enc->hw_intf->ops.clear_autorefresh(phys_enc->hw_intf);
+
+	if (phys_enc->hw_pp && phys_enc->hw_pp->ops.clear_autorefresh)
+		phys_enc->hw_pp->ops.clear_autorefresh(phys_enc->hw_pp);
+
 	_dpu_encoder_phys_cmd_connect_te(phys_enc, false);
 }
 

@@ -5,6 +5,7 @@
 
 #include <linux/clk.h>
 #include <linux/delay.h>
+#include <linux/iopoll.h>
 #include <linux/dma-mapping.h>
 #include <linux/err.h>
 #include <linux/interrupt.h>
@@ -2263,13 +2264,18 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 
 		ret = dsi_cmds2buf_tx(msm_host, &max_pkt_size_msg);
 		if (ret < 2) {
+			if ((ret == -ETIMEDOUT || ret == -EIO) && attempt < 2) {
+				pr_warn("%s: max pkt size tx transient %d attempt=%d cnt=%u pkt=%d rlen=%d, retry\n",
+					__func__, ret, attempt, rdbk_cnt, pkt_size, rlen);
+				usleep_range(5000, 6000);
+				continue;
+			}
 			pr_err("%s: Set max pkt size failed, %d\n",
 				__func__, ret);
-			return -EINVAL;
+			return ret < 0 ? ret : -EINVAL;
 		}
 
-		if ((cfg_hnd->major == MSM_DSI_VER_MAJOR_6G) &&
-			(cfg_hnd->minor >= MSM_DSI_6G_VER_MINOR_V1_1)) {
+		if (rdbk_checked) {
 			/* Clear the RDBK_DATA registers */
 			dsi_write(msm_host, REG_DSI_RDBK_DATA_CTRL,
 					DSI_RDBK_DATA_CTRL_CLR);
@@ -2280,6 +2286,12 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 
 		ret = dsi_cmds2buf_tx(msm_host, msg);
 		if (ret < 0) {
+			if ((ret == -ETIMEDOUT || ret == -EIO) && attempt < 2) {
+				pr_warn("%s: read tx transient %d attempt=%d cnt=%u pkt=%d rlen=%d, retry\n",
+					__func__, ret, attempt, rdbk_cnt, pkt_size, rlen);
+				usleep_range(5000, 6000);
+				continue;
+			}
 			pr_err("%s: Read cmd Tx failed, %d\n", __func__, ret);
 			return ret;
 		} else if (ret < msg->tx_len) {
@@ -2287,20 +2299,28 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 			return -ECOMM;
 		}
 
-		if (rdbk_checked)
-			rdbk_cnt = (dsi_read(msm_host, REG_DSI_RDBK_DATA_CTRL) >> 16) & 0xff;
+		if (rdbk_checked) {
+			/* Poll COUNT briefly: CMD_DMA_DONE can fire on TX
+			 * completion while LP response is still in flight. */
+			u32 v = 0;
+
+			read_poll_timeout(dsi_read, v,
+				((v >> 16) & 0xff) != 0, 500, 10000, false,
+				msm_host, REG_DSI_RDBK_DATA_CTRL);
+			rdbk_cnt = (v >> 16) & 0xff;
+		}
 		if (!rdbk_checked || rdbk_cnt)
 			break;
 		if (attempt < 2) {
-			pr_warn("%s: no RDBK data arrived type=0x%x attempt=%d, retry\n",
-				__func__, msg->type, attempt);
+			pr_warn("%s: no RDBK data arrived type=0x%x attempt=%d cnt=%u pkt=%d rlen=%d, retry\n",
+				__func__, msg->type, attempt, rdbk_cnt, pkt_size, rlen);
 			usleep_range(5000, 6000);
 		}
 		} /* for attempt */
 
 		if (rdbk_checked && !rdbk_cnt) {
-			pr_err("%s: no response data arrived type=0x%x after 3 attempts\n",
-			       __func__, msg->type);
+			pr_err("%s: no response data arrived type=0x%x after 3 attempts cnt=%u pkt=%d rlen=%d\n",
+			       __func__, msg->type, rdbk_cnt, pkt_size, rlen);
 			return -ETIMEDOUT;
 		}
 

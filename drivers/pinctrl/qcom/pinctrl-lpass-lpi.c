@@ -39,6 +39,19 @@ struct lpi_pinctrl {
 	const struct lpi_pinctrl_variant_data *data;
 };
 
+/* Lazy vote: pin ops must never touch unvoted LPASS TLMM MMIO. */
+static int lpi_ensure_clks(struct lpi_pinctrl *pctrl)
+{
+	int ret;
+
+	if (pctrl->clks_on)
+		return 0;
+	ret = clk_bulk_prepare_enable(MAX_LPI_NUM_CLKS, pctrl->clks);
+	if (!ret)
+		pctrl->clks_on = true;
+	return ret;
+}
+
 static int lpi_gpio_read(struct lpi_pinctrl *state, unsigned int pin,
 			 unsigned int addr)
 {
@@ -108,6 +121,11 @@ static int lpi_gpio_set_mux(struct pinctrl_dev *pctldev, unsigned int function,
 {
 	struct lpi_pinctrl *pctrl = pinctrl_dev_get_drvdata(pctldev);
 	const struct lpi_pingroup *g = &pctrl->data->groups[group];
+	int ret;
+
+	ret = lpi_ensure_clks(pctrl);
+	if (ret)
+		return ret;
 	u32 val;
 	int i, pin = g->pin;
 
@@ -163,6 +181,11 @@ static int lpi_config_get(struct pinctrl_dev *pctldev,
 	unsigned int param = pinconf_to_config_param(*config);
 	struct lpi_pinctrl *state = dev_get_drvdata(pctldev->dev);
 	unsigned int arg = 0;
+	int ret;
+
+	ret = lpi_ensure_clks(state);
+	if (ret)
+		return ret;
 	int is_out;
 	int pull;
 	u32 ctl_reg;
@@ -241,6 +264,11 @@ static int lpi_config_set(struct pinctrl_dev *pctldev, unsigned int group,
 {
 	struct lpi_pinctrl *pctrl = dev_get_drvdata(pctldev->dev);
 	unsigned int param, arg, pullup = LPI_GPIO_BIAS_DISABLE, strength = 2;
+	int eret;
+
+	eret = lpi_ensure_clks(pctrl);
+	if (eret)
+		return eret;
 	bool value, output_enabled = false;
 	const struct lpi_pingroup *g;
 	int i, ret;
@@ -354,6 +382,8 @@ static int lpi_gpio_get(struct gpio_chip *chip, unsigned int pin)
 {
 	struct lpi_pinctrl *state = gpiochip_get_data(chip);
 
+	if (lpi_ensure_clks(state))
+		return 0;
 	return lpi_gpio_read(state, pin, LPI_GPIO_VALUE_REG) &
 		LPI_GPIO_VALUE_IN_MASK;
 }
@@ -496,6 +526,17 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 					     "Slew resource not provided\n");
 	}
 
+	/* Fetch (no vote) before registration: defer only here when
+	 * the q6afecc provider is missing; vote stays lazy (below). */
+	pctrl->clks[0].id = "core";
+	pctrl->clks[1].id = "audio";
+	ret = devm_clk_bulk_get_optional(dev, MAX_LPI_NUM_CLKS, pctrl->clks);
+	if (ret == -EPROBE_DEFER)
+		return ret;
+	if (ret)
+		dev_warn(dev, "lpi vote clocks unavailable (%d), lazy vote only\n",
+			 ret);
+
 	/* Register pinctrl/gpiochip BEFORE the APR clock vote (LOS
 	 * pinctrl-lpi.c shape): gating registration on the q6afe vote
 	 * left supplier 62b40000.pinctrl never-ready on device, parking
@@ -534,20 +575,10 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 		goto err_pinctrl;
 	}
 
-	ret = devm_clk_bulk_get_optional(dev, MAX_LPI_NUM_CLKS, pctrl->clks);
-	if (ret) {
-		dev_warn(dev, "lpi vote clocks unavailable (%d), registered anyway\n",
+	ret = lpi_ensure_clks(pctrl);
+	if (ret)
+		dev_warn(dev, "lpi vote clocks not enabled (%d), registered anyway (lazy retry in ops)\n",
 			 ret);
-		return 0;
-	}
-
-	ret = clk_bulk_prepare_enable(MAX_LPI_NUM_CLKS, pctrl->clks);
-	if (ret) {
-		dev_warn(dev, "lpi vote clocks not enabled (%d), registered anyway\n",
-			 ret);
-		return 0;
-	}
-	pctrl->clks_on = true;
 
 	return 0;
 
