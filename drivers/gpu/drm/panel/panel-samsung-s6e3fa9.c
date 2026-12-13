@@ -35,6 +35,8 @@ struct s6e3fa9_panel {
 	struct regulator_bulk_data supplies[2];
 	u16 brightness;
 	bool is_uk01;
+	bool aod;
+	u16 bl_seen;
 };
 
 static inline struct s6e3fa9_panel *to_s6e3fa9_panel(struct drm_panel *panel)
@@ -123,6 +125,135 @@ static int s6e3fa9_panel_on(struct mipi_dsi_device *dsi, bool is_uk01)
 	return dsi_ctx.accum_err;
 }
 
+/*
+ * HLPM (Samsung ALPM/HLPM low-brightness mode; downstream
+ * "panel LPM"). Per-nit BB payloads are the DTSI
+ * lpm_ctrl_hlpm_*_tx_cmds templates (UM06
+ * dsi_panel_S6E3FA9_AMB667UM06_fhd_octa_cmd.dtsi:1169-1172,
+ * UK01 ..._AMS667UK01...dtsi:851-854), indexed by
+ * aod_candela_map_table (both variants: bl 0-39/40-70/71-93/
+ * 94-255 -> 2/10/30/60 nit). The 53 payload is 0x23 (ALPM)
+ * at 2 nit, 0x22 (HLPM) otherwise (lpm_*nit_tx_cmds).
+ * Downstream ss_update_panel_lpm_ctrl_cmd() only patches
+ * these values into the TX_LPM_ON template in memory; the
+ * wire sequence is self-display enter (UM06 only), then the
+ * patched TX_LPM_ON (ss_panel_lpm_ctrl() in
+ * ss_dsi_panel_common.c). One BB packet is sent, not two.
+ */
+static const u8 s6e3fa9_hlpm_bb_um06[][2] = {
+	{0x89, 0x07}, {0x89, 0x07}, {0x59, 0x0c}, {0x09, 0x18},
+};
+
+static const u8 s6e3fa9_hlpm_bb_uk01[][4] = {
+	{0x09, 0x0c, 0x89, 0xd8}, {0x09, 0x0c, 0x89, 0xd8},
+	{0x09, 0x0c, 0x59, 0x84}, {0x09, 0x0c, 0x09, 0x18},
+};
+
+static const u16 s6e3fa9_aod_nit[] = { 2, 10, 30, 60 };
+
+static unsigned int s6e3fa9_aod_idx(unsigned int brightness)
+{
+	if (brightness > 255)
+		brightness = 255;
+	if (brightness <= 39)
+		return 0;
+	if (brightness <= 70)
+		return 1;
+	if (brightness <= 93)
+		return 2;
+	return 3;
+}
+
+/* UM06 self-mask on (0x7a long payload), factored out of .enable. */
+static void
+s6e3fa9_self_mask_on_multi(struct mipi_dsi_multi_context *dsi_ctx)
+{
+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xf0, 0x5a, 0x5a);
+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x7a, 0x23, 0x00, 0x00, 0x00,
+				     0x95, 0x07, 0x9e, 0x09, 0x5f, 0x01, 0x00,
+				     0x07, 0x9e, 0x03, 0x00, 0x08, 0xca, 0x0a,
+				     0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
+				     0x0f, 0xfc, 0x00);
+	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xf0, 0xa5, 0xa5);
+}
+
+static int s6e3fa9_panel_aod_enter(struct s6e3fa9_panel *ctx)
+{
+	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+	unsigned int idx = s6e3fa9_aod_idx(ctx->brightness);
+
+	/* Self-display enter (UM06 only): 75 00 01, mask off 7a 00. */
+	if (!ctx->is_uk01) {
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x75, 0x00, 0x01);
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x7a, 0x00);
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
+	}
+
+	/* TX_LPM_ON with per-nit BB/53. The 124 ms lpm-init-delay
+	 * is downstream's panel-off error path only (aod_delay);
+	 * entry here requires an enabled panel.
+	 */
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
+	if (ctx->is_uk01) {
+		const u8 *bb = s6e3fa9_hlpm_bb_uk01[idx];
+
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbb, bb[0], bb[1],
+					     bb[2], bb[3]);
+	} else {
+		const u8 *bb = s6e3fa9_hlpm_bb_um06[idx];
+
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x02, 0xbb);
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbb, bb[0], bb[1]);
+	}
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x53, idx == 0 ? 0x23 : 0x22);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
+
+	if (dsi_ctx.accum_err)
+		return dsi_ctx.accum_err;
+
+	ctx->aod = true;
+	dev_info(&ctx->dsi->dev, "aod enter variant=%s nit=%u bl=%u\n",
+		 ctx->is_uk01 ? "uk01" : "um06", s6e3fa9_aod_nit[idx],
+		 ctx->brightness);
+	return 0;
+}
+
+static int s6e3fa9_panel_aod_exit(struct s6e3fa9_panel *ctx)
+{
+	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+
+	if (!ctx->aod)
+		return 0;
+
+	/* Self-display exit (UM06 only): 75 00 00 + 85 00, mask on. */
+	if (!ctx->is_uk01) {
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x75, 0x00, 0x00);
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x85, 0x00);
+		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
+		s6e3fa9_self_mask_on_multi(&dsi_ctx);
+	}
+
+	/* TX_LPM_OFF. Brightness restore is the caller's normal
+	 * gamma packet (bl path) or unnecessary (disable path).
+	 */
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x53, 0x20);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
+	mipi_dsi_msleep(&dsi_ctx, 34);
+
+	if (dsi_ctx.accum_err)
+		return dsi_ctx.accum_err;
+
+	ctx->aod = false;
+	dev_info(&ctx->dsi->dev, "aod exit variant=%s\n",
+		 ctx->is_uk01 ? "uk01" : "um06");
+	return 0;
+}
+
 static int s6e3fa9_panel_prepare(struct drm_panel *panel)
 {
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
@@ -155,6 +286,8 @@ static int s6e3fa9_panel_unprepare(struct drm_panel *panel)
 {
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
 
+	ctx->aod = false;
+
 	/* Stock off-reset delay (usleep 1000) before reset-low. */
 	usleep_range(1000, 1100);
 	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
@@ -168,6 +301,10 @@ static int s6e3fa9_panel_disable(struct drm_panel *panel)
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
 	struct mipi_dsi_device *dsi = ctx->dsi;
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = dsi };
+
+	/* Leave HLPM before display-off (warn-only, as below). */
+	if (ctx->aod && s6e3fa9_panel_aod_exit(ctx) < 0)
+		dev_warn(&dsi->dev, "aod exit on disable failed\n");
 
 	/* UM06 off-command-state is dsi_lp_mode; UK01 is dsi_hs_mode. */
 	if (!ctx->is_uk01)
@@ -997,13 +1134,7 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 
 	/* UM06 self-mask (0x7a) before display-on; UK01 never takes it. */
 	if (!ctx->is_uk01) {
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x7a, 0x23, 0x00, 0x00, 0x00,
-					     0x95, 0x07, 0x9e, 0x09, 0x5f, 0x01, 0x00,
-					     0x07, 0x9e, 0x03, 0x00, 0x08, 0xca, 0x0a,
-					     0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
-					     0x0f, 0xfc, 0x00);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
+		s6e3fa9_self_mask_on_multi(&dsi_ctx);
 		if (dsi_ctx.accum_err)
 			return dsi_ctx.accum_err;
 	}
@@ -1191,6 +1322,34 @@ static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
 	if (backlight_is_blank(bl))
 		return 0;
 
+	/*
+	 * HLPM trigger: a brightness write to 0 while enabled enters
+	 * HLPM at the nit mapped from the last normal level
+	 * (ctx->brightness, left unchanged); any nonzero write exits
+	 * HLPM and falls through to the normal gamma packet. The
+	 * bl_seen transition guards the backlight_enable() replays
+	 * in .enable/drm_panel_enable: brightness already 0 across a
+	 * DPMS cycle or resume must not re-enter HLPM.
+	 * ponytail: no in-HLPM brightness adjust (downstream
+	 * TX_LPM_BL); add when a consumer needs nit != mapped level.
+	 */
+	if (brightness == 0 && !ctx->aod && ctx->panel.enabled &&
+	    ctx->bl_seen > 0) {
+		ret = s6e3fa9_panel_aod_enter(ctx);
+		ctx->bl_seen = 0;
+		return ret;
+	}
+	if (ctx->aod && brightness == 0) {
+		ctx->bl_seen = 0;
+		return 0;
+	}
+	if (ctx->aod) {
+		ret = s6e3fa9_panel_aod_exit(ctx);
+		if (ret < 0)
+			return ret;
+	}
+	ctx->bl_seen = brightness;
+
 	if (ctx->is_uk01) {
 		if (brightness > 365)
 			brightness = 365;
@@ -1343,6 +1502,7 @@ static int s6e3fa9_panel_probe(struct mipi_dsi_device *dsi)
 	dev_info(dev, "panel variant is_uk01=%d\n", ctx->is_uk01);
 
 	ctx->brightness = 255;
+	ctx->bl_seen = 255;
 	ctx->panel.backlight = s6e3fa9_panel_create_backlight(ctx);
 	if (IS_ERR(ctx->panel.backlight))
 		return dev_err_probe(dev, PTR_ERR(ctx->panel.backlight),
