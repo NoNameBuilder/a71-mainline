@@ -22,11 +22,8 @@
 	status = "disabled";
 };
 
-/* SE1/SE6 SPI stubs in sm7150.dtsi are incomplete; disable, as uk01. */
+/* SE1 SPI stub in sm7150.dtsi is incomplete; disable, as uk01. */
 &qupv3_se1_spi {
-	status = "disabled";
-};
-&qupv3_se6_spi {
 	status = "disabled";
 };
 

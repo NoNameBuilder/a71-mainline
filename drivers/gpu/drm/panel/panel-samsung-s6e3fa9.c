@@ -966,7 +966,7 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 	 * the duplicate packet is idempotent.
 	 */
 	if (ctx->panel.backlight) {
-		ret = s6e3fa9_panel_bl_update_status(ctx->panel.backlight);
+		ret = backlight_enable(ctx->panel.backlight);
 		if (ret < 0)
 			return ret;
 		dev_info(&ctx->dsi->dev, "panel brightness done\n"); /* hang breadcrumb (FQ) */

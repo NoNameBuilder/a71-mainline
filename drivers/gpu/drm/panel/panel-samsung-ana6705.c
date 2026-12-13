@@ -396,7 +396,7 @@ static int ana6705_panel_enable(struct drm_panel *panel)
 	 * afterwards; the duplicate packet is idempotent.
 	 */
 	if (ctx->panel.backlight) {
-		ret = ana6705_panel_bl_update_status(ctx->panel.backlight);
+		ret = backlight_enable(ctx->panel.backlight);
 		if (ret < 0)
 			return ret;
 	}
