@@ -21,11 +21,6 @@
 	status = "disabled";
 };
 
-/* SE1 SPI stub in sm7150.dtsi is incomplete; disable on UK01. */
-&qupv3_se1_spi {
-	status = "disabled";
-};
-
 &dsi0 {
 	panel@0 {
 		compatible = "samsung,s6e3fa9-ams667uk01";
