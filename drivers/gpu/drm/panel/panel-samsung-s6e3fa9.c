@@ -37,6 +37,8 @@ struct s6e3fa9_panel {
 	bool is_uk01;
 	bool aod;
 	u16 bl_seen;
+	u16 bl_restore;
+	struct delayed_work bl_on_work;
 };
 
 static inline struct s6e3fa9_panel *to_s6e3fa9_panel(struct drm_panel *panel)
@@ -292,6 +294,13 @@ static int s6e3fa9_panel_unprepare(struct drm_panel *panel)
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
 
 	ctx->aod = false;
+	cancel_delayed_work_sync(&ctx->bl_on_work);
+	if (ctx->panel.backlight) {
+		if (ctx->panel.backlight->props.brightness)
+			ctx->bl_restore =
+				ctx->panel.backlight->props.brightness;
+		ctx->panel.backlight->props.brightness = 0;
+	}
 
 	/* Stock off-reset delay (usleep 1000) before reset-low. */
 	usleep_range(1000, 1100);
@@ -1093,6 +1102,23 @@ s6e3fa9_self_mask_img_write_multi(struct mipi_dsi_multi_context *dsi_ctx)
 	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xf0, 0xa5, 0xa5);
 }
 
+static void s6e3fa9_panel_bl_on_work(struct work_struct *work)
+{
+	struct s6e3fa9_panel *ctx = container_of(to_delayed_work(work),
+						 struct s6e3fa9_panel,
+						 bl_on_work);
+
+	/* Skip if disabled (or in AOD/HLPM) meanwhile, or userspace
+	 * already set a level. ctx->brightness is clobbered to 0 by the
+	 * .enable backlight replay, so restore from bl_restore (last
+	 * nonzero level, probe default 255), not the literal 255. */
+	if (!ctx->panel.enabled || ctx->aod || !ctx->panel.backlight ||
+	    backlight_get_brightness(ctx->panel.backlight))
+		return;
+	backlight_device_set_brightness(ctx->panel.backlight,
+					ctx->bl_restore ? ctx->bl_restore : 255);
+}
+
 static int s6e3fa9_panel_enable(struct drm_panel *panel)
 {
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
@@ -1161,6 +1187,10 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 		return ret;
 	}
 	dev_info(&ctx->dsi->dev, "display-on sent\n");
+
+	/* DISPFLASH: first kickoff DMA follows .enable in the same
+	 * commit; light the panel only after it has landed. */
+	mod_delayed_work(system_wq, &ctx->bl_on_work, msecs_to_jiffies(500));
 	return 0;
 }
 
@@ -1417,6 +1447,8 @@ static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
 	}
 
 	ctx->brightness = brightness;
+	if (brightness)
+		ctx->bl_restore = brightness;
 
 	return 0;
 }
@@ -1446,7 +1478,15 @@ s6e3fa9_panel_create_backlight(struct s6e3fa9_panel *ctx)
 	struct device *dev = &dsi->dev;
 	struct backlight_properties props = {
 		.type = BACKLIGHT_RAW,
-		.brightness = 255,
+		/*
+		 * DISPFLASH falsifier: start dark. .enable sends display-on
+		 * (0x29) before the first kickoff DMA, so a 255 default
+		 * lights post-reset GRAM garbage for one frame window.
+		 * bl_on_work raises this to 255 after the first frame.
+		 * ponytail: 500 ms timer, not a pp-done hook; replace with
+		 * a first-frame-done callback if it survives editing.
+		 */
+		.brightness = 0,
 		.max_brightness = ctx->is_uk01 ? 365 : 425,
 	};
 
@@ -1509,7 +1549,9 @@ static int s6e3fa9_panel_probe(struct mipi_dsi_device *dsi)
 	dev_info(dev, "panel variant is_uk01=%d\n", ctx->is_uk01);
 
 	ctx->brightness = 255;
+	ctx->bl_restore = 255;
 	ctx->bl_seen = 255;
+	INIT_DELAYED_WORK(&ctx->bl_on_work, s6e3fa9_panel_bl_on_work);
 	ctx->panel.backlight = s6e3fa9_panel_create_backlight(ctx);
 	if (IS_ERR(ctx->panel.backlight))
 		return dev_err_probe(dev, PTR_ERR(ctx->panel.backlight),
@@ -1532,6 +1574,7 @@ static void s6e3fa9_panel_remove(struct mipi_dsi_device *dsi)
 	struct s6e3fa9_panel *ctx = mipi_dsi_get_drvdata(dsi);
 	int ret;
 
+	cancel_delayed_work_sync(&ctx->bl_on_work);
 	ret = mipi_dsi_detach(dsi);
 	if (ret < 0)
 		dev_err(&dsi->dev, "Failed to detach from DSI host: %d\n", ret);
