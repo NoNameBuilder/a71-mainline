@@ -1919,6 +1919,9 @@
 
 &pm6150_rtc {
 	status = "okay";
+	/* Downstream qpnp-rtc-write=<0> made this RO; mainline needs
+	 * SYSTOHC/timedated persistence (lane_rtc P0). */
+	allow-set-time;
 };
 
 /* Stock: PON resin is the volume-down key (KEY_VOLUMEDOWN). */
