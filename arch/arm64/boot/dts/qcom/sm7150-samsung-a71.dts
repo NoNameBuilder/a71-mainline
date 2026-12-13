@@ -2564,9 +2564,9 @@
 	dmas = <&gpi_dma0 0 1 QCOM_GPI_SPI>,
 	       <&gpi_dma0 1 1 QCOM_GPI_SPI>;
 	dma-names = "tx", "rx";
-	pinctrl-names = "default", "sleep";
-	pinctrl-0 = <&qup_spi1_default>;
-	pinctrl-1 = <&qup_spi1_sleep>;
+	/* pinctrl refs dropped: qup01 pinmux apply hangs on device
+	 * (pstore 3ce15b78 dies inside pinctrl_bind_pins for 884000.spi).
+	 * Bootloader qup01 mux left in place. */
 	status = "okay";
 
 	nxp_pn61: ese@0 {
