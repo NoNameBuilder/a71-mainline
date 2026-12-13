@@ -2570,7 +2570,9 @@
 };
 
 &slim_aud {
-	status = "okay";
+	/* Disabled (LOS parity): WCD9375 is SoundWire here, slim NGD
+	 * has no consumer on A71; bare slim@1 child never binds. */
+	status = "disabled";
 
 	slim@1 {
 		reg = <1>;
@@ -2580,7 +2582,7 @@
 };
 
 &slim_qca {
-	status = "okay";
+	status = "disabled";
 
 	slim@3 {
 		reg = <3>;

@@ -372,6 +372,7 @@ struct q6afe {
 	struct aprv2_ibasic_rsp_result_t result;
 	uint32_t vote_result;
 	bool txn_active;
+	u32 expected_token;
 	wait_queue_head_t wait;
 	struct list_head port_list;
 	spinlock_t port_list_lock;
@@ -1011,7 +1012,8 @@ static int q6afe_callback(struct apr_device *adev, struct apr_resp_pkt *data)
 			 * ponytail: if basic-success-only ever proven on
 			 * device, set vote_result=0 and wake here too.
 			 */
-			if (res->status && afe->txn_active) {
+			if (res->status && afe->txn_active &&
+			    hdr->token == afe->expected_token) {
 				afe->vote_result = 0;
 				afe->result.opcode =
 					AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST;
@@ -1026,6 +1028,11 @@ static int q6afe_callback(struct apr_device *adev, struct apr_resp_pkt *data)
 	}
 		break;
 	case AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST:
+		if (afe->txn_active && hdr->token != afe->expected_token) {
+			dev_warn_ratelimited(afe->dev, "dropping vote reply token %u != expected %u\n",
+					     hdr->token, afe->expected_token);
+			break;
+		}
 		if (!afe->txn_active) {
 			dev_warn_ratelimited(afe->dev, "dropping stale vote reply\n");
 			break;
@@ -1109,6 +1116,7 @@ static int afe_apr_send_pkt(struct q6afe *afe, struct apr_pkt *pkt,
 		port->txn_active = true;
 	else
 		afe->txn_active = true;
+	afe->expected_token = pkt->hdr.token;
 
 	ret = apr_send_pkt(afe->apr, pkt);
 	if (ret < 0) {
@@ -1936,7 +1944,14 @@ int q6afe_unvote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
 	vote_cfg->hw_block_id = hw_block_id;
 	vote_cfg->client_handle = client_handle;
 
-	ret = apr_send_pkt(afe->apr, pkt);
+	/* Serialize with vote transactions: DVOTE is fire-and-forget
+	 * (no reply) but must not interleave with an in-flight vote
+	 * on the shared afe->result/wait state. */
+	ret = afe_lock_timeout(afe, pkt->hdr.opcode);
+	if (!ret) {
+		ret = apr_send_pkt(afe->apr, pkt);
+		up(&afe->lock);
+	}
 	if (ret < 0)
 		dev_err(afe->dev, "AFE failed to unvote (%d): %d\n", hw_block_id, ret);
 
