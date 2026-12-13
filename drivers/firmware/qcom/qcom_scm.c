@@ -2561,7 +2561,7 @@ static int qcom_scm_probe(struct platform_device *pdev)
 	}
 
 	memset(&pool_config, 0, sizeof(pool_config));
-	pool_config.initial_size = 0;
+	pool_config.initial_size = SZ_256K;
 	pool_config.policy = QCOM_TZMEM_POLICY_ON_DEMAND;
 	pool_config.max_size = SZ_256K;
 

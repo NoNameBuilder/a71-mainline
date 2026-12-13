@@ -15,6 +15,7 @@
 #include <linux/kernel.h>
 #include <linux/list.h>
 #include <linux/mm.h>
+#include <linux/overflow.h>
 #include <linux/once.h>
 #include <linux/radix-tree.h>
 #include <linux/slab.h>
@@ -57,7 +58,7 @@ static int qcom_tzmem_init(void)
 	return 0;
 }
 
-static int qcom_tzmem_init_area(struct qcom_tzmem_area *area)
+static int qcom_tzmem_init_area(struct qcom_tzmem_area *area, gfp_t gfp)
 {
 	return 0;
 }
@@ -166,11 +167,18 @@ void qcom_tzmem_shm_bridge_delete(u64 handle)
 }
 EXPORT_SYMBOL_GPL(qcom_tzmem_shm_bridge_delete);
 
-static int qcom_tzmem_init_area(struct qcom_tzmem_area *area)
+static int qcom_tzmem_init_area(struct qcom_tzmem_area *area, gfp_t gfp)
 {
 	int ret;
 
-	u64 *handle __free(kfree) = kzalloc(sizeof(*handle), GFP_KERNEL);
+	if (!qcom_tzmem_using_shm_bridge) {
+		area->priv = NULL;
+		return 0;
+	}
+	if (!gfpflags_allow_blocking(gfp))
+		return -EAGAIN;
+
+	u64 *handle __free(kfree) = kzalloc(sizeof(*handle), gfp);
 	if (!handle)
 		return -ENOMEM;
 
@@ -187,6 +195,8 @@ static void qcom_tzmem_cleanup_area(struct qcom_tzmem_area *area)
 {
 	u64 *handle = area->priv;
 
+	if (!handle)
+		return;
 	qcom_tzmem_shm_bridge_delete(*handle);
 	kfree(handle);
 }
@@ -210,7 +220,7 @@ static int qcom_tzmem_pool_add_memory(struct qcom_tzmem_pool *pool,
 	if (!area->vaddr)
 		return -ENOMEM;
 
-	ret = qcom_tzmem_init_area(area);
+	ret = qcom_tzmem_init_area(area, gfp);
 	if (ret) {
 		dma_free_coherent(qcom_tzmem_dev, area->size,
 				  area->vaddr, area->paddr);
@@ -218,8 +228,9 @@ static int qcom_tzmem_pool_add_memory(struct qcom_tzmem_pool *pool,
 	}
 
 	ret = gen_pool_add_virt(pool->genpool, (unsigned long)area->vaddr,
-				(phys_addr_t)area->paddr, size, -1);
+				(phys_addr_t)area->paddr, area->size, -1);
 	if (ret) {
+		qcom_tzmem_cleanup_area(area);
 		dma_free_coherent(qcom_tzmem_dev, area->size,
 				  area->vaddr, area->paddr);
 		return ret;
@@ -378,21 +389,31 @@ static bool qcom_tzmem_try_grow_pool(struct qcom_tzmem_pool *pool,
 				     size_t requested, gfp_t gfp)
 {
 	size_t current_size = gen_pool_size(pool->genpool);
+	size_t growth = requested;
 
-	if (pool->max_size && (current_size + requested) > pool->max_size)
+	/* Never grow (sleep) from atomic context: callers in atomic
+	 * context must hit the pre-grown pool or fail (perf P1-2). */
+	if (!gfpflags_allow_blocking(gfp) || (gfp & GFP_NOWAIT))
 		return false;
 
 	switch (pool->policy) {
 	case QCOM_TZMEM_POLICY_STATIC:
 		return false;
 	case QCOM_TZMEM_POLICY_MULTIPLIER:
-		requested = current_size * pool->increment;
+		if (!current_size)
+			growth = max(requested, PAGE_SIZE);
+		else if (check_mul_overflow(current_size, pool->increment,
+					     &growth))
+			return false;
 		break;
 	case QCOM_TZMEM_POLICY_ON_DEMAND:
 		break;
 	}
 
-	return !qcom_tzmem_pool_add_memory(pool, requested, gfp);
+	if (pool->max_size && (current_size + growth) > pool->max_size)
+		return false;
+
+	return !qcom_tzmem_pool_add_memory(pool, growth, gfp);
 }
 
 /**
