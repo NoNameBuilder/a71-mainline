@@ -1210,6 +1210,7 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
 	if (rc) {
 		DPU_ERROR("rm init failed: %d\n", rc);
 		goto err_pm_put;
+	}
 
 	/*
 	 * Bootloader may leave pingpong/INTF autorefresh armed fetching
@@ -1237,7 +1238,6 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
 			if (intf && intf->ops.disable_autorefresh)
 				intf->ops.disable_autorefresh(intf, 0, 0);
 		}
-	}
 	}
 
 	dpu_kms->hw_mdp = dpu_hw_mdptop_init(dev,
