@@ -1127,7 +1127,12 @@
 		qcom,smem-state-names = "ipa-clock-enabled-valid",
 					"ipa-clock-enabled";
 
-		status = "disabled";
+		/* Enabled (lane_ipa): IP0 BCM proven present in cmd-db
+		 * (rpmhcc probe ret=0 in d2ec with RPMH_IPA_CLK in its
+		 * sm7150 array; a missing BCM would fail clk-rpmh at
+		 * clk-rpmh.c:969). IPA self-loads ipa_fws from initramfs
+		 * and idles on QMI until rootfs modem-start. */
+		status = "okay";
 	};
 };
 
