@@ -18,6 +18,7 @@
 #include <linux/init.h>
 #include <linux/interconnect.h>
 #include <linux/interrupt.h>
+#include <linux/jiffies.h>
 #include <linux/kstrtox.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -2351,7 +2352,18 @@ int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
 	if (IS_ERR(wq))
 		return PTR_ERR(wq);
 
-	wait_for_completion(wq);
+	/*
+	 * Bound the TZ waitq sleep. LOS/stock SCM has no waitq path
+	 * to copy (synchronous SMC); 10000 ms matches the numeric
+	 * LOS PROXY_TIMEOUT_MS budget, not BOOT_FSM_TIMEOUT (10000 us).
+	 * No reinit_completion(): a wake arriving before this wait
+	 * must stay latched in completion.done, and each successful
+	 * wait already consumes exactly one complete().
+	 */
+	if (!wait_for_completion_timeout(wq, msecs_to_jiffies(10000))) {
+		dev_err(dev, "scm: waitq ctx %u timeout after 10000 ms\n", wq_ctx);
+		return -ETIMEDOUT;
+	}
 
 	return 0;
 }

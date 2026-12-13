@@ -589,6 +589,7 @@ static struct platform_driver mdss_platform_driver = {
 	.remove     = mdss_remove,
 	.driver     = {
 		.name   = "msm-mdss",
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.of_match_table = mdss_dt_match,
 		.pm     = &mdss_pm_ops,
 	},

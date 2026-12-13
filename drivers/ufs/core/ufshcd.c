@@ -53,7 +53,7 @@ enum {
 /* NOP OUT retries waiting for NOP IN response */
 #define NOP_OUT_RETRIES    10
 /* Timeout after 50 msecs if NOP OUT hangs without response */
-#define NOP_OUT_TIMEOUT    50 /* msecs */
+#define NOP_OUT_TIMEOUT    30 /* msecs (LOS) */
 
 /* Query request retries */
 #define QUERY_REQ_RETRIES 3

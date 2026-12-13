@@ -1594,6 +1594,7 @@ static struct mipi_dsi_driver s6e3fa9_panel_driver = {
 	.remove = s6e3fa9_panel_remove,
 	.driver = {
 		.name = "panel-samsung-s6e3fa9",
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.of_match_table = s6e3fa9_panel_of_match,
 	},
 };

@@ -1539,17 +1539,19 @@ static int venus_suspend_1xx(struct venus_core *core)
 	return 0;
 }
 
+static u32 venus_cpu_status(struct venus_hfi_device *hdev)
+{
+	if (IS_IRIS2(hdev->core) || IS_IRIS2_1(hdev->core) || IS_AR50_LITE(hdev->core))
+		return readl(hdev->core->wrapper_tz_base + WRAPPER_TZ_CPU_STATUS_V6);
+	return readl(hdev->core->wrapper_base + WRAPPER_CPU_STATUS);
+}
+
 static bool venus_cpu_and_video_core_idle(struct venus_hfi_device *hdev)
 {
-	void __iomem *wrapper_base = hdev->core->wrapper_base;
-	void __iomem *wrapper_tz_base = hdev->core->wrapper_tz_base;
 	void __iomem *cpu_cs_base = hdev->core->cpu_cs_base;
-	u32 ctrl_status, cpu_status;
+	u32 ctrl_status;
+	u32 cpu_status = venus_cpu_status(hdev);
 
-	if (IS_IRIS2(hdev->core) || IS_IRIS2_1(hdev->core) || IS_AR50_LITE(hdev->core))
-		cpu_status = readl(wrapper_tz_base + WRAPPER_TZ_CPU_STATUS_V6);
-	else
-		cpu_status = readl(wrapper_base + WRAPPER_CPU_STATUS);
 	ctrl_status = readl(cpu_cs_base + CPU_CS_SCIACMDARG0);
 
 	if (cpu_status & WRAPPER_CPU_STATUS_WFI &&
@@ -1615,20 +1617,30 @@ static int venus_suspend_3xx(struct venus_core *core)
 	ret = readx_poll_timeout(venus_cpu_and_video_core_idle, hdev, val, val,
 				 1500, 100 * 1500);
 	if (ret) {
-		dev_err(dev, "wait for cpu and video core idle fail (%d)\n", ret);
-		return ret;
+		/* Not idle yet: skip PC opportunistically (LOS -EAGAIN
+		 * semantics). Error return keeps device RPM_ACTIVE;
+		 * core.c must not cut clocks/GDSC under live FW.
+		 */
+		dev_warn(dev, "skip PC: cpu/video core not idle (%d) cpu_status=%#x ctrl_status=%#x\n",
+			 ret, venus_cpu_status(hdev),
+			 readl(cpu_cs_base + CPU_CS_SCIACMDARG0));
+		return -EAGAIN;
 	}
 
 	ret = venus_prepare_power_collapse(hdev, false);
 	if (ret) {
-		dev_err(dev, "prepare for power collapse fail (%d)\n", ret);
-		return ret;
+		dev_warn(dev, "skip PC: prepare for power collapse fail (%d)\n", ret);
+		return -EAGAIN;
 	}
 
 	ret = readx_poll_timeout(venus_cpu_idle_and_pc_ready, hdev, val, val,
 				 1500, 100 * 1500);
-	if (ret)
-		return ret;
+	if (ret) {
+		dev_warn(dev, "skip PC: PC_READY not set after prep (%d) cpu_status=%#x ctrl_status=%#x\n",
+			 ret, venus_cpu_status(hdev),
+			 readl(cpu_cs_base + CPU_CS_SCIACMDARG0));
+		return -EAGAIN;
+	}
 
 power_off:
 	mutex_lock(&hdev->lock);

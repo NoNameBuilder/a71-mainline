@@ -14,6 +14,7 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/iio/qcom,spmi-vadc.h>
 #include <dt-bindings/input/linux-event-codes.h>
+#include <dt-bindings/media/video-interfaces.h>
 #include <dt-bindings/pwm/pwm.h>
 #include <dt-bindings/leds/common.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
@@ -773,6 +774,16 @@
 		bias-disable;
 	};
 
+	/* Stock nfc_det_gpio (r06 frag@126): ese-det pm6150l gpio1,
+	 * normal input. Previously relied on bootloader mux. */
+	nfc_det_default: nfc-det-default-state {
+		pins = "gpio1";
+		function = "normal";
+		power-source = <0>;
+		input-enable;
+		bias-disable;
+	};
+
 	/* GP1FF draft: stock frag120 GP1 PWM output, pm6150l gpio6
 	 * func1. Same pad as grip_sub_int_default above: mainline
 	 * pinmux is first-probe-wins, no play-time arbitration;
@@ -1351,8 +1362,8 @@
 		};
 
 		pm6150_l19: ldo19 {
-			regulator-min-microvolt = <2944000>;
-			regulator-max-microvolt = <3304000>;
+			regulator-min-microvolt = <2950000>;
+			regulator-max-microvolt = <2960000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
@@ -1442,7 +1453,7 @@
 
 		pm6150l_l9: ldo9 {
 			regulator-min-microvolt = <2950000>;
-			regulator-max-microvolt = <3312000>;
+			regulator-max-microvolt = <3000000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
@@ -1876,7 +1887,7 @@
 		bias-pull-up;
 	};
 
-	cci1_i2c0_default: cci1-i2c0-default-state {
+	cci0_i2c1_default: cci0-i2c1-default-state {
 		pins = "gpio19", "gpio20";
 		function = "cci_i2c";
 		drive-strength = <16>;
@@ -2557,12 +2568,10 @@
 		pinctrl-0 = <&nfc_default>;
 	};
 
-	/* NQ210 population variant @0x28 (lane_nfcvar): A71 units
-	 * carry PN547@0x2b OR NQ210@0x28 per-unit BOM; both nodes
-	 * present in every EUR overlay downstream. nxp-nci i2c
-	 * probe presence-gates (VEN pulse + ACK scan) so the
-	 * absent chip fails clean -ENODEV instead of phantom-bind.
-	 * LEVEL_HIGH per downstream nq-nci.c. */
+	/* NQ210 population variant @0x28: DISABLED (pn547-only, LOS
+	 * EUR config has NFC_NQ unset). Enabled, shares TLMM12/36/65/
+	 * 31/37 with pn547 and always dies -EBUSY at EN get. Re-enable
+	 * only on physically proven NQ210 unit. */
 	nq210: nq210@28 {
 		compatible = "nxp,nq210", "nxp,nxp-nci-i2c";
 		reg = <0x28>;
@@ -2574,6 +2583,7 @@
 		clkreq-gpios = <&tlmm 31 GPIO_ACTIVE_HIGH>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&nfc_default>;
+		status = "disabled";
 	};
 };
 
@@ -2608,6 +2618,8 @@
 		/* TLMM94 pwr-req: stock owned it by the NFCC node. */
 		pwr-req-gpios = <&tlmm 94 GPIO_ACTIVE_HIGH>;
 		ese-det-gpios = <&pm6150l_gpios 1 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&nfc_det_default>;
 	};
 };
 
@@ -3026,33 +3038,25 @@ a71_snd: sound {
 &cam_cci0 {
 	status = "okay";
 	pinctrl-names = "default";
-	pinctrl-0 = <&cci0_i2c0_default>;
+	pinctrl-0 = <&cci0_i2c0_default &cci0_i2c1_default>;
 };
 
-&cam_cci1 {
-	status = "okay";
-	pinctrl-names = "default";
-	pinctrl-0 = <&cci1_i2c0_default>;
-};
-
-/* CAMPORTFIX DRAFT (lane-local, not applied): A71 main + UW + front nodes.
- * (&cam_cci1 is already enabled above by a parallel lane, with its
- * cci1_i2c0 pinctrl state; this draft does not re-enable it.)
- * Sources: CAMFULL draft + clean dtsi sm7150-camera-sensor-a71-r00.dtsi.
- * main/UW reg values are UNKNOWN placeholders (HAL slave_info>>1 absent
- * from every downstream kernel tree); replace before probing. Front
- * reg 0x1a is sourced (vendor slave-addr 0x34>>1, gw1id lane). data-lanes
- * likewise UNKNOWN (HAL-only) and therefore omitted, never guessed.
- * Reset polarity ACTIVE_LOW follows CAMFULL skeleton, TODO verify.
+/* A71 main + UW + front camera sensors on CCI0 (17/18 = i2c0 master0:
+ * rear main; 19/20 = i2c1 master1: rear UW + front). Endpoint values
+ * (bus-type CSI2 DPHY, 4 data lanes <0 1 2 3> encoding laneAssign
+ * 0x3210, no clock-lanes) from HAL setfiles via lane_fresh_camss;
+ * regs 0x2d (GW1) / 0x21 (HI1336) likewise HAL-only (downstream DTS
+ * carries no slave-addr for @0/@2; front 0x1a = vendor 0x34>>1).
+ * Reset polarity GPIO_ACTIVE_LOW follows CAMFULL skeleton, TODO verify.
  */
 &cci0_i2c0 {
 	/* Rear main @0: csiphy0 -> camss port@0. Dual-source slot:
 	 * GW1 ({0x0971, 0xf971} accept-both, gw1id lane) XOR IMX682 (0x0682);
 	 * pick per-unit compatible
 	 * at apply time after the HAL/ID falsifier, never both. */
-	sensor_main: sensor@0 {
+	sensor_main: sensor@2d {
 		compatible = "samsung,s5kgw1";
-		reg = <0x00>; /* UNKNOWN placeholder: HAL slave_addr>>1 */
+		reg = <0x2d>; /* HAL setfile s5kgw1s slave 0x5a>>1 */
 		/* clean dtsi:92-96 supplies, :110-111 gpios, :122-125 MCLK0 24MHz */
 		vio-supply = <&pm6150_l13>;
 		vaf-supply = <&s2mpb03_l7>;
@@ -3067,7 +3071,8 @@ a71_snd: sound {
 		port {
 			sensor_main_ep: endpoint {
 				remote-endpoint = <&camss_port0_ep>;
-				/* data-lanes UNKNOWN (HAL-only) */
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1 2 3>;
 			};
 		};
 	};
@@ -3077,9 +3082,9 @@ a71_snd: sound {
 	/* Rear UW @2: csiphy2 -> camss port@2 (shared with macro
 	 * gc5035 via MIPI_SEL tlmm51; macro node is out of this
 	 * lane's scope, mux driver work remains). */
-	sensor_uw: sensor@0 {
+	sensor_uw: sensor@21 {
 		compatible = "hynix,hi1336";
-		reg = <0x00>; /* UNKNOWN placeholder: HAL slave_addr>>1 */
+		reg = <0x21>; /* HAL setfile hi1336 slave 0x42>>1 */
 		/* clean dtsi:328-329 supplies, :341-344 gpios, :359-362 MCLK2 24MHz */
 		vio-supply = <&pm6150_l13>;
 		vdig-supply = <&s2mpb03_l2>;
@@ -3092,7 +3097,8 @@ a71_snd: sound {
 		port {
 			sensor_uw_ep: endpoint {
 				remote-endpoint = <&camss_port2_ep>;
-				/* data-lanes UNKNOWN (HAL-only) */
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1 2 3>;
 			};
 		};
 	};
@@ -3104,9 +3110,7 @@ a71_snd: sound {
 	 * (8-bit) >> 1 = 0x1a; chip ID 0x0616 (SM7125
 	 * cam_sensor_util.h:43, chip-ID reg UNKNOWN-HAL). Shares
 	 * cci0_i2c1 with rear UW above (vendor cci-master=1 both).
-	 * Pinctrl gap: &cam_cci0 carries cci0_i2c0_default only
-	 * (a71.dts:2815); no cci0_i2c1_default exists in-tree -- add a
-	 * sourced state before probing front (pins UNKNOWN-MAINLINE). */
+	 * Pinctrl: cci0_i2c1_default (gpio19/20) on &cam_cci0, above. */
 	sensor_front: sensor@1a {
 		compatible = "sony,imx616";
 		reg = <0x1a>; /* vendor slave-addr 0x34 >> 1 */
@@ -3123,7 +3127,8 @@ a71_snd: sound {
 		port {
 			sensor_front_ep: endpoint {
 				remote-endpoint = <&camss_port1_ep>;
-				/* data-lanes UNKNOWN (HAL-only) */
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1 2 3>;
 			};
 		};
 	};
@@ -3134,18 +3139,24 @@ a71_snd: sound {
 		port@0 {
 			camss_port0_ep: endpoint {
 				remote-endpoint = <&sensor_main_ep>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1 2 3>;
 			};
 		};
 
 		port@1 {
 			camss_port1_ep: endpoint {
 				remote-endpoint = <&sensor_front_ep>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1 2 3>;
 			};
 		};
 
 		port@2 {
 			camss_port2_ep: endpoint {
 				remote-endpoint = <&sensor_uw_ep>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1 2 3>;
 			};
 		};
 	};

@@ -489,23 +489,6 @@ static void dpu_kms_complete_commit(struct msm_kms *kms, unsigned crtc_mask)
 	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask)
 		dpu_crtc_complete_commit(crtc);
 
-	/*
-	 * First kickoff has completed (wait_flush already ran):
-	 * autorefresh was stopped in prepare_for_kickoff and the new
-	 * frame is fetching from a GEM buffer, so the bootloader
-	 * splash mapping is no longer needed. Stock unmaps at the
-	 * equivalent point (sde_kms_complete_commit). Idempotent.
-	 * Gate on an effectively-active CRTC: a disable/no-kickoff
-	 * first commit never stopped the ABL autorefresh fetch.
-	 */
-	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask) {
-		if (crtc->state &&
-		    drm_atomic_crtc_effectively_active(crtc->state)) {
-			_dpu_kms_splash_unmap(dpu_kms);
-			break;
-		}
-	}
-
 	DPU_ATRACE_END("kms_complete_commit");
 }
 
@@ -1375,12 +1358,13 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
 
 	/*
 	 * Splash scanout is kept valid by the 1:1 SMMU mapping installed
-	 * in _dpu_kms_mmu_init(); autorefresh is stopped at encoder
-	 * enable / prepare_for_kickoff with a valid vdisplay poll, and
-	 * the mapping dropped at first complete_commit. (The early stop
-	 * that used to live here was unreachable at 17bc938ac - inside
-	 * if (rc) after goto - and even brace-fixed in e9d466844 it
-	 * polls with vdisplay=0 and reconnects external TE.)
+	 * in _dpu_kms_mmu_init() and kept mapped until MMU destroy
+	 * (_dpu_kms_mmu_destroy is the sole unmap path); autorefresh
+	 * is stopped at encoder enable / prepare_for_kickoff with a
+	 * valid vdisplay poll. (The early stop that used to live here
+	 * was unreachable at 17bc938ac - inside if (rc) after goto -
+	 * and even brace-fixed in e9d466844 it polls with vdisplay=0
+	 * and reconnects external TE.)
 	 */
 
 	dpu_kms->hw_mdp = dpu_hw_mdptop_init(dev,
@@ -1720,6 +1704,7 @@ static struct platform_driver dpu_driver = {
 	.shutdown = msm_kms_shutdown,
 	.driver = {
 		.name = "msm_dpu",
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.of_match_table = dpu_dt_match,
 		.pm = &dpu_pm_ops,
 	},

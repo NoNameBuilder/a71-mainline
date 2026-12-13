@@ -283,24 +283,41 @@
 		};
 
 		domain_idle_states: domain-idle-states {
-			cluster_sleep_pc: cluster-sleep-0 {
+			/* LOS D1 "l3-wfi": psci-mode 0x1 << cluster shift 4, no
+			 * is-reset/notify-rpm. Domain param = bit30 | aff1<<24 |
+			 * (0x1<<4) | deepest-CPU 0x4 = 0x41000014. LOS never sends
+			 * this exact combo (D1 = default no-op there); wiring below
+			 * is a boot falsifier - drop it on failure. */
+			cluster_sleep_wfi: cluster-sleep-0 {
 				compatible = "domain-idle-state";
+				idle-state-name = "l3-wfi";
+				arm,psci-suspend-param = <0x41000014>;
+				entry-latency-us = <660>;
+				exit-latency-us = <600>;
+				min-residency-us = <1260>;
+			};
+
+			cluster_sleep_pc: cluster-sleep-1 {
+				compatible = "domain-idle-state";
+				idle-state-name = "l3-pc";
 				arm,psci-suspend-param = <0x41000044>;
 				entry-latency-us = <2752>;
 				exit-latency-us = <3048>;
 				min-residency-us = <6118>;
 			};
 
-			cluster_sleep_cx_off: cluster-sleep-1 {
+			cluster_sleep_cx_off: cluster-sleep-2 {
 				compatible = "domain-idle-state";
+				idle-state-name = "cx-off";
 				arm,psci-suspend-param = <0x41002244>;
 				entry-latency-us = <3638>;
 				exit-latency-us = <4562>;
 				min-residency-us = <8467>;
 			};
 
-			cluster_aoss_sleep: cluster-sleep-2 {
+			cluster_aoss_sleep: cluster-sleep-3 {
 				compatible = "domain-idle-state";
+				idle-state-name = "llcc-off";
 				arm,psci-suspend-param = <0x4100c244>;
 				entry-latency-us = <3263>;
 				exit-latency-us = <6562>;
@@ -375,11 +392,12 @@
 
 		cluster_pd: power-domain-cluster {
 			#power-domain-cells = <0>;
-			/* Cluster domain idle states removed (joint
-			 * falsifier, lane_q_cpu F1/F2): OSI CxOff/AOSS
-			 * entry lost broadcast-timer wakeups -> CPU
-			 * hard lockup at 36s. LOS PC-mode aggregates
-			 * wakeup via update_wakeup(); mainline lacks it. */
+			/* Shallow only (LOS D1). Deep D4/Cx/LLCC stay defined but
+			 * unreferenced: OSI CxOff/AOSS lost broadcast wakeups ->
+			 * lockup (lane_q_cpu F1/F2). LOS aggregates wakeup via
+			 * update_wakeup(); mainline lacks it. Drop wiring line
+			 * if 0x41000014 fails to boot. */
+			domain-idle-states = <&cluster_sleep_wfi>;
 		};
 	};
 
@@ -1690,6 +1708,8 @@
 			phys = <&ufs_mem_phy>;
 			phy-names = "ufsphy";
 			lanes-per-direction = <1>;
+			limit-hs-gear = <4>;
+			limit-gear-rate = "rate-b";
 			#reset-cells = <1>;
 			resets = <&gcc GCC_UFS_PHY_BCR>;
 			reset-names = "rst";
@@ -1777,9 +1797,11 @@
 				 <&apps_smmu 0x514 0x0011>;
 		};
 
-		crypto: crypto@1de0000 {
+		crypto: crypto@1dfa000 {
 			compatible = "qcom,sm7150-qce", "qcom,qce";
-			reg = <0 0x01de0000 0 0x20000>;
+			/* LOS/stock: crypto@1de0000/0x20000 + driver offset
+			 * 0x1A000 == ML crypto@1dfa000/0x6000 (folded). */
+			reg = <0 0x01dfa000 0 0x6000>;
 			dmas = <&cryptobam 4>, <&cryptobam 5>;
 			dma-names = "rx", "tx";
 			iommus = <&apps_smmu 0x504 0x0011>,
@@ -2752,6 +2774,11 @@
 			compatible = "arm,armv7-timer-mem";
 			reg = <0x0 0x17c20000 0x0 0x1000>;
 			clock-frequency = <19200000>;
+			/* APSS mmio frame0 = LOS broadcast source. Binding:
+			 * always-on timer never loses context. Mainline
+			 * arm_arch_timer_mmio ignores it (intent only).
+			 * Do NOT add to PPI arm,armv8-timer: clears C3STOP. */
+			always-on;
 
 			frame@17c21000 {
 				frame-number = <0>;

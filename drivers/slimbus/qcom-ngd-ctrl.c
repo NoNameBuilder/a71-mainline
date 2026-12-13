@@ -1376,6 +1376,7 @@ static int qcom_slim_ngd_qmi_new_server(struct qmi_handle *hdl,
 	qmi->svc_info.sq_port = service->port;
 
 	complete(&ctrl->qmi_up);
+	schedule_work(&ctrl->ngd_up_work);
 
 	return 0;
 }
@@ -1452,26 +1453,43 @@ static void qcom_slim_ngd_down(struct qcom_slim_ngd_ctrl *ctrl)
 static void qcom_slim_ngd_up_worker(struct work_struct *work)
 {
 	struct qcom_slim_ngd_ctrl *ctrl;
+	int retries = 0, ret = 0;
 
 	ctrl = container_of(work, struct qcom_slim_ngd_ctrl, ngd_up_work);
 
-	/* Make sure qmi service is up before continuing */
+	/*
+	 * QMI service may appear more than 1s after SSR/PDR up.
+	 * On timeout just return: qmi_new_server() schedules this
+	 * worker again when the service actually arrives.
+	 */
 	if (!wait_for_completion_interruptible_timeout(&ctrl->qmi_up,
-						       msecs_to_jiffies(MSEC_PER_SEC))) {
-		dev_err(ctrl->dev, "QMI wait timeout\n");
+						msecs_to_jiffies(MSEC_PER_SEC))) {
+		dev_info(ctrl->dev, "QMI not up yet, waiting for new-server\n");
 		return;
 	}
 
 	mutex_lock(&ctrl->ssr_lock);
-	/* Duplicate UP notification (SSR + PDR both registered):
-	 * controller already enabled by the first worker invocation.
-	 * Check under ssr_lock, the same lock qmi_exit takes on DOWN. */
+	/* Duplicate UP notification (SSR + PDR + new-server):
+	 * controller already enabled by the first invocation. */
 	if (ctrl->qmi.handle) {
 		mutex_unlock(&ctrl->ssr_lock);
 		return;
 	}
-	qcom_slim_ngd_enable(ctrl, true);
+
+	do {
+		ret = qcom_slim_ngd_enable(ctrl, true);
+		if (!ret)
+			break;
+		if (++retries >= INIT_MX_RETRIES)
+			break;
+		msleep(DEF_RETRY_MS);
+	} while (true);
+
 	mutex_unlock(&ctrl->ssr_lock);
+
+	if (ret)
+		dev_err(ctrl->dev, "ngd up failed after %d retries: %d\n",
+			retries, ret);
 }
 
 static int qcom_slim_ngd_ssr_pdr_notify(struct qcom_slim_ngd_ctrl *ctrl,
@@ -1719,6 +1737,7 @@ static void qcom_slim_ngd_remove(struct platform_device *pdev)
 
 	pm_runtime_dont_use_autosuspend(&pdev->dev);
 	pm_runtime_disable(&pdev->dev);
+	cancel_work_sync(&ctrl->ngd_up_work);
 	qcom_slim_ngd_enable(ctrl, false);
 	qcom_slim_ngd_exit_dma(ctrl);
 	qcom_slim_ngd_qmi_svc_event_deinit(&ctrl->qmi);
