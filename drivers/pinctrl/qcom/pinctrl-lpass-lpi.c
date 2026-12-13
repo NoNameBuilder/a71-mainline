@@ -32,6 +32,7 @@ struct lpi_pinctrl {
 	char __iomem *tlmm_base;
 	char __iomem *slew_base;
 	struct clk_bulk_data clks[MAX_LPI_NUM_CLKS];
+	bool clks_on;
 	/* Protects from concurrent register updates */
 	struct mutex lock;
 	DECLARE_BITMAP(ever_gpio, MAX_NR_GPIO);
@@ -495,19 +496,11 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 					     "Slew resource not provided\n");
 	}
 
-	ret = devm_clk_bulk_get_optional(dev, MAX_LPI_NUM_CLKS, pctrl->clks);
-	if (ret)
-		return ret;
-
-	ret = clk_bulk_prepare_enable(MAX_LPI_NUM_CLKS, pctrl->clks);
-	if (ret == -ETIMEDOUT || ret == -EPROBE_DEFER) {
-		/* DSP vote timeout (AVS not ready yet): retry later. */
-		dev_err(dev, "Can't enable clocks: %d (deferring)\n", ret);
-		return -EPROBE_DEFER;
-	}
-	if (ret)
-		return dev_err_probe(dev, ret, "Can't enable clocks\n");
-
+	/* Register pinctrl/gpiochip BEFORE the APR clock vote (LOS
+	 * pinctrl-lpi.c shape): gating registration on the q6afe vote
+	 * left supplier 62b40000.pinctrl never-ready on device, parking
+	 * the whole audio cluster in deferred probe. Vote is best-effort
+	 * after registration; failure is tolerated. */
 	pctrl->desc.pctlops = &lpi_gpio_pinctrl_ops;
 	pctrl->desc.pmxops = &lpi_gpio_pinmux_ops;
 	pctrl->desc.confops = &lpi_gpio_pinconf_ops;
@@ -541,11 +534,25 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 		goto err_pinctrl;
 	}
 
+	ret = devm_clk_bulk_get_optional(dev, MAX_LPI_NUM_CLKS, pctrl->clks);
+	if (ret) {
+		dev_warn(dev, "lpi vote clocks unavailable (%d), registered anyway\n",
+			 ret);
+		return 0;
+	}
+
+	ret = clk_bulk_prepare_enable(MAX_LPI_NUM_CLKS, pctrl->clks);
+	if (ret) {
+		dev_warn(dev, "lpi vote clocks not enabled (%d), registered anyway\n",
+			 ret);
+		return 0;
+	}
+	pctrl->clks_on = true;
+
 	return 0;
 
 err_pinctrl:
 	mutex_destroy(&pctrl->lock);
-	clk_bulk_disable_unprepare(MAX_LPI_NUM_CLKS, pctrl->clks);
 
 	return ret;
 }
@@ -557,7 +564,8 @@ void lpi_pinctrl_remove(struct platform_device *pdev)
 	int i;
 
 	mutex_destroy(&pctrl->lock);
-	clk_bulk_disable_unprepare(MAX_LPI_NUM_CLKS, pctrl->clks);
+	if (pctrl->clks_on)
+		clk_bulk_disable_unprepare(MAX_LPI_NUM_CLKS, pctrl->clks);
 
 	for (i = 0; i < pctrl->data->npins; i++)
 		pinctrl_generic_remove_group(pctrl->ctrl, i);
