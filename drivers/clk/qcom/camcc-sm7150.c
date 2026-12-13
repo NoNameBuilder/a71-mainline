@@ -587,7 +587,6 @@ static const struct freq_tbl ftbl_camcc_fd_core_clk_src[] = {
 	F(19200000, P_BI_TCXO, 1, 0, 0),
 	F(380000000, P_CAMCC_PLL4_OUT_EVEN, 1, 0, 0),
 	F(384000000, P_CAMCC_PLL2_OUT_EARLY, 2.5, 0, 0),
-	F(400000000, P_CAMCC_PLL0_OUT_MAIN, 3, 0, 0),
 	F(480000000, P_CAMCC_PLL2_OUT_EARLY, 2, 0, 0),
 	F(600000000, P_CAMCC_PLL0_OUT_MAIN, 2, 0, 0),
 	{ }
