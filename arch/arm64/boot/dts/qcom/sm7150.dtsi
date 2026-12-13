@@ -2021,23 +2021,32 @@
 				compatible = "operating-points-v2";
 
 				/*
-				 * Stock GX frequencies per speed bin (fuse values
-				 * 0/128/146/167/172 -> supp bits 0..4 in the a6xx
-				 * sm7150 catalog; bin maxima 825/610/700/800/825).
+				 * Stock GX frequencies per speed bin: sdmmagpie fuses
+				 * 0/128/146/167/172 -> bits 0..4 (bin maxima
+				 * 825/610/700/800/825), union atoll fuses
+				 * 174/169/159/130/107 -> bits 5..9 (tops
+				 * 825/800/750/610/504) per LOS atoll.dtsi.
 				 * Levels follow sc7180 (also Adreno 618).
 				 */
 				opp-825000000 {
 					opp-hz = /bits/ 64 <825000000>;
 					opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L1>;
-					opp-peak-kBps = <6220000>;
-					opp-supported-hw = <0x11>;
+					opp-peak-kBps = <8532000>;
+					opp-supported-hw = <0x31>;
 				};
 
 				opp-800000000 {
 					opp-hz = /bits/ 64 <800000000>;
 					opp-level = <RPMH_REGULATOR_LEVEL_TURBO>;
+					opp-peak-kBps = <8532000>;
+					opp-supported-hw = <0x79>;
+				};
+
+				opp-750000000 {
+					opp-hz = /bits/ 64 <750000000>;
+					opp-level = <RPMH_REGULATOR_LEVEL_NOM_L1>;
 					opp-peak-kBps = <7216000>;
-					opp-supported-hw = <0x19>;
+					opp-supported-hw = <0xf9>;
 				};
 
 				opp-700000000 {
@@ -2045,14 +2054,14 @@
 					opp-level = <RPMH_REGULATOR_LEVEL_TURBO>;
 					/* Stock bin146 top level bus-freq 11 (7216000 kBps). */
 					opp-peak-kBps = <7216000>;
-					opp-supported-hw = <0x1d>;
+					opp-supported-hw = <0xfd>;
 				};
 
 				opp-650000000 {
 					opp-hz = /bits/ 64 <650000000>;
 					opp-level = <RPMH_REGULATOR_LEVEL_NOM_L1>;
-					opp-peak-kBps = <7216000>;
-					opp-supported-hw = <0x1d>;
+					opp-peak-kBps = <6220000>;
+					opp-supported-hw = <0xfd>;
 				};
 
 				opp-610000000 {
@@ -2061,42 +2070,49 @@
 					/* Stock bin128 top level bus-freq 11 (7216000 kBps);
 					 * was interpolated below stock nominal. */
 					opp-peak-kBps = <7216000>;
-					opp-supported-hw = <0x1f>;
+					opp-supported-hw = <0x1ff>;
 				};
 
 				opp-565000000 {
 					opp-hz = /bits/ 64 <565000000>;
 					opp-level = <RPMH_REGULATOR_LEVEL_NOM>;
-					opp-peak-kBps = <4068000>;
-					opp-supported-hw = <0x1f>;
+					opp-peak-kBps = <5412000>;
+					opp-supported-hw = <0x1ff>;
+				};
+
+				opp-504000000 {
+					opp-hz = /bits/ 64 <504000000>;
+					opp-level = <RPMH_REGULATOR_LEVEL_NOM>;
+					opp-peak-kBps = <7216000>;
+					opp-supported-hw = <0x3ff>;
 				};
 
 				opp-430000000 {
 					opp-hz = /bits/ 64 <430000000>;
 					opp-level = <RPMH_REGULATOR_LEVEL_SVS_L1>;
-					opp-peak-kBps = <5412000>;
-					opp-supported-hw = <0x1f>;
+					opp-peak-kBps = <4068000>;
+					opp-supported-hw = <0x3ff>;
 				};
 
 				opp-355000000 {
 					opp-hz = /bits/ 64 <355000000>;
 					opp-level = <RPMH_REGULATOR_LEVEL_SVS>;
 					opp-peak-kBps = <3300000>;
-					opp-supported-hw = <0x1f>;
+					opp-supported-hw = <0x3ff>;
 				};
 
 				opp-267000000 {
 					opp-hz = /bits/ 64 <267000000>;
 					opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
-					opp-peak-kBps = <3072000>;
-					opp-supported-hw = <0x1f>;
+					opp-peak-kBps = <2188000>;
+					opp-supported-hw = <0x3ff>;
 				};
 
 				opp-180000000 {
 					opp-hz = /bits/ 64 <180000000>;
 					opp-level = <RPMH_REGULATOR_LEVEL_MIN_SVS>;
 					opp-peak-kBps = <1804000>;
-					opp-supported-hw = <0x1f>;
+					opp-supported-hw = <0x3ff>;
 				};
 			};
 		};

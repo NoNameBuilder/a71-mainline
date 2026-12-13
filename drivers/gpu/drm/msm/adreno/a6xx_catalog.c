@@ -776,6 +776,13 @@ static const struct adreno_info a6xx_gpus[] = {
 			{ 146, 2 },
 			{ 167, 3 },
 			{ 172, 4 },
+			/* atoll (SM7150 LOS) fuse set, union: bits 5..9,
+			 * tops 825/800/750/610/504 MHz. */
+			{ 174, 5 },
+			{ 169, 6 },
+			{ 159, 7 },
+			{ 130, 8 },
+			{ 107, 9 },
 		),
 	}, {
 		/* Samsung ABL overlays rewrite the root compatible to
@@ -806,6 +813,13 @@ static const struct adreno_info a6xx_gpus[] = {
 			{ 146, 2 },
 			{ 167, 3 },
 			{ 172, 4 },
+			/* atoll (SM7150 LOS) fuse set, union: bits 5..9,
+			 * tops 825/800/750/610/504 MHz. */
+			{ 174, 5 },
+			{ 169, 6 },
+			{ 159, 7 },
+			{ 130, 8 },
+			{ 107, 9 },
 		),
 	}, {
 		.chip_ids = ADRENO_CHIP_IDS(0x06010800),
