@@ -1326,6 +1326,16 @@ out:
 	mutex_unlock(&dpu_enc->enc_lock);
 }
 
+void dpu_encoder_stop_bootloader_autorefresh(struct drm_encoder *drm_enc)
+{
+	struct dpu_encoder_virt *dpu_enc = to_dpu_encoder_virt(drm_enc);
+
+	mutex_lock(&dpu_enc->enc_lock);
+	if (dpu_enc->cur_master && dpu_enc->cur_master->ops.stop_autorefresh)
+		dpu_enc->cur_master->ops.stop_autorefresh(dpu_enc->cur_master);
+	mutex_unlock(&dpu_enc->enc_lock);
+}
+
 static void dpu_encoder_virt_atomic_enable(struct drm_encoder *drm_enc,
 					struct drm_atomic_state *state)
 {

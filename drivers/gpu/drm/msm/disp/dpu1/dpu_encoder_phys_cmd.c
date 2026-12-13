@@ -679,6 +679,17 @@ static void dpu_encoder_phys_cmd_enable_te(struct dpu_encoder_phys *phys_enc)
 				phys_enc->cached_mode.vdisplay);
 }
 
+static void dpu_encoder_phys_cmd_stop_autorefresh(
+		struct dpu_encoder_phys *phys_enc)
+{
+	/* Same sequence as phys .enable: disable_autorefresh()
+	 * reconnects external TE internally; undo so panel prepare runs
+	 * with PP/INTF autorefresh off and TE disconnected. No-op when
+	 * already clear. */
+	dpu_encoder_phys_cmd_enable_te(phys_enc);
+	_dpu_encoder_phys_cmd_connect_te(phys_enc, false);
+}
+
 static int _dpu_encoder_phys_cmd_wait_for_ctl_start(
 		struct dpu_encoder_phys *phys_enc)
 {
@@ -755,6 +766,7 @@ static void dpu_encoder_phys_cmd_init_ops(
 	ops->is_master = dpu_encoder_phys_cmd_is_master;
 	ops->atomic_mode_set = dpu_encoder_phys_cmd_atomic_mode_set;
 	ops->enable = dpu_encoder_phys_cmd_enable;
+	ops->stop_autorefresh = dpu_encoder_phys_cmd_stop_autorefresh;
 	ops->disable = dpu_encoder_phys_cmd_disable;
 	ops->control_vblank_irq = dpu_encoder_phys_cmd_control_vblank_irq;
 	ops->wait_for_commit_done = dpu_encoder_phys_cmd_wait_for_commit_done;

@@ -1247,6 +1247,12 @@ static void dpu_crtc_enable(struct drm_crtc *crtc,
 	if (!old_crtc_state->self_refresh_active) {
 		drm_for_each_encoder_mask(encoder, crtc->dev, crtc->state->encoder_mask)
 			dpu_encoder_assign_crtc(encoder, crtc);
+
+		/* Stop LK PP/INTF autorefresh before bridge pre_enable
+		 * panel prepare reads the panel over DSI (PP contention
+		 * corrupts reads). Late stops in phys enable stay. */
+		drm_for_each_encoder_mask(encoder, crtc->dev, crtc->state->encoder_mask)
+			dpu_encoder_stop_bootloader_autorefresh(encoder);
 	}
 
 	/* Enable/restore vblank irq handling */

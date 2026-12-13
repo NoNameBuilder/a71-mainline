@@ -62,6 +62,8 @@ void dpu_encoder_virt_runtime_resume(struct drm_encoder *encoder);
 
 uint32_t dpu_encoder_get_clones(struct drm_encoder *drm_enc);
 
+void dpu_encoder_stop_bootloader_autorefresh(struct drm_encoder *encoder);
+
 struct drm_encoder *dpu_encoder_init(struct drm_device *dev,
 		int drm_enc_mode,
 		struct msm_display_info *disp_info);

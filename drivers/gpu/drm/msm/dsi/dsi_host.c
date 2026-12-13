@@ -2243,6 +2243,13 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 	buf = msm_host->rx_buf;
 	end = 0;
 	while (!end) {
+		int attempt;
+		u32 rdbk_cnt = 0;
+		bool rdbk_checked;
+
+		rdbk_checked = (cfg_hnd->major == MSM_DSI_VER_MAJOR_6G) &&
+			       (cfg_hnd->minor >= MSM_DSI_6G_VER_MINOR_V1_1);
+		for (attempt = 0; attempt < 3; attempt++) {
 		u8 tx[2] = {pkt_size & 0xff, pkt_size >> 8};
 		struct mipi_dsi_msg max_pkt_size_msg = {
 			.channel = msg->channel,
@@ -2278,6 +2285,23 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 		} else if (ret < msg->tx_len) {
 			pr_err("%s: Read cmd Tx failed, too short: %d\n", __func__, ret);
 			return -ECOMM;
+		}
+
+		if (rdbk_checked)
+			rdbk_cnt = (dsi_read(msm_host, REG_DSI_RDBK_DATA_CTRL) >> 16) & 0xff;
+		if (!rdbk_checked || rdbk_cnt)
+			break;
+		if (attempt < 2) {
+			pr_warn("%s: no RDBK data arrived type=0x%x attempt=%d, retry\n",
+				__func__, msg->type, attempt);
+			usleep_range(5000, 6000);
+		}
+		} /* for attempt */
+
+		if (rdbk_checked && !rdbk_cnt) {
+			pr_err("%s: no response data arrived type=0x%x after 3 attempts\n",
+			       __func__, msg->type);
+			return -ETIMEDOUT;
 		}
 
 		/*
@@ -2346,7 +2370,7 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 		ret = dsi_long_read_resp(buf, msg);
 		break;
 	default:
-		pr_warn("%s:Invalid response cmd\n", __func__);
+		pr_warn("%s:Invalid response cmd 0x%02x\n", __func__, (u8)cmd);
 		ret = 0;
 	}
 
