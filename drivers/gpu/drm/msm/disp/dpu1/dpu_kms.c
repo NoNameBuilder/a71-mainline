@@ -11,9 +11,12 @@
 
 #include <linux/debugfs.h>
 #include <linux/dma-buf.h>
+#include <linux/of_address.h>
 #include <linux/of_irq.h>
 #include <linux/pm_opp.h>
+#include <linux/scatterlist.h>
 
+#include <drm/drm_atomic.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_file.h>
 #include <drm/drm_framebuffer.h>
@@ -59,6 +62,7 @@ module_param(dpu_use_virtual_planes, bool, 0);
 
 static int dpu_kms_hw_init(struct msm_kms *kms);
 static void _dpu_kms_mmu_destroy(struct dpu_kms *dpu_kms);
+static void _dpu_kms_splash_unmap(struct dpu_kms *dpu_kms);
 
 #ifdef CONFIG_DEBUG_FS
 static int _dpu_danger_signal_status(struct seq_file *s,
@@ -485,6 +489,23 @@ static void dpu_kms_complete_commit(struct msm_kms *kms, unsigned crtc_mask)
 
 	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask)
 		dpu_crtc_complete_commit(crtc);
+
+	/*
+	 * First kickoff has completed (wait_flush already ran):
+	 * autorefresh was stopped in prepare_for_kickoff and the new
+	 * frame is fetching from a GEM buffer, so the bootloader
+	 * splash mapping is no longer needed. Stock unmaps at the
+	 * equivalent point (sde_kms_complete_commit). Idempotent.
+	 * Gate on an effectively-active CRTC: a disable/no-kickoff
+	 * first commit never stopped the ABL autorefresh fetch.
+	 */
+	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask) {
+		if (crtc->state &&
+		    drm_atomic_crtc_effectively_active(crtc->state)) {
+			_dpu_kms_splash_unmap(dpu_kms);
+			break;
+		}
+	}
 
 	DPU_ATRACE_END("kms_complete_commit");
 }
@@ -1093,12 +1114,145 @@ static const struct msm_kms_funcs kms_funcs = {
 #endif
 };
 
+/* sm7150 ABL cont-splash region (cont_splash_mem, sm7150.dtsi). */
+#define DPU_SPLASH_PHYS	0x9c000000ULL
+
+static void _dpu_kms_splash_unmap(struct dpu_kms *dpu_kms)
+{
+	struct msm_mmu *mmu;
+
+	if (!dpu_kms->splash_mapped || !dpu_kms->base.vm)
+		return;
+
+	mmu = to_msm_vm(dpu_kms->base.vm)->mmu;
+	mmu->funcs->unmap(mmu, dpu_kms->splash_base, dpu_kms->splash_size);
+	dev_info(dpu_kms->dev->dev,
+		 "dispmap: splash unmapped iova=0x%llx size=0x%zx\n",
+		 (unsigned long long)dpu_kms->splash_base,
+		 dpu_kms->splash_size);
+	dpu_kms->splash_mapped = false;
+}
+
+/*
+ * 1:1-map the bootloader splash region into the MDP SMMU domain.
+ *
+ * Stock (UN1CA sde_kms.c _sde_kms_map_all_splash_regions) maps the
+ * ABL framebuffer base->base at MMU init and keeps the bootloader
+ * scan valid until first kickoff completes. Mainline has no
+ * one_to_one_map in msm_mmu_funcs; the display MMU (MSM_MMU_IOMMU)
+ * map op takes an sg_table, so describe the physically contiguous
+ * reserved region with one sg entry and let msm_iommu_map() ->
+ * iommu_map_sgtable() build the 1:1 mapping. Reserve the iova in
+ * the managed VM's drm_mm first so no GEM buffer can collide.
+ *
+ * Failure is non-fatal (feature absent / unusable): probe
+ * continues, matching stock splash-parse failure handling, but
+ * logs loudly - without the mapping the ABL autorefresh fetch
+ * faults on cb12 throughout panel prepare.
+ */
+static int _dpu_kms_splash_map(struct dpu_kms *dpu_kms)
+{
+	struct device_node *parent, *child = NULL;
+	struct resource res = {};
+	struct msm_gem_vm *vm;
+	struct msm_mmu *mmu;
+	struct scatterlist sg;
+	struct sg_table sgt = {};
+	phys_addr_t base;
+	size_t size;
+	bool found = false;
+	int ret;
+
+	if (!dpu_kms->base.vm)
+		return -ENODEV;
+
+	vm = to_msm_vm(dpu_kms->base.vm);
+	mmu = vm->mmu;
+	if (!mmu || !mmu->funcs->map || !mmu->funcs->unmap)
+		return -ENODEV;
+	/* Direct map op bypasses pagetable prealloc; display VM is
+	 * MSM_MMU_IOMMU today, refuse anything else. */
+	if (mmu->type != MSM_MMU_IOMMU)
+		return -ENODEV;
+
+	parent = of_find_node_by_path("/reserved-memory");
+	if (!parent) {
+		dev_info(dpu_kms->dev->dev,
+			 "dispmap: no reserved-memory, no splash map\n");
+		return 0;
+	}
+
+	for_each_child_of_node(parent, child) {
+		if (!of_address_to_resource(child, 0, &res) &&
+		    res.start == DPU_SPLASH_PHYS) {
+			found = true;
+			break;
+		}
+		memset(&res, 0, sizeof(res));
+	}
+	if (child)
+		of_node_put(child);
+	of_node_put(parent);
+
+	if (!found) {
+		dev_info(dpu_kms->dev->dev,
+			 "dispmap: no splash region at 0x%llx, skipping\n",
+			 (unsigned long long)DPU_SPLASH_PHYS);
+		return 0;
+	}
+
+	base = ALIGN_DOWN(res.start, PAGE_SIZE);
+	size = ALIGN_UP(res.end + 1, PAGE_SIZE) - base;
+
+	dpu_kms->splash_node.start = base;
+	dpu_kms->splash_node.size = size;
+	ret = drm_mm_reserve_node(&vm->mm, &dpu_kms->splash_node);
+	if (ret) {
+		dev_err(dpu_kms->dev->dev,
+			"dispmap: splash iova reserve failed ret=%d\n", ret);
+		return ret;
+	}
+	dpu_kms->splash_node_reserved = true;
+
+	sg_init_table(&sg, 1);
+	sg_set_page(&sg, pfn_to_page(PFN_DOWN(base)), (unsigned int)size,
+		    (unsigned int)(base & ~PAGE_MASK));
+	sgt.sgl = &sg;
+	sgt.nents = 1;
+	sgt.orig_nents = 1;
+
+	ret = mmu->funcs->map(mmu, base, &sgt, 0, size,
+			      IOMMU_READ | IOMMU_NOEXEC);
+	if (ret) {
+		dev_err(dpu_kms->dev->dev,
+			"dispmap: splash map failed ret=%d\n", ret);
+		drm_mm_remove_node(&dpu_kms->splash_node);
+		dpu_kms->splash_node_reserved = false;
+		return ret;
+	}
+
+	dpu_kms->splash_base = base;
+	dpu_kms->splash_size = size;
+	dpu_kms->splash_mapped = true;
+	dev_info(dpu_kms->dev->dev,
+		 "dispmap: splash mapped iova=0x%llx phys=0x%llx size=0x%zx prot=READ|NOEXEC\n",
+		 (unsigned long long)base, (unsigned long long)base, size);
+
+	return 0;
+}
+
 static void _dpu_kms_mmu_destroy(struct dpu_kms *dpu_kms)
 {
 	struct msm_mmu *mmu;
 
 	if (!dpu_kms->base.vm)
 		return;
+
+	_dpu_kms_splash_unmap(dpu_kms);
+	if (dpu_kms->splash_node_reserved) {
+		drm_mm_remove_node(&dpu_kms->splash_node);
+		dpu_kms->splash_node_reserved = false;
+	}
 
 	mmu = to_msm_vm(dpu_kms->base.vm)->mmu;
 
@@ -1111,12 +1265,20 @@ static void _dpu_kms_mmu_destroy(struct dpu_kms *dpu_kms)
 static int _dpu_kms_mmu_init(struct dpu_kms *dpu_kms)
 {
 	struct drm_gpuvm *vm;
+	int ret;
 
 	vm = msm_kms_init_vm(dpu_kms->dev, dpu_kms->dev->dev->parent);
 	if (IS_ERR(vm))
 		return PTR_ERR(vm);
 
 	dpu_kms->base.vm = vm;
+
+	/* Map splash before any panel/encoder activity (see helper). */
+	ret = _dpu_kms_splash_map(dpu_kms);
+	if (ret)
+		dev_err(dpu_kms->dev->dev,
+			"dispmap: splash map unavailable ret=%d, continuing\n",
+			ret);
 
 	return 0;
 }
@@ -1213,32 +1375,14 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
 	}
 
 	/*
-	 * Bootloader may leave pingpong/INTF autorefresh armed fetching
-	 * its splash framebuffer (0x9c000000), which is not mapped in the
-	 * kernel MDP SMMU domain: cb12 faults on splash iova throughout
-	 * panel prepare/on, before encoder enable can stop the fetch.
-	 * Stop autorefresh now, while MDP clocks are on. Ops no-op when
-	 * the config register is clear.
+	 * Splash scanout is kept valid by the 1:1 SMMU mapping installed
+	 * in _dpu_kms_mmu_init(); autorefresh is stopped at encoder
+	 * enable / prepare_for_kickoff with a valid vdisplay poll, and
+	 * the mapping dropped at first complete_commit. (The early stop
+	 * that used to live here was unreachable at 17bc938ac - inside
+	 * if (rc) after goto - and even brace-fixed in e9d466844 it
+	 * polls with vdisplay=0 and reconnects external TE.)
 	 */
-	{
-		int j;
-
-		for (j = 0; j < ARRAY_SIZE(dpu_kms->rm.pingpong_blks); j++) {
-			struct dpu_hw_pingpong *pp;
-
-			if (!dpu_kms->rm.pingpong_blks[j])
-				continue;
-			pp = to_dpu_hw_pingpong(dpu_kms->rm.pingpong_blks[j]);
-			if (pp->ops.disable_autorefresh)
-				pp->ops.disable_autorefresh(pp, 0, 0);
-		}
-		for (j = 0; j < ARRAY_SIZE(dpu_kms->rm.hw_intf); j++) {
-			struct dpu_hw_intf *intf = dpu_kms->rm.hw_intf[j];
-
-			if (intf && intf->ops.disable_autorefresh)
-				intf->ops.disable_autorefresh(intf, 0, 0);
-		}
-	}
 
 	dpu_kms->hw_mdp = dpu_hw_mdptop_init(dev,
 					     dpu_kms->catalog->mdp,

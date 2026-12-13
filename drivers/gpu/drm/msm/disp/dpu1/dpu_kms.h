@@ -101,6 +101,20 @@ struct dpu_kms {
 	atomic_t bandwidth_ref;
 	struct icc_path *path[2];
 	u32 num_paths;
+
+	/*
+	 * Bootloader splash framebuffer, 1:1-mapped into the MDP SMMU
+	 * domain at MMU init (stock behaviour) so the ABL-programmed
+	 * scanout stays valid until the first kickoff completes.
+	 * Unmapped in dpu_kms_complete_commit(); the iova reservation
+	 * in the managed VM is kept until _dpu_kms_mmu_destroy() so
+	 * the allocator can never hand the range to a GEM buffer.
+	 */
+	phys_addr_t splash_base;
+	size_t splash_size;
+	bool splash_mapped;
+	struct drm_mm_node splash_node;
+	bool splash_node_reserved;
 };
 
 struct vsync_info {
