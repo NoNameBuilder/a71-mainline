@@ -4,10 +4,14 @@
  * Copyright (c) 2019, 2020, Linaro Ltd.
  */
 
+#include <linux/delay.h>
 #include <linux/debugfs.h>
 #include <linux/err.h>
+#include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/io.h>
+#include <linux/list.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/nvmem-consumer.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -19,6 +23,7 @@
 #include <linux/slab.h>
 #include <linux/suspend.h>
 #include <linux/thermal.h>
+#include <linux/workqueue.h>
 #include "../thermal_hwmon.h"
 #include "tsens.h"
 
@@ -54,6 +59,15 @@ struct tsens_irq_data {
 	u32 crit_irq_mask;
 	u32 crit_irq_clear;
 };
+
+/* All probed tsens_priv instances; SCM reinit must redo hw init on
+ * every controller (LOS tsens_device_list in msm-tsens.c).
+ */
+static LIST_HEAD(tsens_priv_list);
+/* Serialises SCM reinit across controllers (LOS in_tsens_reinit atomic,
+ * tsens2xxx.c). Taken with mutex_trylock() from get_temp paths.
+ */
+static DEFINE_MUTEX(tsens_reinit_mutex);
 
 char *qfprom_read(struct device *dev, const char *cname)
 {
@@ -809,11 +823,176 @@ static void tsens_disable_irq(struct tsens_priv *priv)
 	regmap_field_write(priv->rf[INT_EN], 0);
 }
 
+#define TSENS_TRDY_RECOVERY_LOOP_COUNT	5
+#define TSENS_REINIT_WRITE_MAX		100
+#define TSENS_REINIT_SCM_MAX		3
+
+static void tsens_therm_fwk_notify(struct work_struct *work)
+{
+	struct tsens_priv *priv = container_of(work, struct tsens_priv,
+					       therm_fwk_notify_work);
+	int i;
+
+	for (i = 0; i < priv->num_sensors; i++) {
+		if (!priv->sensor[i].tzd)
+			continue;
+		thermal_zone_device_update(priv->sensor[i].tzd,
+					   THERMAL_EVENT_UNSPECIFIED);
+	}
+}
+
+/* Mainline equivalent of LOS __tsens2xxx_hw_init() (tsens2xxx.c:85-141),
+ * restricted to v2 register semantics. init_common() cannot be re-run
+ * here: it re-maps MMIO and re-allocates every regmap field.
+ */
+static int tsens_hw_reinit(struct tsens_priv *priv)
+{
+	u32 enabled;
+	int ret, i;
+
+	if (tsens_version(priv) != VER_2_X)
+		return 0;
+
+	ret = regmap_field_read(priv->rf[TSENS_EN], &enabled);
+	if (ret)
+		return ret;
+	if (!enabled)
+		return -ENODEV;
+
+	if (priv->feat->has_watchdog) {
+		regmap_field_write(priv->rf[WDOG_BARK_MASK], 0);
+		regmap_field_write(priv->rf[CC_MON_MASK], 1);
+	}
+
+	for (i = 0; i < priv->feat->max_sensors; i++) {
+		regmap_field_write(priv->rf[LOW_INT_MASK_0 + i], 1);
+		regmap_field_write(priv->rf[UP_INT_MASK_0 + i], 1);
+	}
+
+	return tsens_enable_irq(priv);
+}
+
+/* Caller must hold tsens_reinit_mutex. Mainline-shaped port of the SCM
+ * recovery loop in LOS tsens2xxx_get_temp() (tsens2xxx.c:186-284),
+ * with BUG() replaced by error returns.
+ */
+static int tsens_reinit_controller(struct tsens_priv *priv)
+{
+	struct tsens_priv *itr;
+	int ret = 0, scm_cnt = 0, reg_write_cnt;
+	u32 code;
+
+	for (;;) {
+		/* SCM call only once a register write is reflected in the
+		 * controller (LOS: write BIT(2) to INT_EN, read it back).
+		 */
+		for (reg_write_cnt = 0; ; reg_write_cnt++) {
+			if (reg_write_cnt >= TSENS_REINIT_WRITE_MAX) {
+				dev_err(priv->dev, "%s: TSENS write not reflected, cnt:%d\n",
+					__func__, reg_write_cnt);
+				return -ETIMEDOUT;
+			}
+			ret = regmap_write(priv->tm_map,
+					   priv->fields[INT_EN].reg, BIT(2));
+			if (ret)
+				return ret;
+			ret = regmap_read(priv->tm_map, priv->fields[INT_EN].reg,
+					  &code);
+			if (ret)
+				return ret;
+			if (code & BIT(2))
+				break;
+			udelay(2000);
+		}
+
+		ret = qcom_scm_tsens_reinit();
+		if (ret) {
+			dev_err(priv->dev, "%s: SCM TSENS reinit failed: %d\n",
+				__func__, ret);
+			return ret;
+		}
+		scm_cnt++;
+
+		ret = 0;
+		list_for_each_entry(itr, &tsens_priv_list, list) {
+			ret = tsens_hw_reinit(itr);
+			if (ret) {
+				dev_err(priv->dev, "%s: TSENS hw reinit failed: %d\n",
+					__func__, ret);
+				break;
+			}
+		}
+		if (!ret)
+			break;
+		if (scm_cnt >= TSENS_REINIT_SCM_MAX) {
+			dev_err(priv->dev, "%s: TSENS not up after %d SCM calls\n",
+				__func__, scm_cnt);
+			return -ETIMEDOUT;
+		}
+		udelay(2000);
+	}
+
+	priv->tsens_reinit_cnt++;
+	list_for_each_entry(itr, &tsens_priv_list, list)
+		schedule_work(&itr->therm_fwk_notify_work);
+
+	return 0;
+}
+
+/* TRDY first-round gate from LOS tsens2xxx_get_temp() (tsens2xxx.c:158-179).
+ * Returns 0 when the first round completed, -EAGAIN when a reinit was
+ * performed or is in progress on another instance (next poll re-reads),
+ * or a negative errno on failure. No-op unless tsens-reinit-wa is set.
+ */
+static int tsens_check_first_round(struct tsens_priv *priv)
+{
+	u32 trdy;
+	int ret, count = 0;
+
+	if (!priv->tsens_reinit_wa || tsens_version(priv) != VER_2_X)
+		return 0;
+
+	ret = regmap_field_read(priv->rf[TRDY_FIRST_ROUND], &trdy);
+	if (ret)
+		return ret;
+	if (trdy)
+		return 0;
+
+	if (!mutex_trylock(&tsens_reinit_mutex))
+		return -EAGAIN;
+
+	ret = regmap_field_read(priv->rf[TRDY_FIRST_ROUND], &trdy);
+	if (!ret && !trdy) {
+		do {
+			udelay(500);
+			ret = regmap_field_read(priv->rf[TRDY_FIRST_ROUND], &trdy);
+			if (ret)
+				break;
+		} while (!trdy && ++count < TSENS_TRDY_RECOVERY_LOOP_COUNT);
+
+		if (!ret && !trdy) {
+			dev_err(priv->dev, "%s: first round not complete, reinitialising TSENS\n",
+				__func__);
+			ret = tsens_reinit_controller(priv);
+			if (!ret)
+				ret = -EAGAIN;
+		}
+	}
+
+	mutex_unlock(&tsens_reinit_mutex);
+	return ret;
+}
+
 int get_temp_tsens_valid(const struct tsens_sensor *s, int *temp)
 {
+	struct tsens_priv *priv = s->priv;
 	int hw_id = s->hw_id;
 	u32 temp_idx = LAST_TEMP_0 + hw_id;
 	int ret;
+
+	ret = tsens_check_first_round(priv);
+	if (ret)
+		return ret;
 
 	ret = tsens_read_temp(s, temp_idx, temp);
 	if (!ret)
@@ -1054,6 +1233,15 @@ int __init init_common(struct tsens_priv *priv)
 	if (IS_ERR(priv->rf[TRDY])) {
 		ret = PTR_ERR(priv->rf[TRDY]);
 		goto err_put_device;
+	}
+
+	if (tsens_version(priv) == VER_2_X) {
+		priv->rf[TRDY_FIRST_ROUND] =
+			devm_regmap_field_alloc(dev, priv->tm_map, priv->fields[TRDY_FIRST_ROUND]);
+		if (IS_ERR(priv->rf[TRDY_FIRST_ROUND])) {
+			ret = PTR_ERR(priv->rf[TRDY_FIRST_ROUND]);
+			goto err_put_device;
+		}
 	}
 
 	/* This loop might need changes if enum regfield_ids is reordered */
@@ -1383,6 +1571,12 @@ static int tsens_probe(struct platform_device *pdev)
 	}
 	priv->feat = data->feat;
 	priv->fields = data->fields;
+	priv->tsens_reinit_wa = of_property_read_bool(np, "tsens-reinit-wa");
+	if (priv->tsens_reinit_wa && !qcom_scm_is_available()) {
+		dev_warn(dev, "SCM unavailable, disabling tsens-reinit-wa\n");
+		priv->tsens_reinit_wa = false;
+	}
+	INIT_LIST_HEAD(&priv->list);
 
 	platform_set_drvdata(pdev, priv);
 
@@ -1403,8 +1597,11 @@ static int tsens_probe(struct platform_device *pdev)
 	}
 
 	ret = tsens_register(priv);
-	if (!ret)
+	if (!ret) {
+		INIT_WORK(&priv->therm_fwk_notify_work, tsens_therm_fwk_notify);
+		list_add_tail(&priv->list, &tsens_priv_list);
 		tsens_debug_init(pdev);
+	}
 
 	return ret;
 }
@@ -1413,6 +1610,8 @@ static void tsens_remove(struct platform_device *pdev)
 {
 	struct tsens_priv *priv = platform_get_drvdata(pdev);
 
+	list_del(&priv->list);
+	cancel_work_sync(&priv->therm_fwk_notify_work);
 	debugfs_remove_recursive(priv->debug_root);
 	tsens_disable_irq(priv);
 	if (priv->ops->disable)

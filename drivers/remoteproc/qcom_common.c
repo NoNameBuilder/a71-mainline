@@ -155,11 +155,18 @@ void qcom_minidump(struct rproc *rproc, unsigned int minidump_id,
 		size_t size))
 {
 	int ret;
+	size_t toc_size;
 	struct minidump_subsystem *subsystem;
 	struct minidump_global_toc *toc;
 
+	if (minidump_id >= MAX_NUM_OF_SS)
+		return rproc_coredump(rproc);
+
 	/* Get Global minidump ToC*/
-	toc = qcom_smem_get(QCOM_SMEM_HOST_ANY, SBL_MINIDUMP_SMEM_ID, NULL);
+	toc = qcom_smem_get(QCOM_SMEM_HOST_ANY, SBL_MINIDUMP_SMEM_ID, &toc_size);
+	if (toc_size < offsetof(struct minidump_global_toc, subsystems) +
+		     (minidump_id + 1) * sizeof(struct minidump_subsystem))
+		return rproc_coredump(rproc);
 
 	/* check if global table pointer exists and init is set */
 	if (IS_ERR(toc) || !toc->status) {

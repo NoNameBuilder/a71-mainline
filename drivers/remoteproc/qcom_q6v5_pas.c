@@ -399,17 +399,25 @@ static int qcom_pas_stop(struct rproc *rproc)
 		dev_err(pas->dev, "failed to shutdown: %d\n", ret);
 
 	if (pas->dtb_pas_id) {
-		ret = qcom_scm_pas_shutdown(pas->dtb_pas_id);
-		if (ret)
-			dev_err(pas->dev, "failed to shutdown dtb: %d\n", ret);
+		int ret2 = qcom_scm_pas_shutdown(pas->dtb_pas_id);
+
+		if (ret2) {
+			dev_err(pas->dev, "failed to shutdown dtb: %d\n", ret2);
+			if (!ret)
+				ret = ret2;
+		}
 	}
 
 	handover = qcom_q6v5_unprepare(&pas->q6v5);
 	if (handover)
 		qcom_pas_handover(&pas->q6v5);
 
-	if (pas->smem_host_id)
-		ret = qcom_smem_bust_hwspin_lock_by_host(pas->smem_host_id);
+	if (pas->smem_host_id) {
+		int ret2 = qcom_smem_bust_hwspin_lock_by_host(pas->smem_host_id);
+
+		if (ret2 && !ret)
+			ret = ret2;
+	}
 
 	return ret;
 }

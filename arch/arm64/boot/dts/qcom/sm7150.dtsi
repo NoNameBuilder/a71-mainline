@@ -1336,6 +1336,21 @@
 			#hwlock-cells = <1>;
 		};
 
+		sram@146aa000 {
+			compatible = "syscon", "simple-mfd";
+			reg = <0 0x146aa000 0 0x1000>;
+
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			ranges = <0 0 0x146aa000 0x1000>;
+
+			pil-reloc@94c {
+				compatible = "qcom,pil-reloc-info";
+				reg = <0x94c 0xc8>;
+			};
+		};
+
 		/* Stock restart@pshold (TCSR boot-misc-detect reg omitted: mainline binding allows only the PSHold window). */
 		pshold: restart@c264000 {
 			compatible = "qcom,pshold";
@@ -2933,6 +2948,7 @@
 			interrupts = <GIC_SPI 506 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 508 IRQ_TYPE_LEVEL_HIGH>;
 			interrupt-names = "uplow", "critical";
+			tsens-reinit-wa;
 			#thermal-sensor-cells = <1>;
 		};
 
@@ -2944,6 +2960,7 @@
 			interrupts = <GIC_SPI 507 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 509 IRQ_TYPE_LEVEL_HIGH>;
 			interrupt-names = "uplow", "critical";
+			tsens-reinit-wa;
 			#thermal-sensor-cells = <1>;
 		};
 
