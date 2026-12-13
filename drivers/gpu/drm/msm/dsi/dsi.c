@@ -212,7 +212,6 @@ static struct platform_driver dsi_driver = {
 	.remove = dsi_dev_remove,
 	.driver = {
 		.name = "msm_dsi",
-		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.of_match_table = dt_match,
 		.pm = &dsi_pm_ops,
 	},

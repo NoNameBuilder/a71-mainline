@@ -719,7 +719,6 @@ static struct platform_driver dsi_phy_platform_driver = {
 	.probe      = dsi_phy_driver_probe,
 	.driver     = {
 		.name   = "msm_dsi_phy",
-		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.of_match_table = dsi_phy_dt_match,
 		.pm = &dsi_phy_pm_ops,
 	},

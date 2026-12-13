@@ -1704,7 +1704,6 @@ static struct platform_driver dpu_driver = {
 	.shutdown = msm_kms_shutdown,
 	.driver = {
 		.name = "msm_dpu",
-		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.of_match_table = dpu_dt_match,
 		.pm = &dpu_pm_ops,
 	},
