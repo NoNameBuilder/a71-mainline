@@ -120,6 +120,14 @@ static struct qrtr_node *node_get(unsigned int node_id)
 	return node;
 }
 
+/* Existing-node lookup only: never allocates, never counts toward
+ * QRTR_NS_MAX_NODES. Use on every delete/teardown path so forged ids
+ * cannot exhaust the 512-node cap. */
+static struct qrtr_node *node_lookup_existing(unsigned int node_id)
+{
+	return xa_load(&nodes, node_id);
+}
+
 static int server_match(const struct qrtr_server *srv,
 			const struct qrtr_server_filter *f)
 {
@@ -219,6 +227,22 @@ static void lookup_notify(struct sockaddr_qrtr *to, struct qrtr_server *srv,
 		pr_err("failed to send lookup notification\n");
 }
 
+static void lookup_notify_del(struct qrtr_server *srv)
+{
+	struct qrtr_lookup *lookup;
+	struct list_head *li;
+
+	list_for_each(li, &qrtr_ns.lookups) {
+		lookup = container_of(li, struct qrtr_lookup, li);
+		if (lookup->service && lookup->service != srv->service)
+			continue;
+		if (lookup->instance && lookup->instance != srv->instance)
+			continue;
+
+		lookup_notify(&lookup->sq, srv, false);
+	}
+}
+
 static int announce_servers(struct sockaddr_qrtr *sq)
 {
 	struct qrtr_server *srv;
@@ -226,7 +250,7 @@ static int announce_servers(struct sockaddr_qrtr *sq)
 	unsigned long index;
 	int ret;
 
-	node = node_get(qrtr_ns.local_node);
+	node = node_lookup_existing(qrtr_ns.local_node);
 	if (!node)
 		return 0;
 
@@ -237,8 +261,9 @@ static int announce_servers(struct sockaddr_qrtr *sq)
 			if (ret == -ENODEV)
 				continue;
 
-			pr_err("failed to announce new service\n");
-			return ret;
+			pr_err_ratelimited("qrtr_ns: failed to announce svc %u:%u ret=%d\n",
+					   srv->service, srv->instance, ret);
+			continue;
 		}
 	}
 	return 0;
@@ -284,6 +309,14 @@ static struct qrtr_server *server_add(unsigned int service,
 			       srv->service, srv->instance, xa_err(old));
 			goto err;
 		} else {
+			/* Replacing an incumbent with a different service:
+			 * tell lookups the old one is gone before freeing it,
+			 * mirroring server_del(). Same (service,instance)
+			 * replacement skips DEL \u2014 the following NEW_SERVER
+			 * notify from ctrl_cmd_new_server() suffices. */
+			if (old->service != srv->service ||
+			    old->instance != srv->instance)
+				lookup_notify_del(old);
 			kfree(old);
 		}
 	} else {
@@ -317,15 +350,7 @@ static int server_del(struct qrtr_node *node, unsigned int port, bool bcast)
 		service_announce_del(&qrtr_ns.bcast_sq, srv);
 
 	/* Announce the service's disappearance to observers */
-	list_for_each(li, &qrtr_ns.lookups) {
-		lookup = container_of(li, struct qrtr_lookup, li);
-		if (lookup->service && lookup->service != srv->service)
-			continue;
-		if (lookup->instance && lookup->instance != srv->instance)
-			continue;
-
-		lookup_notify(&lookup->sq, srv, false);
-	}
+	lookup_notify_del(srv);
 
 	kfree(srv);
 	node->server_count--;
@@ -383,7 +408,13 @@ static int ctrl_cmd_bye(struct sockaddr_qrtr *from)
 	iv.iov_base = &pkt;
 	iv.iov_len = sizeof(pkt);
 
-	node = node_get(from->sq_node);
+	/* A local endpoint departure is not a BYE: teardown already flows
+	 * through qrtr_port_remove()/DEL_CLIENT per port. Never free the
+	 * local node here. */
+	if (from->sq_node == qrtr_ns.local_node)
+		return 0;
+
+	node = node_lookup_existing(from->sq_node);
 	if (!node)
 		return 0;
 
@@ -392,7 +423,7 @@ static int ctrl_cmd_bye(struct sockaddr_qrtr *from)
 		server_del(node, srv->port, true);
 
 	/* Advertise the removal of this client to all local servers */
-	local_node = node_get(qrtr_ns.local_node);
+	local_node = node_lookup_existing(qrtr_ns.local_node);
 	if (!local_node) {
 		ret = 0;
 		goto delete_node;
@@ -472,12 +503,12 @@ static int ctrl_cmd_del_client(struct sockaddr_qrtr *from,
 	 * DEL_SERVER. Neighbours would've already removed the server belonging
 	 * to this port due to the DEL_CLIENT broadcast from qrtr_port_remove().
 	 */
-	node = node_get(node_id);
+	node = node_lookup_existing(node_id);
 	if (node)
 		server_del(node, port, false);
 
 	/* Advertise the removal of this client to all local servers */
-	local_node = node_get(qrtr_ns.local_node);
+	local_node = node_lookup_existing(qrtr_ns.local_node);
 	if (!local_node)
 		return 0;
 
@@ -524,9 +555,9 @@ static int ctrl_cmd_new_server(struct sockaddr_qrtr *from,
 
 	if (srv->node == qrtr_ns.local_node) {
 		ret = service_announce_new(&qrtr_ns.bcast_sq, srv);
-		if (ret < 0) {
-			pr_err("failed to announce new service\n");
-			return ret;
+		if (ret < 0 && ret != -ENODEV) {
+			pr_err_ratelimited("qrtr_ns: bcast announce failed ret=%d\n", ret);
+			ret = 0; /* server is registered; do not skip lookup notify */
 		}
 	}
 
@@ -560,7 +591,7 @@ static int ctrl_cmd_del_server(struct sockaddr_qrtr *from,
 	if (from->sq_node == qrtr_ns.local_node && from->sq_port != port)
 		return -EINVAL;
 
-	node = node_get(node_id);
+	node = node_lookup_existing(node_id);
 	if (!node)
 		return -ENOENT;
 
@@ -673,6 +704,11 @@ static void qrtr_ns_worker(struct work_struct *work)
 		if (msglen < 0) {
 			pr_err("error receiving packet: %zd\n", msglen);
 			break;
+		}
+
+		if (msglen < (ssize_t)sizeof(struct qrtr_ctrl_pkt)) {
+			pr_err_ratelimited("qrtr_ns: short ctrl packet %zd\n", msglen);
+			continue;
 		}
 
 		pkt = recv_buf;
