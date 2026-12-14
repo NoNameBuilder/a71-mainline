@@ -66,8 +66,9 @@ static int s6e3fa9_panel_on(struct mipi_dsi_device *dsi, bool is_uk01)
 	 */
 	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
 
+	/* Sleep out, wait 10 ms (on-blob delay 0x0A). */
 	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
-	mipi_dsi_msleep(&dsi_ctx, 120);
+	mipi_dsi_msleep(&dsi_ctx, 10);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
 	mipi_dsi_dcs_set_tear_on_multi(&dsi_ctx, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
