@@ -1217,6 +1217,7 @@ void icc_sync_state(struct device *dev)
 {
 	struct icc_provider *p;
 	struct icc_node *n;
+	int ret;
 
 	mutex_lock(&icc_lock);
 	synced_providers++;
@@ -1242,7 +1243,10 @@ void icc_sync_state(struct device *dev)
 				n->init_avg = 0;
 				n->init_peak = 0;
 				aggregate_requests(n);
-				p->set(n, n);
+				ret = p->set(n, n);
+				if (ret)
+					dev_err(p->dev, "sync set failed for node %s (%d)\n",
+						n->name, ret);
 			}
 		}
 	}

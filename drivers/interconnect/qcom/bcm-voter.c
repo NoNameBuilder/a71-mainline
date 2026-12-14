@@ -160,17 +160,15 @@ static void tcs_list_gen(struct bcm_voter *voter, int bucket,
 	struct list_head *bcm_list = &voter->commit_list;
 	struct qcom_icc_bcm *bcm;
 	bool commit, wait;
-	size_t idx = 0, batch = 0, cur_vcd_size = 0;
+	size_t idx = 0, batch = 0;
 
 	memset(n, 0, sizeof(int) * (MAX_VCD + 1));
 
 	list_for_each_entry(bcm, bcm_list, list) {
 		commit = false;
-		cur_vcd_size++;
 		if ((list_is_last(&bcm->list, bcm_list)) ||
 		    bcm->aux_data.vcd != list_next_entry(bcm, list)->aux_data.vcd) {
 			commit = true;
-			cur_vcd_size = 0;
 		}
 
 		wait = commit && (voter->tcs_wait & BIT(bucket));
@@ -180,15 +178,18 @@ static void tcs_list_gen(struct bcm_voter *voter, int bucket,
 		idx++;
 		n[batch]++;
 		/*
-		 * Batch the BCMs in such a way that we do not split them in
-		 * multiple payloads when they are under the same VCD. This is
-		 * to ensure that every BCM is committed since we only set the
-		 * commit bit on the last BCM request of every VCD.
+		 * A payload holds at most MAX_RPMH_PAYLOAD commands. If it
+		 * fills mid-VCD, split here and force-commit the tail so
+		 * this payload latches; the rest of the VCD group follows
+		 * in the next payload and still ends in its natural
+		 * commit. Rolling the group back miscounts n[] once the
+		 * group spans a split (see above) and loses the commit.
 		 */
 		if (n[batch] >= MAX_RPMH_PAYLOAD) {
 			if (!commit) {
-				n[batch] -= cur_vcd_size;
-				n[batch + 1] = cur_vcd_size;
+				tcs_list[idx - 1].data |= BCM_TCS_CMD_COMMIT_MASK;
+				if (voter->tcs_wait & BIT(bucket))
+					tcs_list[idx - 1].wait = true;
 			}
 			batch++;
 		}
