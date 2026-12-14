@@ -289,6 +289,7 @@ static int s6e3fa9_panel_aod_enter(struct s6e3fa9_panel *ctx)
 static int s6e3fa9_panel_aod_exit(struct s6e3fa9_panel *ctx)
 {
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+	bool lpm53off;
 
 	/* No !ctx->aod gate here: .disable and the latched-wake path
 	 * gate on ctx->aod at their call sites, and aod_enter calls
@@ -310,11 +311,19 @@ static int s6e3fa9_panel_aod_exit(struct s6e3fa9_panel *ctx)
 	 */
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x53, 0x20);
+	/* Snapshot before the lock write: accum_err still clear here
+	 * iff the LPM-off 53 landed on the panel (any earlier UM06
+	 * self-display failure also sets it, skipping this stage).
+	 */
+	lpm53off = !dsi_ctx.accum_err;
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
 	mipi_dsi_msleep(&dsi_ctx, 34);
 
-	if (dsi_ctx.accum_err)
+	if (dsi_ctx.accum_err) {
+		if (lpm53off)
+			ctx->aod = false;
 		return dsi_ctx.accum_err;
+	}
 
 	ctx->aod = false;
 	ctx->aod_exit_pending = false;
