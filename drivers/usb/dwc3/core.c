@@ -167,6 +167,7 @@ static void __dwc3_set_mode(struct work_struct *work)
 	int ret;
 	u32 reg;
 	u32 desired_dr_role;
+	enum usb_role role;
 	int i;
 
 	mutex_lock(&dwc->mutex);
@@ -236,6 +237,30 @@ static void __dwc3_set_mode(struct work_struct *work)
 	dwc3_set_prtcap(dwc, desired_dr_role, false);
 
 	spin_unlock_irqrestore(&dwc->lock, flags);
+
+	/* Derive enum usb_role from desired_dr_role for post_set_role. */
+	switch (desired_dr_role) {
+	case DWC3_GCTL_PRTCAP_HOST:
+		role = USB_ROLE_HOST;
+		break;
+	case DWC3_GCTL_PRTCAP_DEVICE:
+		role = USB_ROLE_DEVICE;
+		break;
+	default:
+		/*
+		 * DWC3_GCTL_PRTCAP_OTG: actual role is only known after
+		 * dwc3_otg_update() in the switch below.
+		 */
+		role = USB_ROLE_NONE;
+		break;
+	}
+
+	/*
+	 * Prtcap mode is set and CORESOFTRESET above may have cleared
+	 * glue-owned state. Restore before host/gadget init below:
+	 * xHCI probe runs synchronously from dwc3_host_init().
+	 */
+	dwc3_post_set_role(dwc, role);
 
 	switch (desired_dr_role) {
 	case DWC3_GCTL_PRTCAP_HOST:

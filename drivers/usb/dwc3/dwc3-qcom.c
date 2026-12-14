@@ -592,6 +592,21 @@ static void dwc3_qcom_qscratch_restore(struct dwc3_qcom *qcom)
 		dwc3_qcom_vbus_override_enable(qcom, true);
 }
 
+static void dwc3_qcom_post_set_role(struct dwc3 *dwc, enum usb_role role)
+{
+	struct dwc3_qcom *qcom = to_dwc3_qcom(dwc);
+
+	/*
+	 * Sync current_role from the role core actually set.
+	 * pre_set_role is bypassed by extcon/OTG/debugfs callers and
+	 * reports USB_ROLE_NONE when core fell back to the default
+	 * HOST/DEVICE mode in dwc3_set_prtcap().
+	 */
+	qcom->current_role = role;
+	dwc3_qcom_vbus_override_enable(qcom, role == USB_ROLE_DEVICE);
+	dwc3_qcom_qscratch_restore(qcom);
+}
+
 static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
 {
 	struct dwc3_qcom *qcom = to_dwc3_qcom(dwc);
@@ -617,6 +632,7 @@ static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
 struct dwc3_glue_ops dwc3_qcom_glue_ops = {
 	.pre_set_role	= dwc3_qcom_set_role_notifier,
 	.pre_run_stop	= dwc3_qcom_run_stop_notifier,
+	.post_set_role	= dwc3_qcom_post_set_role,
 };
 
 static int dwc3_qcom_probe(struct platform_device *pdev)
