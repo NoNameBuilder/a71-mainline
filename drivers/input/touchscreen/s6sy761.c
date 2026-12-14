@@ -1278,7 +1278,12 @@ static int s6sy761_resume(struct device *dev)
 		return err;
 	}
 
-	enable_irq(sdata->client->irq);
+	/* Enable IRQ only after release_all (and SENSE_ON) below:
+	 * with the line enabled first, the handler can report a
+	 * slot down during the release loop, leaving it down after
+	 * release until a later event (same ordering LOS
+	 * sec_ts_start_device uses: release, power, sense, enable).
+	 * LEVEL_LOW latches meanwhile, so no event is lost. */
 
 	if (mutex_trylock(&sdata->input->mutex)) {
 		/* IC was reset by power_on: a touch released during
@@ -1289,6 +1294,7 @@ static int s6sy761_resume(struct device *dev)
 		s6sy761_release_all(sdata);
 
 		if (!input_device_enabled(sdata->input)) {
+			enable_irq(sdata->client->irq);
 			mutex_unlock(&sdata->input->mutex);
 			return 0;
 		}
@@ -1296,6 +1302,7 @@ static int s6sy761_resume(struct device *dev)
 		u8 cmd = S6SY761_SENSE_ON;
 
 		err = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
+		enable_irq(sdata->client->irq);
 		mutex_unlock(&sdata->input->mutex);
 		return err;
 	}
@@ -1307,6 +1314,7 @@ static int s6sy761_resume(struct device *dev)
 	 * still synthesize releases (input reporting only, no bus,
 	 * as on the power_on error path above). */
 	s6sy761_release_all(sdata);
+	enable_irq(sdata->client->irq);
 	return 0;
 }
 
