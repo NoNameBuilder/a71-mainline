@@ -647,7 +647,8 @@ static irqreturn_t tsens_critical_irq_thread(int irq, void *data)
 	int temp, ret, i;
 	u32 wdog_status, wdog_count;
 
-	if (priv->feat->has_watchdog) {
+	if (priv->has_watchdog && priv->rf[WDOG_BARK_STATUS] &&
+	    priv->rf[WDOG_BARK_CLEAR] && priv->rf[WDOG_BARK_COUNT]) {
 		ret = regmap_field_read(priv->rf[WDOG_BARK_STATUS],
 					&wdog_status);
 		if (ret)
@@ -677,6 +678,28 @@ static irqreturn_t tsens_critical_irq_thread(int irq, void *data)
 			continue;
 		if (!tsens_threshold_violated(priv, hw_id, &d))
 			continue;
+
+		/*
+		 * Mask the critical interrupt before reading the temperature,
+		 * like LOS tsens_tm_critical_irq_thread(): this is a level IRQ
+		 * and get_temp_tsens_valid() can fail (e.g. TRDY first round
+		 * incomplete) long after the violation latched. Masking only
+		 * on get_temp success leaves the line asserted and the threaded
+		 * handler re-fires indefinitely (IRQ storm). Masking via
+		 * tsens_set_interrupt() is idempotent, so do it even if the
+		 * irq-state read itself fails.
+		 */
+		if (d.crit_viol) {
+			ret = tsens_read_irq_state(priv, hw_id, s, &d);
+			if (ret || !masked_irq(hw_id, d.crit_irq_mask,
+						tsens_version(priv))) {
+				tsens_set_interrupt(priv, hw_id, CRITICAL, false);
+			}
+			if (ret)
+				dev_warn(priv->dev, "[%u] %s: error reading irq state\n",
+					 hw_id, __func__);
+		}
+
 		ret = get_temp_tsens_valid(s, &temp);
 		if (ret) {
 			dev_err(priv->dev, "[%u] %s: error reading sensor\n",
@@ -684,12 +707,11 @@ static irqreturn_t tsens_critical_irq_thread(int irq, void *data)
 			continue;
 		}
 
-		tsens_read_irq_state(priv, hw_id, s, &d);
-		if (d.crit_viol &&
-		    !masked_irq(hw_id, d.crit_irq_mask, tsens_version(priv))) {
-			/* Mask critical interrupts, unused on Linux */
-			tsens_set_interrupt(priv, hw_id, CRITICAL, false);
-		}
+		/* Critical IRQ masked above; let the core re-evaluate trips
+		 * now that a temperature could be read. Mirrors the uplow
+		 * handler (tsens_irq_thread).
+		 */
+		thermal_zone_device_update(s->tzd, THERMAL_EVENT_UNSPECIFIED);
 	}
 
 	return IRQ_HANDLED;
@@ -826,6 +848,8 @@ static void tsens_disable_irq(struct tsens_priv *priv)
 #define TSENS_TRDY_RECOVERY_LOOP_COUNT	5
 #define TSENS_REINIT_WRITE_MAX		100
 #define TSENS_REINIT_SCM_MAX		3
+#define TSENS_REINIT_MAX_CONSECUTIVE	3
+#define TSENS_REINIT_COOLDOWN_MS		10000
 
 static void tsens_therm_fwk_notify(struct work_struct *work)
 {
@@ -859,7 +883,8 @@ static int tsens_hw_reinit(struct tsens_priv *priv)
 	if (!enabled)
 		return -ENODEV;
 
-	if (priv->feat->has_watchdog) {
+	if (priv->has_watchdog && priv->rf[WDOG_BARK_MASK] &&
+	    priv->rf[CC_MON_MASK]) {
 		regmap_field_write(priv->rf[WDOG_BARK_MASK], 0);
 		regmap_field_write(priv->rf[CC_MON_MASK], 1);
 	}
@@ -955,8 +980,29 @@ static int tsens_check_first_round(struct tsens_priv *priv)
 	ret = regmap_field_read(priv->rf[TRDY_FIRST_ROUND], &trdy);
 	if (ret)
 		return ret;
-	if (trdy)
+	if (trdy) {
+		/* First round completed: clear any reinit backoff. */
+		priv->tsens_reinit_fail_cnt = 0;
+		priv->tsens_reinit_backoff_until = 0;
 		return 0;
+	}
+
+	/*
+	 * Bound SCM reinits across polls: if TRDY bit3 stays clear after
+	 * a reinitialisation, every thermal poll would otherwise repeat
+	 * the full write-reflection + SCM sequence (~200-600ms busy)
+	 * forever, since -EAGAIN polls are rechecked at a fixed rate and
+	 * never disable the zone. After TSENS_REINIT_MAX_CONSECUTIVE
+	 * ineffective attempts, return -EAGAIN without SCM until the
+	 * cooldown expires; a completed first round (above) or resume
+	 * re-arms immediately.
+	 */
+	if (priv->tsens_reinit_backoff_until) {
+		if (time_before(jiffies, priv->tsens_reinit_backoff_until))
+			return -EAGAIN;
+		priv->tsens_reinit_fail_cnt = 0;
+		priv->tsens_reinit_backoff_until = 0;
+	}
 
 	if (!mutex_trylock(&tsens_reinit_mutex))
 		return -EAGAIN;
@@ -974,6 +1020,10 @@ static int tsens_check_first_round(struct tsens_priv *priv)
 			dev_err(priv->dev, "%s: first round not complete, reinitialising TSENS\n",
 				__func__);
 			ret = tsens_reinit_controller(priv);
+			if (++priv->tsens_reinit_fail_cnt >=
+			    TSENS_REINIT_MAX_CONSECUTIVE)
+				priv->tsens_reinit_backoff_until =
+					jiffies + msecs_to_jiffies(TSENS_REINIT_COOLDOWN_MS);
 			if (!ret)
 				ret = -EAGAIN;
 		}
@@ -1278,8 +1328,14 @@ int __init init_common(struct tsens_priv *priv)
 	}
 
 	if (tsens_version(priv) >= VER_2_X &&  ver_minor > 2) {
-		/* Watchdog is present only on v2.3+ */
-		priv->feat->has_watchdog = 1;
+		/*
+		 * Watchdog is present only on v2.3+. Record it per-instance:
+		 * priv->feat points at a shared static tsens_features, so
+		 * setting feat->has_watchdog here would make a sibling
+		 * controller with ver_minor <= 2 enter the watchdog paths
+		 * with rf[WDOG_BARK_*] == NULL.
+		 */
+		priv->has_watchdog = true;
 		for (i = WDOG_BARK_STATUS; i <= CC_MON_MASK; i++) {
 			priv->rf[i] = devm_regmap_field_alloc(dev, priv->tm_map,
 							      priv->fields[i]);
@@ -1447,11 +1503,15 @@ static int tsens_register_irq(struct tsens_priv *priv, char *irqname,
 static int tsens_reinit(struct tsens_priv *priv)
 {
 	if (tsens_version(priv) >= VER_2_X) {
+		/* Resume may legitimately restart the first round. */
+		priv->tsens_reinit_fail_cnt = 0;
+		priv->tsens_reinit_backoff_until = 0;
 		/*
 		 * Re-enable the watchdog, unmask the bark.
 		 * Disable cycle completion monitoring
 		 */
-		if (priv->feat->has_watchdog) {
+		if (priv->has_watchdog && priv->rf[WDOG_BARK_MASK] &&
+		    priv->rf[CC_MON_MASK]) {
 			regmap_field_write(priv->rf[WDOG_BARK_MASK], 0);
 			regmap_field_write(priv->rf[CC_MON_MASK], 1);
 		}

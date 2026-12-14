@@ -513,7 +513,6 @@ enum regfield_ids {
  * @adc:      do the sensors only output adc code (instead of temperature)?
  * @srot_split: does the IP neatly splits the register space into SROT and TM,
  *              with SROT only being available to secure boot firmware?
- * @has_watchdog: does this IP support watchdog functionality?
  * @max_sensors: maximum sensors supported by this version of the IP
  * @trip_min_temp: minimum trip temperature supported by this version of the IP
  * @trip_max_temp: maximum trip temperature supported by this version of the IP
@@ -524,7 +523,6 @@ struct tsens_features {
 	unsigned int combo_int:1;
 	unsigned int adc:1;
 	unsigned int srot_split:1;
-	unsigned int has_watchdog:1;
 	unsigned int max_sensors;
 	int trip_min_temp;
 	int trip_max_temp;
@@ -578,6 +576,9 @@ struct tsens_context {
  * @therm_fwk_notify_work: deferred thermal-zone update after a reinit
  * @tsens_reinit_wa: DT tsens-reinit-wa workaround enabled
  * @tsens_reinit_cnt: number of successful SCM reinits triggered by this instance
+ * @has_watchdog: watchdog present on this instance (own VER_MINOR > 2)
+ * @tsens_reinit_fail_cnt: consecutive ineffective SCM reinit attempts
+ * @tsens_reinit_backoff_until: jiffies until next SCM reinit attempt allowed
  */
 struct tsens_priv {
 	struct device			*dev;
@@ -601,7 +602,10 @@ struct tsens_priv {
 	struct list_head		list;
 	struct work_struct		therm_fwk_notify_work;
 	bool				tsens_reinit_wa;
+	bool				has_watchdog;
 	int				tsens_reinit_cnt;
+	unsigned int			tsens_reinit_fail_cnt;
+	unsigned long			tsens_reinit_backoff_until;
 
 	struct tsens_sensor		sensor[] __counted_by(num_sensors);
 };
