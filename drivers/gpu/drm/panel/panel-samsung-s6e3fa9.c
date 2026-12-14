@@ -35,6 +35,7 @@ struct s6e3fa9_panel {
 	u16 brightness;
 	bool is_uk01;
 	bool aod;
+	bool wait_disp_on;
 };
 
 static inline struct s6e3fa9_panel *to_s6e3fa9_panel(struct drm_panel *panel)
@@ -296,6 +297,7 @@ static int s6e3fa9_panel_unprepare(struct drm_panel *panel)
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
 
 	ctx->aod = false;
+	ctx->wait_disp_on = false;
 	/* Preserve props.brightness across the cycle (LOS shape:
 	 * ss_panel_on_post syncs the level from bd->props.brightness
 	 * and the LOS off path never zeroes it). Zeroing here made
@@ -319,6 +321,9 @@ static int s6e3fa9_panel_disable(struct drm_panel *panel)
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
 	struct mipi_dsi_device *dsi = ctx->dsi;
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = dsi };
+
+	/* A still-armed keep-flag display-on dies with this cycle. */
+	ctx->wait_disp_on = false;
 
 	/* Leave HLPM before display-off (warn-only, as below). */
 	if (ctx->aod && s6e3fa9_panel_aod_exit(ctx) < 0)
@@ -1197,7 +1202,8 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 		 * .enable (outer gamma replay never runs, panel->enabled
 		 * stays false; the commit still completes via the void
 		 * bridge .atomic_enable, DMAing to a dark panel). Mirrors
-		 * the gamma x3 retry above. Persistent failure stays fatal.
+		 * the gamma x3 retry above. Persistent failure arms the
+		 * keep-flag net below when a backlight exists.
 		 */
 		for (attempt = 0; attempt < 3; attempt++) {
 			ret = mipi_dsi_dcs_set_display_on(ctx->dsi);
@@ -1205,11 +1211,31 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 				break;
 		}
 	}
+	if (ret < 0 && ctx->panel.backlight) {
+		/* Keep-flag safety net (followup to retry-x3): every
+		 * .enable attempt failed, but a backlight event source
+		 * exists. Arm instead of failing .enable: retried (x3,
+		 * cleared only on success) from bl_update_status on the
+		 * outer replay and each later brightness event until
+		 * .disable/.unprepare. No backlight => no event can ever
+		 * fire it => fatal below, unchanged. Persistent failure
+		 * now leaves panel->enabled true with the panel still
+		 * dark (the fatal path likewise DMAed to a dark panel
+		 * via the void bridge); this warn keeps the mask visible.
+		 */
+		dev_warn(&ctx->dsi->dev,
+			 "display-on failed: %d (keep-flag retry armed)\n", ret);
+		ctx->wait_disp_on = true;
+		ret = 0;
+	}
 	if (ret < 0) {
 		dev_err(&ctx->dsi->dev, "display-on failed: %d\n", ret);
 		return ret;
 	}
-	dev_info(&ctx->dsi->dev, "display-on sent\n");
+	if (ctx->wait_disp_on)
+		dev_info(&ctx->dsi->dev, "display-on keep-flag armed\n");
+	else
+		dev_info(&ctx->dsi->dev, "display-on sent\n"); /* hang breadcrumb (FQ) */
 
 	/* Brightness preserved in props across unprepare (LOS
 	 * shape); the gamma packet above already sent it.
@@ -1415,6 +1441,32 @@ static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
 		ret = s6e3fa9_panel_aod_exit(ctx);
 		if (ret < 0)
 			return ret;
+	}
+
+	/* Keep-flag display-on net: armed only when all .enable
+	 * attempts failed. Retried x3 here, cleared only on success
+	 * and retained on failure for the next brightness event;
+	 * dies at .disable/.unprepare. Placed after the HLPM
+	 * branches above, so blank and bl=0/HLPM paths return first
+	 * and never fire it (first nonzero write does), and any
+	 * aod_exit still precedes it. Synchronous in this update,
+	 * immediately before the gamma packet below -- same context
+	 * as routine brightness writes, no timer/workqueue (the
+	 * removed 50 ms work hazard).
+	 */
+	if (ctx->wait_disp_on && ctx->panel.enabled) {
+		int attempt;
+		int on_ret = -EIO;
+
+		for (attempt = 0; attempt < 3; attempt++) {
+			on_ret = mipi_dsi_dcs_set_display_on(dsi);
+			if (on_ret >= 0)
+				break;
+		}
+		if (on_ret >= 0)
+			ctx->wait_disp_on = false;
+		else
+			dev_warn(&dsi->dev, "keep-flag display-on retry failed: %d (retained)\n", on_ret);
 	}
 	if (ctx->is_uk01) {
 		if (brightness > 365)
