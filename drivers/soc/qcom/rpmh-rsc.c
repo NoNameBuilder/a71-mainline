@@ -580,10 +580,14 @@ static int find_free_tcs(struct tcs_group *tcs)
 	unsigned long max = tcs->offset + tcs->num_tcs;
 
 	i = find_next_zero_bit(drv->tcs_in_use, max, tcs->offset);
-	if (i >= max)
-		return -EBUSY;
+	while (i < max) {
+		u32 sts = read_tcs_reg(drv, drv->regs[RSC_DRV_STATUS], i);
 
-	return i;
+		if (sts)
+			return i;
+		i = find_next_zero_bit(drv->tcs_in_use, max, i + 1);
+	}
+	return -EBUSY;
 }
 
 /**

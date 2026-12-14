@@ -23,6 +23,7 @@
 #include "rpmh-internal.h"
 
 #define RPMH_TIMEOUT_MS			msecs_to_jiffies(10000)
+#define RPMH_MAX_RETRIES		4
 
 #define DEFINE_RPMH_MSG_ONSTACK(device, s, q, name)	\
 	struct rpmh_request name = {			\
@@ -282,14 +283,26 @@ int rpmh_write(const struct device *dev, enum rpmh_state state,
 		return ret;
 
 	/* Never return while the TCS still points at our stack slot:
-	 * retry-until-done (LOS wait_for_tx_done shape) instead of
-	 * freeing on timeout. Claim timeouts happen pre-queue in rsc. */
-	do {
-		ret = wait_for_completion_timeout(&compl, RPMH_TIMEOUT_MS);
-		if (!ret)
-			pr_err("RPMH response timeout addr=%#x data=%#x, retrying\n",
-			       cmd[0].addr, cmd[0].data);
-	} while (!ret);
+	 * retry (LOS wait_for_tx_done shape) instead of freeing on
+	 * timeout. Claim timeouts happen pre-queue in rsc. Cap at
+	 * RPMH_MAX_RETRIES then BUG like LOS: a silent infinite wait
+	 * here wedges boot with no evidence (watchdog reset only). */
+	{
+		int retries = 0;
+
+		do {
+			ret = wait_for_completion_timeout(&compl, RPMH_TIMEOUT_MS);
+			if (!ret) {
+				pr_err("RPMH response timeout addr=%#x data=%#x, retrying\n",
+				       cmd[0].addr, cmd[0].data);
+				if (++retries >= RPMH_MAX_RETRIES) {
+					pr_err("RPMH: giving up after %d retries addr=%#x data=%#x (TCS may still point at stack msg)\n",
+					       retries, cmd[0].addr, cmd[0].data);
+					BUG();
+				}
+			}
+		} while (!ret);
+	}
 
 	return 0;
 }
@@ -401,14 +414,22 @@ int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 	}
 
 	while (i--) {
+		int retries = 0;
+
 		/* Retry-until-done: freeing while TCS points at compls[]
-		 * would UAF (see rpmh_write). */
+		 * would UAF (see rpmh_write). Cap then BUG (LOS parity). */
 		do {
 			time_left = wait_for_completion_timeout(&compls[i],
 								RPMH_TIMEOUT_MS);
-			if (!time_left)
+			if (!time_left) {
 				pr_err("RPMH batch response timeout idx=%d addr=%#x, retrying\n",
 				       i, rpm_msgs[i].msg.cmds[0].addr);
+				if (++retries >= RPMH_MAX_RETRIES) {
+					pr_err("RPMH batch: giving up after %d retries idx=%d addr=%#x\n",
+					       retries, i, rpm_msgs[i].msg.cmds[0].addr);
+					BUG();
+				}
+			}
 		} while (!time_left);
 	}
 
