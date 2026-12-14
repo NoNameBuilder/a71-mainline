@@ -1419,6 +1419,27 @@ static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
 	if (brightness == 0 && !ctx->panel.enabled)
 		return 0;
 
+	/*
+	 * Nonzero write out of HLPM: exit HLPM first (LOS
+	 * ss_panel_lpm_ctrl AOD-off order: TX_LPM_OFF, then
+	 * brightness, display-on deferred after), warn-only on
+	 * failure like the .disable path. A failed exit must not
+	 * return here: the keep-flag retry below and the gamma
+	 * packet would be starved for this event and the panel
+	 * would stay dark until the next brightness write (I2),
+	 * even when the burst token was spent on the exit itself
+	 * (a _multi group aborts on its first NACK). ctx->aod is
+	 * cleared by aod_exit only on success, so a later nonzero
+	 * write retries the exit. Brightness-0 paths are
+	 * untouched: the keep-flag below still precedes the
+	 * HLPM-enter return (749909ee0, I1).
+	 */
+	if (ctx->aod && brightness > 0) {
+		ret = s6e3fa9_panel_aod_exit(ctx);
+		if (ret < 0)
+			dev_warn(&dsi->dev, "aod exit failed: %d (fall-through)\n", ret);
+	}
+
 	/* Keep-flag display-on net: armed only when all .enable
 	 * attempts failed. Retried x3 here, cleared only on success
 	 * and retained on failure for the next brightness event;
@@ -1462,12 +1483,6 @@ static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
 	}
 	if (ctx->aod && brightness == 0)
 		return 0;
-	if (ctx->aod) {
-		ret = s6e3fa9_panel_aod_exit(ctx);
-		if (ret < 0)
-			return ret;
-	}
-
 	if (ctx->is_uk01) {
 		if (brightness > 365)
 			brightness = 365;
