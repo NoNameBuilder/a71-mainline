@@ -697,10 +697,10 @@ static int et713_power(struct et713 *et, int status)
 			if (ret)
 				return ret;
 		}
-		usleep_range(2100, 2100);
+		udelay(2100);
 		if (et->reset) {
 			gpiod_set_value(et->reset, 1);
-			usleep_range(1100, 1150);
+			udelay(1100);
 		}
 		if (et->drdy)
 			gpiod_direction_output(et->drdy, 0);
@@ -1019,7 +1019,10 @@ static bool et713_type_check(struct et713 *et)
 
 	if (et713_power(et, 1))
 		return false;
-	msleep(20);
+	{ int i;
+	  for (i = 0; i < 20; i++)
+		  udelay(1000);
+	}
 	et713_read_register(et, 0x00, &b0);
 	et713_read_register(et, 0x01, &b1);
 	et713_read_register(et, 0x02, &b2);

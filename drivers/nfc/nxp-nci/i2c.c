@@ -340,11 +340,11 @@ static int nxp_nci_i2c_probe(struct i2c_client *client)
 		int tries, pret = -ENODEV;
 
 		gpiod_set_value_cansleep(phy->gpiod_en, 1);
-		usleep_range(4900, 5000);
+		mdelay(5);
 		gpiod_set_value_cansleep(phy->gpiod_en, 0);
-		usleep_range(4900, 5000);
+		mdelay(5);
 		gpiod_set_value_cansleep(phy->gpiod_en, 1);
-		usleep_range(4900, 5000);
+		mdelay(5);
 		for (tries = 0; tries < 3; tries++) {
 			pret = i2c_master_send(client, probe_cmd,
 					       sizeof(probe_cmd));

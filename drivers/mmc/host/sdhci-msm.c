@@ -2406,8 +2406,8 @@ static int sdhci_msm_start_signal_voltage_switch(struct mmc_host *mmc,
 		}
 	}
 
-	/* Wait for 5ms */
-	usleep_range(5000, 5500);
+	/* Wait for 5ms (tick-independent; was usleep_range) */
+	mdelay(5);
 
 	/* regulator output should be stable within 5 ms */
 	status = ctrl & SDHCI_CTRL_VDD_180;

@@ -583,7 +583,7 @@ static int s6sy761_power_on_raw(struct s6sy761_data *sdata)
 	 * touch-reset net; pulse low then release before polling boot. */
 	if (sdata->reset_gpio) {
 		gpiod_set_value_cansleep(sdata->reset_gpio, 0);
-		usleep_range(10000, 10000);
+		s6sy761_ktime_msleep(10);
 		gpiod_set_value_cansleep(sdata->reset_gpio, 1);
 	}
 
@@ -659,7 +659,7 @@ static int s6sy761_enter_fw_mode(struct s6sy761_data *sdata)
 		return ret;
 	if (boot != S6SY761_BS_BOOT_LOADER)
 		return -EIO;
-	usleep_range(10000, 10000);
+	s6sy761_ktime_msleep(10);
 
 	return s6sy761_read_reg(sdata, S6SY761_DEVICE_ID, sdata->boot_ver, 3);
 }

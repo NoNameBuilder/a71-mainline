@@ -9,6 +9,9 @@
 #include <linux/i2c.h>
 #include <linux/input/mt.h>
 #include <linux/input/touchscreen.h>
+#include <linux/ktime.h>
+#include <linux/math.h>
+#include <linux/timekeeping.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
 #include <linux/leds.h>
@@ -524,6 +527,20 @@ static struct attribute *stmfts_sysfs_attrs[] = {
 };
 ATTRIBUTE_GROUPS(stmfts_sysfs);
 
+static void stmfts_ktime_msleep(unsigned int ms)
+{
+	u64 deadline, now, remain_us;
+
+	deadline = ktime_get_mono_fast_ns() + (u64)ms * NSEC_PER_MSEC;
+	now = ktime_get_mono_fast_ns();
+	while ((s64)(deadline - now) > 0) {
+		remain_us = DIV_ROUND_UP(deadline - now, NSEC_PER_USEC);
+		usleep_range(min_t(u64, remain_us, 10000),
+			     min_t(u64, remain_us, 10000));
+		now = ktime_get_mono_fast_ns();
+	}
+}
+
 static int stmfts_power_on(struct stmfts_data *sdata)
 {
 	int err;
@@ -536,7 +553,7 @@ static int stmfts_power_on(struct stmfts_data *sdata)
 
 	if (sdata->reset_gpio) {
 		gpiod_set_value_cansleep(sdata->reset_gpio, 0);
-		msleep(10);
+		stmfts_ktime_msleep(10);
 		gpiod_set_value_cansleep(sdata->reset_gpio, 1);
 	}
 
@@ -544,7 +561,7 @@ static int stmfts_power_on(struct stmfts_data *sdata)
 	 * The datasheet does not specify the power on time, but considering
 	 * that the reset time is < 10ms, I sleep 20ms to be sure
 	 */
-	msleep(20);
+	stmfts_ktime_msleep(20);
 
 	err = i2c_smbus_read_i2c_block_data(sdata->client, STMFTS_READ_INFO,
 					    sizeof(reg), reg);
@@ -561,7 +578,7 @@ static int stmfts_power_on(struct stmfts_data *sdata)
 
 	enable_irq(sdata->client->irq);
 
-	msleep(50);
+	stmfts_ktime_msleep(50);
 
 	err = stmfts_command(sdata, STMFTS_SYSTEM_RESET);
 	if (err)
