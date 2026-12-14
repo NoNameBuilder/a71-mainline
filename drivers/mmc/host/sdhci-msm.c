@@ -2736,13 +2736,21 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	if (core_major == 1 && core_minor < 0x34)
 		msm_host->use_cdclp533 = true;
 
+	ret = sdhci_msm_register_vreg(msm_host);
+	if (ret)
+		goto clk_disable;
+
 	/*
 	 * Support for some capabilities is not advertised by newer
 	 * controller versions and must be explicitly enabled.
 	 */
 	if (core_major >= 1 && core_minor != 0x11 && core_minor != 0x12) {
 		config = readl_relaxed(host->ioaddr + SDHCI_CAPABILITIES);
-		config |= SDHCI_CAN_VDD_300 | SDHCI_CAN_DO_8BIT;
+		config |= SDHCI_CAN_VDD_300;
+		if (msm_host->caps_0 & CORE_1_8V_SUPPORT)
+			config |= SDHCI_CAN_VDD_180;
+		if (host->mmc->caps & MMC_CAP_8_BIT_DATA)
+			config |= SDHCI_CAN_DO_8BIT;
 		writel_relaxed(config, host->ioaddr +
 				msm_offset->core_vendor_spec_capabilities0);
 	}
@@ -2752,10 +2760,6 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 
 	if (core_major == 1 && core_minor >= 0x71)
 		msm_host->uses_tassadar_dll = true;
-
-	ret = sdhci_msm_register_vreg(msm_host);
-	if (ret)
-		goto clk_disable;
 
 	/*
 	 * Power on reset state may trigger power irq if previous status of
