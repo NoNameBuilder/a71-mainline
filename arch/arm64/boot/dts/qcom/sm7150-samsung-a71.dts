@@ -3473,3 +3473,20 @@ a71_snd: sound {
 		};
 	};
 };
+
+/* LMH thresholds: LOS sdmmagpie base trip 95000/30000 hysteresis is
+ * overridden by every Samsung A71 overlay (r00-r07) to 85000
+ * (0x14c08), hysteresis unchanged. LOS msm_lmh_dcvs then programs
+ * ARM = trip - hysteresis = 55000, HI = 85000, LOW = HI - 500 = 84500.
+ * Generic sm7150.dtsi keeps the sdmmagpie reference set. */
+&lmh_cluster0 {
+	qcom,lmh-temp-arm-millicelsius = <55000>;
+	qcom,lmh-temp-low-millicelsius = <84500>;
+	qcom,lmh-temp-high-millicelsius = <85000>;
+};
+
+&lmh_cluster1 {
+	qcom,lmh-temp-arm-millicelsius = <55000>;
+	qcom,lmh-temp-low-millicelsius = <84500>;
+	qcom,lmh-temp-high-millicelsius = <85000>;
+};

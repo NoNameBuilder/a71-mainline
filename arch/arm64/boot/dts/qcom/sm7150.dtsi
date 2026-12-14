@@ -3049,7 +3049,9 @@
 		/*
 		 * LMH (limits-management hardware). Stock bases/IRQs
 		 * (0x18350800 SPI 33 big, 0x18358800 SPI 32 little) are
-		 * identical to sm8150; temps mirror sm8150 thresholds.
+		 * identical to sm8150. Temps below are the sdmmagpie reference
+		 * set (LOS trip 95000, hysteresis 30000); the Samsung A71
+		 * board file overrides them (85000 trip).
 		 */
 		lmh_cluster1: lmh@18350800 {
 			compatible = "qcom,sm7150-lmh", "qcom,sm8150-lmh";
