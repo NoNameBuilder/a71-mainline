@@ -164,7 +164,7 @@ static int s6sy761_write_burst(struct s6sy761_data *sdata,
 			mutex_unlock(&sdata->lock);
 			return 0;
 		}
-		msleep(1);
+		usleep_range(1000, 1000);
 	}
 	mutex_unlock(&sdata->lock);
 	return ret < 0 ? ret : -EIO;
@@ -188,7 +188,7 @@ static int s6sy761_read_reg(struct s6sy761_data *sdata, u8 reg,
 			mutex_unlock(&sdata->lock);
 			return 0;
 		}
-		msleep(1);
+		usleep_range(1000, 1000);
 	}
 	mutex_unlock(&sdata->lock);
 	return ret < 0 ? ret : -EIO;
@@ -223,7 +223,7 @@ static int s6sy761_read_events(struct s6sy761_data *sdata, u16 n_events)
 			mutex_unlock(&sdata->lock);
 			return 0;
 		}
-		msleep(1);
+		usleep_range(1000, 1000);
 	}
 	mutex_unlock(&sdata->lock);
 	return ret < 0 ? ret : -EIO;
@@ -452,7 +452,7 @@ static int s6sy761_wait_boot_ready(struct s6sy761_data *sdata)
 	/* Samsung sec_ts_wait_for_ready: poll, hard-fail on timeout. */
 	for (retry = 0; retry <= 100; retry++) {
 		if (sdata->irq_gpio &&
-		    gpiod_get_value_cansleep(sdata->irq_gpio)) {
+		    gpiod_get_value_cansleep(sdata->irq_gpio) == 1) {
 			msleep(20);
 			continue;
 		}
@@ -503,7 +503,7 @@ static int s6sy761_power_on_raw(struct s6sy761_data *sdata)
 	 * touch-reset net; pulse low then release before polling boot. */
 	if (sdata->reset_gpio) {
 		gpiod_set_value_cansleep(sdata->reset_gpio, 0);
-		msleep(10);
+		usleep_range(10000, 10000);
 		gpiod_set_value_cansleep(sdata->reset_gpio, 1);
 	}
 
@@ -560,7 +560,7 @@ static int s6sy761_enter_fw_mode(struct s6sy761_data *sdata)
 		return ret;
 	if (boot != S6SY761_BS_BOOT_LOADER)
 		return -EIO;
-	msleep(10);
+	usleep_range(10000, 10000);
 
 	return s6sy761_read_reg(sdata, S6SY761_DEVICE_ID, sdata->boot_ver, 3);
 }
@@ -641,7 +641,7 @@ static int s6sy761_flash_chunk(struct s6sy761_data *sdata,
 			if (retry && pass == 0)
 				msleep(50);
 			(void)attempt;
-			msleep(5);
+			usleep_range(5000, 5000);
 		}
 	}
 
@@ -656,13 +656,13 @@ static int s6sy761_flash_chunk(struct s6sy761_data *sdata,
 			put_unaligned_be32(addr + p, &burst[1]);
 			ret = s6sy761_write_burst(sdata, burst, 5);
 			if (ret)
-				return ret;
+				continue; /* retry this unit (LOS memoryread shape) */
 			udelay(10);
 			burst[0] = S6SY761_FLASH_READ_SIZE;
 			put_unaligned_be16(len, &burst[1]);
 			ret = s6sy761_write_burst(sdata, burst, 3);
 			if (ret)
-				return ret;
+				continue; /* retry this unit */
 			udelay(10);
 			ret = s6sy761_read_reg(sdata, S6SY761_FLASH_READ_DATA,
 					       rbuf, len);
@@ -710,7 +710,8 @@ static int s6sy761_firmware_flash(struct s6sy761_data *sdata,
 
 	ret = s6sy761_wait_boot_ready(sdata);
 	if (ret)
-		return ret;
+		dev_warn(&sdata->client->dev,
+			 "boot not ready after fw reset (%d), checking boot status\n", ret);
 
 	u8 cmd = S6SY761_SENSE_ON;
 	u8 boot;
