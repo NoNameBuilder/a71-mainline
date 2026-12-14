@@ -169,7 +169,15 @@ static int s6sy761_write_burst(struct s6sy761_data *sdata,
 			mutex_unlock(&sdata->lock);
 			return 0;
 		}
-		usleep_range(1000, 1000);
+		if (i < 2) {
+			/* Drop lock across retry sleep: a freezable
+			 * task frozen here would otherwise block
+			 * resume's power_on forever (resume runs
+			 * before thaw; frozen holder cannot release). */
+			mutex_unlock(&sdata->lock);
+			usleep_range(1000, 1000);
+			mutex_lock(&sdata->lock);
+		}
 	}
 	mutex_unlock(&sdata->lock);
 	return ret < 0 ? ret : -EIO;
@@ -193,7 +201,15 @@ static int s6sy761_read_reg(struct s6sy761_data *sdata, u8 reg,
 			mutex_unlock(&sdata->lock);
 			return 0;
 		}
-		usleep_range(1000, 1000);
+		if (i < 2) {
+			/* Drop lock across retry sleep: a freezable
+			 * task frozen here would otherwise block
+			 * resume's power_on forever (resume runs
+			 * before thaw; frozen holder cannot release). */
+			mutex_unlock(&sdata->lock);
+			usleep_range(1000, 1000);
+			mutex_lock(&sdata->lock);
+		}
 	}
 	mutex_unlock(&sdata->lock);
 	return ret < 0 ? ret : -EIO;
@@ -228,7 +244,15 @@ static int s6sy761_read_events(struct s6sy761_data *sdata, u16 n_events)
 			mutex_unlock(&sdata->lock);
 			return 0;
 		}
-		usleep_range(1000, 1000);
+		if (i < 2) {
+			/* Drop lock across retry sleep: a freezable
+			 * task frozen here would otherwise block
+			 * resume's power_on forever (resume runs
+			 * before thaw; frozen holder cannot release). */
+			mutex_unlock(&sdata->lock);
+			usleep_range(1000, 1000);
+			mutex_lock(&sdata->lock);
+		}
 	}
 	mutex_unlock(&sdata->lock);
 	return ret < 0 ? ret : -EIO;
@@ -1205,22 +1229,34 @@ static int s6sy761_resume(struct device *dev)
 
 	enable_irq(sdata->client->irq);
 
-	guard(mutex)(&sdata->input->mutex);
+	if (mutex_trylock(&sdata->input->mutex)) {
+		/* IC was reset by power_on: a touch released during
+		 * suspend/power-off is never reported. Release all
+		 * slots before re-sensing (a still-down finger
+		 * re-presses from the IC after SENSE_ON); LOS
+		 * start_device does the same. */
+		s6sy761_release_all(sdata);
 
-	/* IC was reset by power_on: a touch released during
-	 * suspend/power-off is never reported. Release all slots
-	 * before re-sensing (a still-down finger re-presses from
-	 * the IC after SENSE_ON); LOS start_device does the same. */
+		if (!input_device_enabled(sdata->input)) {
+			mutex_unlock(&sdata->input->mutex);
+			return 0;
+		}
+
+		u8 cmd = S6SY761_SENSE_ON;
+
+		err = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
+		mutex_unlock(&sdata->input->mutex);
+		return err;
+	}
+
+	/* Held by a task frozen across suspend (it cannot release
+	 * until after resume thaws tasks). Its own open/close will
+	 * complete the sense transition on thaw, so skip SENSE_ON
+	 * here instead of deadlocking against the frozen holder;
+	 * still synthesize releases (input reporting only, no bus,
+	 * as on the power_on error path above). */
 	s6sy761_release_all(sdata);
-
-	if (!input_device_enabled(sdata->input))
-		return 0;
-
-	u8 cmd = S6SY761_SENSE_ON;
-
-	err = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
-
-	return err;
+	return 0;
 }
 
 static const struct dev_pm_ops s6sy761_pm_ops = {
