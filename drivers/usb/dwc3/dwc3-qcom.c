@@ -618,6 +618,11 @@ static void dwc3_qcom_qscratch_restore(struct dwc3_qcom *qcom)
 	if (qcom->select_utmi_as_pipe_clk)
 		dwc3_qcom_select_utmi_clk(qcom);
 	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_CGCTL, 0x18);
+	/* CORESOFTRESET clears GCTL; re-set DSBLCLKGTNG if DT asks
+	 * (core.c sets it only at init). */
+	if (device_property_read_bool(qcom->dev, "snps,disable-clk-gating"))
+		dwc3_writel(&qcom->dwc, DWC3_GCTL,
+			    dwc3_readl(&qcom->dwc, DWC3_GCTL) | DWC3_GCTL_DSBLCLKGTNG);
 	if (qcom->current_role == USB_ROLE_DEVICE)
 		dwc3_qcom_vbus_override_enable(qcom, true);
 }
