@@ -2550,8 +2550,16 @@ static int dwc3_suspend_common(struct dwc3 *dwc, pm_message_t msg)
 				dwc3_writel(dwc, DWC3_GUSB2PHYCFG(i), reg);
 			}
 
-			/* Give some time for USB2 PHY to suspend */
-			usleep_range(5000, 6000);
+			/*
+			 * Give some time for USB2 PHY to suspend.
+			 * Tick-independent replacement for
+			 * usleep_range(5000, 6000): 5x1ms busy chunks preserve
+			 * the >=5ms minimum; the 6ms upper bound was sleep
+			 * scheduling slack, not a requirement. Same pattern
+			 * as the udelay(1000) chunks in dwc3_core_soft_reset().
+			 */
+			for (i = 0; i < 5; i++)
+				udelay(1000);
 		}
 
 		for (i = 0; i < dwc->num_usb2_ports; i++)

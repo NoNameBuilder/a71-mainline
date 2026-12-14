@@ -10,6 +10,7 @@
 
 #include <linux/kernel.h>
 #include <linux/delay.h>
+#include <linux/ktime.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/platform_device.h>
@@ -2757,6 +2758,7 @@ static int __dwc3_gadget_start(struct dwc3 *dwc);
 static int dwc3_gadget_soft_disconnect(struct dwc3 *dwc)
 {
 	unsigned long flags;
+	ktime_t deadline;
 	int ret;
 
 	spin_lock_irqsave(&dwc->lock, flags);
@@ -2794,8 +2796,22 @@ static int dwc3_gadget_soft_disconnect(struct dwc3 *dwc)
 	if (dwc->ep0state != EP0_SETUP_PHASE) {
 		reinit_completion(&dwc->ep0_in_setup);
 
-		ret = wait_for_completion_timeout(&dwc->ep0_in_setup,
-				msecs_to_jiffies(DWC3_PULL_UP_TIMEOUT));
+		/*
+		 * Tick-independent replacement for
+		 * wait_for_completion_timeout(&dwc->ep0_in_setup,
+		 * DWC3_PULL_UP_TIMEOUT): poll the same completion
+		 * against a ktime deadline with 100us busy spacing so
+		 * a frozen tick/jiffies cannot stall disconnect
+		 * indefinitely. completion_done() is side-effect free
+		 * and is signalled only by complete() in
+		 * dwc3_ep0_out_start(). ret keeps the original
+		 * contract: 0 = timeout, non-zero = setup phase reached.
+		 */
+		deadline = ktime_add_ms(ktime_get(), DWC3_PULL_UP_TIMEOUT);
+		while (!completion_done(&dwc->ep0_in_setup) &&
+		       ktime_before(ktime_get(), deadline))
+			udelay(100);
+		ret = completion_done(&dwc->ep0_in_setup) ? 1 : 0;
 		if (ret == 0) {
 			dev_warn(dwc->dev, "wait for SETUP phase timed out\n");
 			spin_lock_irqsave(&dwc->lock, flags);
