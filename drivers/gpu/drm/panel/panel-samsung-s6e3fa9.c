@@ -475,9 +475,11 @@ static int s6e3fa9_panel_disable(struct drm_panel *panel)
 		dsi->mode_flags |= MIPI_DSI_MODE_LPM;
 
 	mipi_dsi_dcs_set_display_off_multi(&dsi_ctx);
-	mipi_dsi_msleep(&dsi_ctx, 20);
+	if (!dsi_ctx.accum_err)
+		s6e3fa9_ktime_msleep(20);
 	mipi_dsi_dcs_enter_sleep_mode_multi(&dsi_ctx);
-	mipi_dsi_msleep(&dsi_ctx, 120);
+	if (!dsi_ctx.accum_err)
+		s6e3fa9_ktime_msleep(120);
 
 	/* Stock swallows display-off errors and always marks off;
 	 * returning the error here would poison panel->enabled and

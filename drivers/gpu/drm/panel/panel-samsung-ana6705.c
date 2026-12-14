@@ -189,9 +189,11 @@ static int ana6705_panel_disable(struct drm_panel *panel)
 
 	/* Both ANA6705 off-command-states are dsi_hs_mode: no LP here. */
 	mipi_dsi_dcs_set_display_off_multi(&dsi_ctx);
-	mipi_dsi_msleep(&dsi_ctx, 20);
+	if (!dsi_ctx.accum_err)
+		ana6705_ktime_msleep(20);
 	mipi_dsi_dcs_enter_sleep_mode_multi(&dsi_ctx);
-	mipi_dsi_msleep(&dsi_ctx, 120);
+	if (!dsi_ctx.accum_err)
+		ana6705_ktime_msleep(120);
 
 	/* Stock swallows display-off errors and always marks off. */
 	if (dsi_ctx.accum_err)
