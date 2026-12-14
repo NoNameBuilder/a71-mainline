@@ -269,7 +269,7 @@ static void qcom_ice_hwkm_init(struct qcom_ice *ice)
 
 int qcom_ice_enable(struct qcom_ice *ice)
 {
-	dev_info(ice->dev, "ice: enable start\n"); /* hang breadcrumb (DO) */
+	dev_dbg(ice->dev, "ice: enable start\n"); /* hang breadcrumb (DO) */
 	qcom_ice_low_power_mode_enable(ice);
 	qcom_ice_optimization_enable(ice);
 	qcom_ice_hwkm_init(ice);

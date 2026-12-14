@@ -1014,8 +1014,8 @@
 	 */
 	fuelgauge_i2c: 12c@14 {
 		compatible = "i2c-gpio";
-		sda-gpios = <&tlmm 101 GPIO_ACTIVE_HIGH>;
-		scl-gpios = <&tlmm 102 GPIO_ACTIVE_HIGH>;
+		sda-gpios = <&tlmm 101 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 102 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
 		/* LOS fragment@133 sets no delay-us (default 5us);
 		 * 2us NAKed FG reads in build143. */
 		i2c-gpio,delay-us = <5>;
@@ -1079,8 +1079,8 @@
 	 */
 	charger_i2c: 12c@13 {
 		compatible = "i2c-gpio";
-		sda-gpios = <&tlmm 42 GPIO_ACTIVE_HIGH>;
-		scl-gpios = <&tlmm 43 GPIO_ACTIVE_HIGH>;
+		sda-gpios = <&tlmm 42 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 43 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
 		/* LOS fragment@39 sets no delay-us (default 5us);
 		 * same s2mu106 family as FG bus 12c@14, which NAKed at 2us. */
 		i2c-gpio,delay-us = <5>;
@@ -1180,8 +1180,8 @@
 	 */
 	grip_i2c: i2c@17 {
 		compatible = "i2c-gpio";
-		sda-gpios = <&tlmm 25 GPIO_ACTIVE_HIGH>;
-		scl-gpios = <&tlmm 26 GPIO_ACTIVE_HIGH>;
+		sda-gpios = <&tlmm 25 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 26 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
 		i2c-gpio,delay-us = <2>;
 		#address-cells = <1>;
 		#size-cells = <0>;
@@ -1227,8 +1227,8 @@
 	 */
 	s2mpb03_i2c: i2c@26 {
 		compatible = "i2c-gpio";
-		sda-gpios = <&tlmm 46 GPIO_ACTIVE_HIGH>;
-		scl-gpios = <&tlmm 47 GPIO_ACTIVE_HIGH>;
+		sda-gpios = <&tlmm 46 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 47 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
 		i2c-gpio,delay-us = <2>;
 		#address-cells = <1>;
 		#size-cells = <0>;
@@ -1660,7 +1660,7 @@
 	 */
 	/* gpio0-3 excluded: stock masks ESE-secure south pins; applying
 	 * qup01 pinmux there stalls (pstore 3ce15b78). Bootloader mux kept. */
-	gpios = /bits/ 16 <4 5 6 7 8 9 10 11 12 17 18 19 20 22 24 25 26 29 31 32
+	gpios = /bits/ 16 <4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32
 		 33 34
 		 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53
 		 54 55 56 57 58 59 60 61 62 63 64 65
@@ -1668,7 +1668,7 @@
 		 78 79 80 81 82 83 84 85 86 87 88 89
 		 90 91 92 93 94 95 96 97 98 99 100 101 102
 		 103 104 105 106 107 110 111 112 113 114 115 116
-		 117 118 118 118 118>;
+		 117 118 118 118 118 118>;
 
 	qup_uart0_default: qup-uart0-default-state {
 		tx-pins {
@@ -2207,6 +2207,14 @@
 		input-enable;
 	};
 
+	/* Touch bus after moving SE7 off GENI/GPI DMA: pads 6/7 as GPIO. */
+	touch_i2c_gpio_default: touch-i2c-gpio-default-state {
+		pins = "gpio6", "gpio7";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
 	/* Stock ufs_reset dedicated pad states (sdmmagpie-pinctrl.dtsi):
 	 * no function= (pad has no mux funcs), pull-down, HDRV3. */
 	ufs_dev_reset_assert: ufs-dev-reset-assert-state {
@@ -2690,16 +2698,20 @@
 };
 
 &i2c7 {
-	/* No sleep state: stock qupv3_se7_i2c_sleep (gpio6/7) is
-	 * unselectable on mainline pinctrl — GPIO6 is legitimately
-	 * co-owned by grip-sub IRQ (5-0020, stock frag94), and mainline
-	 * pinmux owner-tracking rejects a84000's sleep select at probe
-	 * (resources_off) with -EINVAL. Default state stays selected
-	 * across runtime PM; SE7 pins remain qup11 while suspended. */
+	/* Touch bus runs bit-banged on the same two pads instead of the
+	 * GENI SE7/GPI engine. Mainline GPI I2C faults in SMMU CB9
+	 * (PF WNR) on every transfer and wedges a CPU in the event path,
+	 * so switch to the i2c-gpio path that already works on this board
+	 * (grip/charger/fuelgauge buses). GPIO6 is SE7 SCL, GPIO7 SDA. */
+	compatible = "i2c-gpio";
+	sda-gpios = <&tlmm 7 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+	scl-gpios = <&tlmm 6 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+	i2c-gpio,delay-us = <5>;
+	/delete-property/dmas;
+	/delete-property/dma-names;
+	/delete-property/clock-frequency;
 	pinctrl-names = "default";
-	pinctrl-0 = <&qup_i2c7_default>;
-	/* Stock runtime 400 kHz (downstream geni-i2c default). */
-	clock-frequency = <400000>;
+	pinctrl-0 = <&touch_i2c_gpio_default>;
 	status = "okay";
 
 	touchscreen@49 {

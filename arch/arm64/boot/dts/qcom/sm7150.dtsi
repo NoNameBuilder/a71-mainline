@@ -2760,7 +2760,6 @@
 			sd-uhs-sdr12;
 			sd-uhs-sdr25;
 			sd-uhs-sdr50;
-			sd-uhs-sdr104;
 			sd-uhs-ddr50;
 			status = "disabled";
 
@@ -2780,12 +2779,6 @@
 					opp-avg-kBps = <100000 0>;
 				};
 
-				opp-208000000 {
-					opp-hz = /bits/ 64 <208000000>;
-					required-opps = <&rpmhpd_opp_nom>;
-					opp-peak-kBps = <5400000 1600000>;
-					opp-avg-kBps = <200000 0>;
-				};
 			};
 		};
 

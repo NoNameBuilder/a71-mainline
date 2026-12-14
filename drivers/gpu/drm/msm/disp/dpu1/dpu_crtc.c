@@ -1226,7 +1226,7 @@ static void dpu_crtc_enable(struct drm_crtc *crtc,
 	old_crtc_state = drm_atomic_get_old_crtc_state(state, crtc);
 
 	pm_ret = pm_runtime_get_sync(crtc->dev->dev);
-	if (pm_ret)
+	if (pm_ret < 0)
 		dev_warn(crtc->dev->dev, "dpu_crtc_enable: pm_runtime_get_sync failed (%d), skipping early autorefresh stop\n",
 			 pm_ret);
 
