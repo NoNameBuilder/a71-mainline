@@ -224,8 +224,15 @@ static void __dwc3_set_mode(struct work_struct *work)
 		 * DWC_usb32 may need at least 50ms (less for DWC_usb3). To
 		 * keep it consistent across different IPs, let's wait up to
 		 * 100ms before clearing GCTL.CORESOFTRESET.
+		 *
+		 * Tick-independent replacement for msleep(100): split the
+		 * required >=100ms sync delay into 1ms busy chunks so a
+		 * frozen tick/jiffies cannot stall the role flip
+		 * indefinitely. Same pattern as the udelay(1000) polls
+		 * in dwc3_core_soft_reset().
 		 */
-		msleep(100);
+		for (i = 0; i < 100; i++)
+			udelay(1000);
 
 		reg = dwc3_readl(dwc, DWC3_GCTL);
 		reg &= ~DWC3_GCTL_CORESOFTRESET;
