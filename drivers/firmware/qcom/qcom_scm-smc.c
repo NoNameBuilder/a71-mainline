@@ -5,6 +5,7 @@
 #include <linux/cleanup.h>
 #include <linux/io.h>
 #include <linux/errno.h>
+#include <linux/jiffies.h>
 #include <linux/delay.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
@@ -96,21 +97,22 @@ int scm_get_wq_ctx(u32 *wq_ctx, u32 *flags, u32 *more_pending)
 }
 
 static int __scm_smc_do_quirk_handle_waitq(struct device *dev, struct arm_smccc_args *waitq,
-					   struct arm_smccc_res *res)
+					   struct arm_smccc_res *res,
+					   unsigned long deadline, bool *resumed)
 {
 	int ret;
 	u32 wq_ctx, smc_call_ctx;
+	unsigned int remaining_ms;
 	struct arm_smccc_args resume;
 	struct arm_smccc_args *smc = waitq;
 
-	/* NOTE (perf B2): the 10 s bound in qcom_scm_wait_for_wq_completion
-	 * is per-sleep, not per-call. qcom_scm_lock is held across this
-	 * whole loop (caller), so a TZ service repeatedly returning
-	 * WAITQ_SLEEP holds the lock unboundedly in aggregate and blocks
-	 * all other SCM calls behind it. Dropping the lock across the
-	 * wait needs per-call state plumbing + TZ interleaving checks;
-	 * documented here until that lands. */
+	/* qcom_scm_lock is held across this whole loop (caller);
+	 * deadline (caller-set, 10000 ms aggregate) bounds the total
+	 * hold: each sleep gets only the remaining slice. Dropping
+	 * the lock across the wait still needs per-call state
+	 * plumbing + TZ interleaving checks; documented. */
 
+	*resumed = false;
 	qcom_scm_waitq_clear_pending(dev);
 
 	do {
@@ -120,14 +122,22 @@ static int __scm_smc_do_quirk_handle_waitq(struct device *dev, struct arm_smccc_
 			wq_ctx = res->a1;
 			smc_call_ctx = res->a2;
 
+			if (time_after_eq(jiffies, deadline))
+				return -ETIMEDOUT;
+			remaining_ms = jiffies_to_msecs(deadline - jiffies);
+			if (!remaining_ms)
+				return -ETIMEDOUT;
+
 			trace_scm_waitq_sleep(wq_ctx, smc_call_ctx);
-			ret = qcom_scm_wait_for_wq_completion(dev, wq_ctx);
+			ret = qcom_scm_wait_for_wq_completion(dev, wq_ctx,
+							      remaining_ms);
 			if (ret)
 				return ret;
 
 			trace_scm_waitq_resume(smc_call_ctx);
 			fill_wq_resume_args(&resume, smc_call_ctx);
 			smc = &resume;
+			*resumed = true;
 		}
 	} while (res->a0 == QCOM_SCM_WAITQ_SLEEP);
 
@@ -138,16 +148,23 @@ static int __scm_smc_do(struct device *dev, struct arm_smccc_args *smc,
 			struct arm_smccc_res *res, bool atomic)
 {
 	int ret, retry_count = 0;
+	unsigned long deadline;
+	bool resumed = false;
 
 	if (atomic) {
 		__scm_smc_do_quirk(smc, res);
 		return 0;
 	}
 
+	/* Aggregate waitq deadline for this call (EBUSY retry time
+	 * included); handle_waitq slices each sleep from it. */
+	deadline = jiffies + msecs_to_jiffies(10000);
+
 	do {
 		mutex_lock(&qcom_scm_lock);
 
-		ret = __scm_smc_do_quirk_handle_waitq(dev, smc, res);
+		ret = __scm_smc_do_quirk_handle_waitq(dev, smc, res,
+						      deadline, &resumed);
 
 		mutex_unlock(&qcom_scm_lock);
 
@@ -155,6 +172,13 @@ static int __scm_smc_do(struct device *dev, struct arm_smccc_args *smc,
 			return ret;
 
 		if (res->a0 == QCOM_SCM_V2_EBUSY) {
+			/* TZ already accepted+resumed this call once:
+			 * replaying the original SMC would re-enter a
+			 * non-idempotent operation (e.g. PAS auth). */
+			if (resumed) {
+				ret = -EBUSY;
+				break;
+			}
 			if (retry_count++ > QCOM_SCM_EBUSY_MAX_RETRY)
 				break;
 			msleep(QCOM_SCM_EBUSY_WAIT_MS);
@@ -163,7 +187,7 @@ static int __scm_smc_do(struct device *dev, struct arm_smccc_args *smc,
 		}
 	}  while (res->a0 == QCOM_SCM_V2_EBUSY);
 
-	return 0;
+	return ret;
 }
 
 

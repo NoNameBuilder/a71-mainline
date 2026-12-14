@@ -2391,7 +2391,8 @@ static struct qcom_scm_wq_ctx *qcom_scm_get_wq_ctx(struct qcom_scm *scm,
 	return &scm->waitq_ctxs[wq_ctx];
 }
 
-int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
+int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx,
+				    unsigned int remaining_ms)
 {
 	struct qcom_scm *scm = dev_get_drvdata(dev);
 	struct qcom_scm_wq_ctx *ctx;
@@ -2403,13 +2404,19 @@ int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
 	if (IS_ERR(ctx))
 		return PTR_ERR(ctx);
 
+	/* Aggregate deadline already exhausted by earlier quanta. */
+	if (!remaining_ms)
+		return -ETIMEDOUT;
+
 	/*
-	 * Bound the TZ waitq sleep (10000 ms, LOS PROXY_TIMEOUT_MS
-	 * budget; LOS/stock SCM itself is synchronous, no waitq path
-	 * to copy). Generation-scoped: arm + snapshot gen before
-	 * waiting; on timeout disarm so a late wake is dropped by the
-	 * handler instead of latching done=1 and poisoning the next
-	 * waiter on this ctx (stale wake => RESUME for wrong call).
+	 * Bound the TZ waitq sleep by remaining_ms (caller-computed
+	 * slice of the 10000 ms aggregate deadline, LOS
+	 * PROXY_TIMEOUT_MS budget; LOS/stock SCM itself is
+	 * synchronous, no waitq path to copy). Generation-scoped:
+	 * arm + snapshot gen before waiting; on timeout disarm so a
+	 * late wake is dropped by the handler instead of latching
+	 * done=1 and poisoning the next waiter on this ctx (stale
+	 * wake => RESUME for wrong call).
 	 */
 	spin_lock_irqsave(&scm->wq_lock, flags);
 	ctx->armed = true;
@@ -2425,7 +2432,7 @@ int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
 	spin_unlock_irqrestore(&scm->wq_lock, flags);
 
 	ret = wait_event_timeout(ctx->wq, READ_ONCE(ctx->gen) != gen,
-				 msecs_to_jiffies(10000));
+				 msecs_to_jiffies(remaining_ms));
 
 	spin_lock_irqsave(&scm->wq_lock, flags);
 	ctx->armed = false;
@@ -2433,7 +2440,8 @@ int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
 	spin_unlock_irqrestore(&scm->wq_lock, flags);
 
 	if (!ret) {
-		dev_err(dev, "scm: waitq ctx %u timeout after 10000 ms\n", wq_ctx);
+		dev_err(dev, "scm: waitq ctx %u timeout after %u ms\n",
+			wq_ctx, remaining_ms);
 		return -ETIMEDOUT;
 	}
 
