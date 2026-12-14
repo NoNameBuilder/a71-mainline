@@ -2823,7 +2823,7 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 		 * otherwise leave the slot in the wrong state until the
 		 * next physical transition.
 		 */
-		usleep_range(10000, 10500);
+		mdelay(10); /* tick-independent CD settle (was usleep_range) */
 	}
 
 	/* Set the timeout value to max possible */
