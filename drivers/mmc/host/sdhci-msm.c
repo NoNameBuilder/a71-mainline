@@ -2672,12 +2672,26 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 		goto bus_clk_disable;
 	}
 
-	/* Vote for maximum clock rate for maximum performance */
-	pr_info("%s: opp_set_rate(INT_MAX) begin\n", dev_name(&pdev->dev)); /* hang breadcrumb (CW) */
-	ret = dev_pm_opp_set_rate(&pdev->dev, INT_MAX);
-	pr_info("%s: opp_set_rate done ret=%d\n", dev_name(&pdev->dev), ret); /* hang breadcrumb (CW) */
-	if (ret)
-		dev_warn(&pdev->dev, "core clock boost failed\n");
+	/*
+	 * Vote for maximum clock rate for maximum performance. Clamp the
+	 * vote to the highest OPP entry: the clock may round INT_MAX up to
+	 * a rate the OPP table does not cover (e.g. a parent PLL that is
+	 * not usable), which would make dev_pm_opp_set_rate() fail and
+	 * skip the boost.
+	 */
+	{
+		struct dev_pm_opp *opp;
+		unsigned long boost_rate = ULONG_MAX;
+
+		opp = dev_pm_opp_find_freq_floor(&pdev->dev, &boost_rate);
+		if (!IS_ERR(opp)) {
+			dev_pm_opp_put(opp);
+			ret = dev_pm_opp_set_rate(&pdev->dev, boost_rate);
+			if (ret)
+				dev_warn(&pdev->dev,
+					 "core clock boost failed\n");
+		}
+	}
 
 	clk = devm_clk_get(&pdev->dev, "cal");
 	if (IS_ERR(clk))
