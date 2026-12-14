@@ -1605,7 +1605,15 @@ static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
 	}
 
 	ctx->brightness = brightness;
-	ctx->aod_exit_pending = false;
+	/*
+	 * Clear a latched wake only once HLPM is actually exited.
+	 * A failed aod_exit above leaves ctx->aod set and falls
+	 * through to this gamma packet; clearing the latch here
+	 * would strand HLPM: the next nonzero write would take
+	 * the in-HLPM adjust redirect instead of retrying exit.
+	 */
+	if (!ctx->aod)
+		ctx->aod_exit_pending = false;
 
 	return 0;
 }
