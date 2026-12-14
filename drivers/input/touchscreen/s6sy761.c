@@ -1170,19 +1170,42 @@ static void s6sy761_remove(struct i2c_client *client)
 static int s6sy761_runtime_suspend(struct device *dev)
 {
 	struct s6sy761_data *sdata = dev_get_drvdata(dev);
+	int ret;
 
-	return s6sy761_write_burst(sdata,
-				   (u8[]){ S6SY761_APPLICATION_MODE,
-					   S6SY761_APP_SLEEP }, 2);
+	/* Sense writes must serialize against input open/close, which
+	 * hold input->mutex across their helper (incl. the unlocked
+	 * dead-bus retry window). Completing here in that window lets
+	 * the holder's stale retry overwrite this command last
+	 * (ORDER-SWAP). Trylock: never stall/block against a holder;
+	 * -EAGAIN defers to PM core, which re-invokes after it. */
+	if (sdata->input && !mutex_trylock(&sdata->input->mutex))
+		return -EAGAIN;
+
+	ret = s6sy761_write_burst(sdata,
+				  (u8[]){ S6SY761_APPLICATION_MODE,
+					  S6SY761_APP_SLEEP }, 2);
+	if (sdata->input)
+		mutex_unlock(&sdata->input->mutex);
+
+	return ret;
 }
 
 static int s6sy761_runtime_resume(struct device *dev)
 {
 	struct s6sy761_data *sdata = dev_get_drvdata(dev);
+	int ret;
 
-	return s6sy761_write_burst(sdata,
-				   (u8[]){ S6SY761_APPLICATION_MODE,
-					   S6SY761_APP_NORMAL }, 2);
+	/* See runtime_suspend: serialize vs open/close via trylock. */
+	if (sdata->input && !mutex_trylock(&sdata->input->mutex))
+		return -EAGAIN;
+
+	ret = s6sy761_write_burst(sdata,
+				  (u8[]){ S6SY761_APPLICATION_MODE,
+					  S6SY761_APP_NORMAL }, 2);
+	if (sdata->input)
+		mutex_unlock(&sdata->input->mutex);
+
+	return ret;
 }
 
 static int s6sy761_suspend(struct device *dev)
