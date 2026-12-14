@@ -20,6 +20,7 @@
 
 #include <linux/delay.h>
 #include <linux/i2c.h>
+#include <linux/ktime.h>
 #include <linux/jiffies.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
@@ -28,6 +29,7 @@
 #include <linux/pm.h>
 #include <linux/power_supply.h>
 #include <linux/slab.h>
+#include <linux/timekeeping.h>
 #include <linux/workqueue.h>
 
 #define SINGLE_BYTE	1
@@ -405,11 +407,33 @@ static int s2mu106_fg_check_current_level(struct s2mu106_fuelgauge_data *fuelgau
 	return ret_val;
 }
 
+/*
+ * Tick-independent replacement for msleep(ms): sleep in <=10ms
+ * hrtimer (usleep_range) chunks against a monotonic ktime
+ * deadline (s6sy761_ktime_msleep landed pattern), so a stalled
+ * jiffies tick cannot park the caller and the total sleep stays
+ * >= ms even if a chunk returns early.
+ */
+static void s2mu106_ktime_msleep(unsigned int ms)
+{
+	u64 deadline, now, remain_us;
+
+	deadline = ktime_get_mono_fast_ns() + (u64)ms * NSEC_PER_MSEC;
+	now = ktime_get_mono_fast_ns();
+	while ((s64)(deadline - now) > 0) {
+		remain_us = DIV_ROUND_UP(deadline - now, NSEC_PER_USEC);
+		usleep_range(min_t(u64, remain_us, 10000),
+			     min_t(u64, remain_us, 10000));
+		now = ktime_get_mono_fast_ns();
+	}
+}
+
 static void s2mu106_reset_fg(struct s2mu106_fuelgauge_data *fuelgauge)
 {
 	int i;
 	u8 temp = 0;
 
+	mutex_lock(&fuelgauge->fg_reset_lock);
 	mutex_lock(&fuelgauge->fg_lock);
 
 	/* step 0: [Surge test] initialize register of FG */
@@ -457,7 +481,16 @@ static void s2mu106_reset_fg(struct s2mu106_fuelgauge_data *fuelgauge)
 
 	/* Dumpdone. Re-calculate SOC */
 	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1E, 0x0F);
-	msleep(300);
+	/*
+	 * Table programming above is done; recalc runs in HW. Drop
+	 * fg_lock across the wait so MONOUT getters are not parked
+	 * 300ms. fg_reset_lock (held from entry) serializes resets
+	 * and dumpdone sequences against each other; mode is re-read
+	 * under fg_lock after the wait.
+	 */
+	mutex_unlock(&fuelgauge->fg_lock);
+	s2mu106_ktime_msleep(300);
+	mutex_lock(&fuelgauge->fg_lock);
 
 	/* If it was voltage mode, recover it */
 	if (fuelgauge->mode == HIGH_SOC_VOLTAGE_MODE) {
@@ -468,6 +501,7 @@ static void s2mu106_reset_fg(struct s2mu106_fuelgauge_data *fuelgauge)
 	}
 
 	mutex_unlock(&fuelgauge->fg_lock);
+	mutex_unlock(&fuelgauge->fg_reset_lock);
 
 	pr_info("%s: Reset FG completed\n", __func__);
 }
@@ -759,7 +793,10 @@ static int s2mu106_get_cycle(struct s2mu106_fuelgauge_data *fuelgauge)
 
 	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x27);
 
-	msleep(50);
+	/* fg_lock stays held across the settle: MONOUT_SEL is a shared
+	 * mux (0x16/0x17/0x18/0x27 getters); dropping it would let a
+	 * concurrent getter steal MONOUT and corrupt this read. */
+	s2mu106_ktime_msleep(50);
 
 	if (s2mu106_read_reg(fuelgauge->i2c, S2MU106_REG_MONOUT, data) < 0)
 		goto err;
@@ -990,7 +1027,7 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 		if (fuelgauge->reg_OTP_52 != reg_OTP_52 || fuelgauge->reg_OTP_53 != reg_OTP_53) {
 
 			s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1F, 0x40);
-			msleep(50);
+			s2mu106_ktime_msleep(50);
 			s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1F, 0x01);
 
 			s2mu106_read_reg_byte(fuelgauge->i2c, 0x53, &reg_OTP_53);
@@ -1002,7 +1039,7 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 
 			if (fuelgauge->reg_OTP_52 != reg_OTP_52 || fuelgauge->reg_OTP_53 != reg_OTP_53) {
 				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1F, 0x40);
-				msleep(50);
+				s2mu106_ktime_msleep(50);
 				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1F, 0x01);
 				dev_err(&fuelgauge->i2c->dev, "%s : 2nd reset\n", __func__);
 			}
@@ -1224,15 +1261,17 @@ batcap_learn_init:
 			if (low_voltage_limit_cnt >= fuelgauge->low_voltage_limit_cnt) {
 				dev_info(&fuelgauge->i2c->dev, "%s: Low voltage WA in normal temperature.\n", __func__);
 
+				mutex_lock(&fuelgauge->fg_reset_lock);
 				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x29, 0x07);
 
 				/* Dumpdone. Re-calculate SOC */
 				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1E, 0x0F);
-				msleep(300);
+				s2mu106_ktime_msleep(300);
 
 				s2mu106_read_reg_byte(fuelgauge->i2c, 0x29, &temp);
 				temp &= 0xFE;
 				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x29, temp);
+				mutex_unlock(&fuelgauge->fg_reset_lock);
 
 				low_voltage_limit_cnt = 0;
 			}
@@ -1448,7 +1487,10 @@ static int s2mu106_get_avgvbat(struct s2mu106_fuelgauge_data *fuelgauge)
 
 	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x16);
 
-	msleep(50);
+	/* fg_lock stays held across the settle: MONOUT_SEL is a shared
+	 * mux (0x16/0x17/0x18/0x27 getters); dropping it would let a
+	 * concurrent getter steal MONOUT and corrupt this read. */
+	s2mu106_ktime_msleep(50);
 
 	if (s2mu106_read_reg(fuelgauge->i2c, S2MU106_REG_MONOUT, data) < 0)
 		goto err;
@@ -1935,6 +1977,7 @@ static int s2mu106_fuelgauge_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	mutex_init(&fuelgauge->fg_lock);
+	mutex_init(&fuelgauge->fg_reset_lock);
 	fuelgauge->factory_internal_resistance_uohm = -EINVAL;
 
 	fuelgauge->i2c = client;
