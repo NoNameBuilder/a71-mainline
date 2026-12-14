@@ -301,6 +301,7 @@ struct sdhci_msm_host {
 	u32 dll_config;
 	u32 ddr_config;
 	bool vqmmc_enabled;
+	struct delayed_work cd_recheck_work;
 };
 
 static const struct sdhci_msm_offset *sdhci_priv_msm_offset(struct sdhci_host *host)
@@ -1558,9 +1559,22 @@ static int sdhci_msm_set_vqmmc(struct sdhci_msm_host *msm_host,
 	return ret;
 }
 
+static void sdhci_msm_cd_recheck_work(struct work_struct *work)
+{
+	struct sdhci_msm_host *msm_host =
+		container_of(work, struct sdhci_msm_host, cd_recheck_work.work);
+	int cd;
+
+	cd = mmc_gpio_get_cd(msm_host->mmc);
+	if (cd >= 0 && (!!cd) != (!!msm_host->mmc->card))
+		mmc_detect_change(msm_host->mmc, msecs_to_jiffies(200));
+}
+
 static inline void sdhci_msm_init_pwr_irq_wait(struct sdhci_msm_host *msm_host)
 {
 	init_waitqueue_head(&msm_host->pwr_irq_wait);
+	INIT_DELAYED_WORK(&msm_host->cd_recheck_work,
+			    sdhci_msm_cd_recheck_work);
 }
 
 static inline void sdhci_msm_complete_pwr_irq_wait(
@@ -2860,6 +2874,8 @@ static void sdhci_msm_remove(struct platform_device *pdev)
 	int dead = (readl_relaxed(host->ioaddr + SDHCI_INT_STATUS) ==
 		    0xffffffff);
 
+	cancel_delayed_work_sync(&msm_host->cd_recheck_work);
+
 	sdhci_remove_host(host, dead);
 
 	pm_runtime_get_sync(&pdev->dev);
@@ -2899,6 +2915,18 @@ static int sdhci_msm_runtime_resume(struct device *dev)
 	unsigned long flags;
 	int ret;
 
+	/* Resample CD before any early return (error paths below
+	 * must not skip it; LOS notifier is unconditional). */
+	{
+		int cd = mmc_gpio_get_cd(host->mmc);
+
+		if (cd < 0 || (!!cd) != (!!host->mmc->card))
+			mmc_detect_change(host->mmc, 0);
+		queue_delayed_work(system_freezable_wq,
+				   &msm_host->cd_recheck_work,
+				   msecs_to_jiffies(60));
+	}
+
 	ret = clk_bulk_prepare_enable(ARRAY_SIZE(msm_host->bulk_clks),
 				       msm_host->bulk_clks);
 	if (ret)
@@ -2923,29 +2951,32 @@ static int sdhci_msm_runtime_resume(struct device *dev)
 	host->runtime_suspended = false;
 	spin_unlock_irqrestore(&host->lock, flags);
 
-	/*
-	 * A card transition during system suspend may never reach us:
-	 * the CD IRQ is a threaded ONESHOT on a freezable workqueue, so
-	 * an edge that is not latched by the GPIO controller while IRQ
-	 * delivery is masked is lost, and mainline has no equivalent of
-	 * LOS mmc_pm_notify's POST_SUSPEND get_cd resample. Resample the
-	 * level here (also covers the pm_runtime_force_resume path) and
-	 * let mmc_rescan reconcile only on a genuine mismatch, so the
-	 * common case (level matches registered state, e.g. every
-	 * autosuspend wake during DLL tuning) costs one GPIO read.
-	 */
-	{
-		int cd = mmc_gpio_get_cd(host->mmc);
+	return ret;
+}
 
-		if (cd >= 0 && (!!cd) != (!!host->mmc->card))
-			mmc_detect_change(host->mmc, 0);
-	}
+static int sdhci_msm_suspend(struct device *dev)
+{
+	pm_runtime_force_suspend(dev);
+	return 0;
+}
 
+static int sdhci_msm_resume(struct device *dev)
+{
+	struct sdhci_host *host = dev_get_drvdata(dev);
+	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
+	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
+	int cd = mmc_gpio_get_cd(host->mmc);
+	int ret = pm_runtime_force_resume(dev);
+
+	if (cd < 0 || (!!cd) != (!!host->mmc->card))
+		mmc_detect_change(host->mmc, 0);
+	queue_delayed_work(system_freezable_wq, &msm_host->cd_recheck_work,
+			   msecs_to_jiffies(60));
 	return ret;
 }
 
 static const struct dev_pm_ops sdhci_msm_pm_ops = {
-	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+	SYSTEM_SLEEP_PM_OPS(sdhci_msm_suspend, sdhci_msm_resume)
 	RUNTIME_PM_OPS(sdhci_msm_runtime_suspend, sdhci_msm_runtime_resume, NULL)
 };
 
