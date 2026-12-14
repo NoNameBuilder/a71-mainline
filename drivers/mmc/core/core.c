@@ -2203,18 +2203,24 @@ int mmc_detect_card_removed(struct mmc_host *host)
 		return ret;
 
 	host->detect_change = 0;
-	if (!ret) {
+	if (!ret)
 		ret = _mmc_detect_card_removed(host);
-		if (ret && ((host->caps & MMC_CAP_NEEDS_POLL) ||
-				mmc_card_removed(card) ||
-				(host->caps2 & MMC_CAP2_DETECT_ON_ERR))) {
-			/*
-			 * Schedule a detect work as soon as possible to let a
-			 * rescan handle the card removal.
-			 */
-			cancel_delayed_work(&host->detect);
-			_mmc_detect_change(host, 0, false);
-		}
+
+	/*
+	 * Also schedule a rescan when the card was already marked
+	 * removed on entry (ret=1 above): without this, a pre-removed
+	 * entry never queues detect work from this path and the
+	 * removal is left unrescanned until the next detect cycle.
+	 */
+	if (ret && ((host->caps & MMC_CAP_NEEDS_POLL) ||
+			mmc_card_removed(card) ||
+			(host->caps2 & MMC_CAP2_DETECT_ON_ERR))) {
+		/*
+		 * Schedule a detect work as soon as possible to let a
+		 * rescan handle the card removal.
+		 */
+		cancel_delayed_work(&host->detect);
+		_mmc_detect_change(host, 0, false);
 	}
 
 	return ret;
