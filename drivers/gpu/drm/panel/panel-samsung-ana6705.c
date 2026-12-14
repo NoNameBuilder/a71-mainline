@@ -419,7 +419,24 @@ static int ana6705_panel_enable(struct drm_panel *panel)
 	 * afterwards; the duplicate packet is idempotent.
 	 */
 	if (ctx->panel.backlight) {
-		ret = backlight_enable(ctx->panel.backlight);
+		int attempt;
+
+		/* Bounded gamma retry (P3 residual): the sequential
+		 * packet aborts on its first NACK, consuming one burst
+		 * token per attempt, so a burst of 2+ kills both this
+		 * inner replay and the outer drm_panel_enable()
+		 * replay, leaving the panel enabled but dark until
+		 * the next brightness event. Three attempts here plus
+		 * the outer replay rescue bursts up to 3 tokens;
+		 * persistent failure stays non-fatal (P3). Safe here:
+		 * backlight update_lock is released between attempts.
+		 * Mirror of s6e3fa9_panel_enable().
+		 */
+		for (attempt = 0; attempt < 3; attempt++) {
+			ret = backlight_enable(ctx->panel.backlight);
+			if (ret >= 0)
+				break;
+		}
 		if (ret < 0)
 			dev_warn(&ctx->dsi->dev, "brightness gamma failed: %d (continuing)\n",
 				 ret);
@@ -430,6 +447,15 @@ static int ana6705_panel_enable(struct drm_panel *panel)
 	 * no frame DMA can be in flight yet (see s6e3fa9).
 	 */
 	ret = mipi_dsi_dcs_set_display_on(ctx->dsi);
+	if (ret < 0) {
+		/* One retry: display-on is idempotent, and a single
+		 * NACK otherwise aborts .enable (the outer gamma
+		 * replay never runs) with the packet already sent.
+		 * Persistent failure stays fatal, as today. Mirror
+		 * of s6e3fa9_panel_enable().
+		 */
+		ret = mipi_dsi_dcs_set_display_on(ctx->dsi);
+	}
 	if (ret < 0) {
 		dev_err(&ctx->dsi->dev, "display-on failed: %d\n", ret);
 		return ret;
