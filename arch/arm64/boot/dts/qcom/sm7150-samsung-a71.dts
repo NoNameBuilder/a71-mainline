@@ -962,9 +962,9 @@
 		compatible = "i2c-gpio";
 		sda-gpios = <&tlmm 101 GPIO_ACTIVE_HIGH>;
 		scl-gpios = <&tlmm 102 GPIO_ACTIVE_HIGH>;
-		/* Stock bitbang buses run with 2us delay (fragment@99
-		 * pattern); build143 FG reads NAKed at 0 delay. */
-		i2c-gpio,delay-us = <2>;
+		/* LOS fragment@133 sets no delay-us (default 5us);
+		 * 2us NAKed FG reads in build143. */
+		i2c-gpio,delay-us = <5>;
 		#address-cells = <1>;
 		#size-cells = <0>;
 		pinctrl-names = "default";

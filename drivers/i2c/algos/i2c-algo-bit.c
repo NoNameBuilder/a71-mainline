@@ -75,6 +75,8 @@ static inline void scllo(struct i2c_algo_bit_data *adap)
 static int sclhi(struct i2c_algo_bit_data *adap)
 {
 	unsigned long start;
+	unsigned long loops = 0;
+	const unsigned long max_loops = 250000; /* ~100ms at ~0.4us/poll, tick-independent */
 
 	setscl(adap, 1);
 
@@ -89,7 +91,8 @@ static int sclhi(struct i2c_algo_bit_data *adap)
 		 * chips may hold it low ("clock stretching") while they
 		 * are processing data internally.
 		 */
-		if (time_after(jiffies, start + adap->timeout)) {
+		if (++loops > max_loops ||
+		    time_after(jiffies, start + adap->timeout)) {
 			/* Test one last time, as we may have been preempted
 			 * between last check and timeout test.
 			 */
