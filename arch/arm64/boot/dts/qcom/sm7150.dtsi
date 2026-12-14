@@ -614,16 +614,6 @@
 			status = "disabled";
 		};
 
-		mdss_dsi0_pll: dsi-pll@ae94a00 {
-			reg = <0 0xae94a00 0 0x200>;
-			status = "disabled";
-		};
-
-		mdss_dsi1_pll: dsi-pll@ae96a00 {
-			reg = <0 0xae96a00 0 0x200>;
-			status = "disabled";
-		};
-
 		/* @22 creates qcom,dsi-display{,-secondary} with no status:
 		 * devices instantiate, no driver matches, strict
 		 * sync_state never fires for rpmhpd/qnoc (build102
@@ -693,14 +683,6 @@
 
 		sde_rscc: rscc@af20000 {
 			reg = <0 0xaf20000 0 0x100>;
-		};
-
-		titan_top_gdsc: gdsc@ad0c1c4 {
-			reg = <0 0xad0c1c4 0 0x4>;
-		};
-
-		ufs_phy_gdsc: gdsc@177004 {
-			reg = <0 0x177004 0 0x4>;
 		};
 
 		/* Keep slim_aud label: r06 fragment@47 fixup targets it. */
@@ -1899,7 +1881,7 @@
 
 		usb0: usb_1: usb@a600000 {
 			compatible = "qcom,sm7150-dwc3", "qcom,snps-dwc3";
-			reg = <0 0x0a600000 0 0xfc100>;
+			reg = <0 0x0a600000 0 0x100000>;
 			#address-cells = <1>;
 			#size-cells = <0>;
 
@@ -1966,11 +1948,13 @@
 			clocks = <&gcc GCC_USB3_PRIM_PHY_AUX_CLK>,
 				 <&gcc GCC_USB3_PRIM_CLKREF_CLK>,
 				 <&gcc GCC_USB3_PRIM_PHY_COM_AUX_CLK>,
-				 <&gcc GCC_USB3_PRIM_PHY_PIPE_CLK>;
+				 <&gcc GCC_USB3_PRIM_PHY_PIPE_CLK>,
+				 <&gcc GCC_USB_PHY_CFG_AHB2PHY_CLK>;
 			clock-names = "aux",
 				      "ref",
 				      "com_aux",
-				      "usb3_pipe";
+				      "usb3_pipe",
+				      "cfg_ahb";
 
 			resets = <&gcc GCC_USB3_DP_PHY_PRIM_BCR>,
 				 <&gcc GCC_USB3_PHY_PRIM_BCR>;
