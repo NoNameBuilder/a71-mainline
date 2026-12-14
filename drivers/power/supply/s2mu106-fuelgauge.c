@@ -298,8 +298,13 @@ static int s2mu106_write_reg(struct i2c_client *client, int reg, u8 *buf)
 {
 #if SINGLE_BYTE
 	int ret = 0;
-	s2mu106_write_and_verify_reg_byte(client, reg, buf[0]);
-	s2mu106_write_and_verify_reg_byte(client, reg+1, buf[1]);
+
+	ret = s2mu106_write_and_verify_reg_byte(client, reg, buf[0]);
+	if (ret < 0)
+		return ret;
+	ret = s2mu106_write_and_verify_reg_byte(client, reg+1, buf[1]);
+	if (ret < 0)
+		return ret;
 #else
 	int ret, i = 0;
 
@@ -324,8 +329,13 @@ static int s2mu106_read_reg(struct i2c_client *client, int reg, u8 *buf)
 #if SINGLE_BYTE
 	int ret = 0;
 	u8 data1 = 0, data2 = 0;
-	s2mu106_read_reg_byte(client, reg, &data1);
-	s2mu106_read_reg_byte(client, reg+1, &data2);
+
+	ret = s2mu106_read_reg_byte(client, reg, &data1);
+	if (ret < 0)
+		return ret;
+	ret = s2mu106_read_reg_byte(client, reg+1, &data2);
+	if (ret < 0)
+		return ret;
 	buf[0] = data1;
 	buf[1] = data2;
 #else
@@ -934,6 +944,13 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 			"0x1F(%02x), 0x1E(%02x)\n", __func__, fuelgauge->reg_OTP_52, fuelgauge->reg_OTP_53,
 			reg_OTP_52, reg_OTP_53, por_state, reg_1E);
 
+	/* LOS probe-tail short-circuit: during probe the charger psy
+	 * may not exist yet; skip the full tail (avg reads etc.) that
+	 * mainline used to run unconditionally here. */
+	if (!fuelgauge->probe_done &&
+	    !power_supply_get_by_name("s2mu106-charger"))
+		return -EINVAL;
+
 	if(((por_state != 0x00) || (reg_1E != 0x03)) ||
 		(fuelgauge->probe_done == true &&
 		(fuelgauge->reg_OTP_52 != reg_OTP_52 || fuelgauge->reg_OTP_53 != reg_OTP_53))) {
@@ -988,6 +1005,8 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 	fuelgauge->ui_soc = fuelgauge->rsoc / 100;
 
 	avg_current = s2mu106_get_avgcurrent(fuelgauge);
+	if (avg_current == -EINVAL)
+		return -EINVAL;
 	avg_vbat = s2mu106_get_avgvbat(fuelgauge);
 	vbat = s2mu106_get_vbat(fuelgauge);
 	curr = s2mu106_get_current(fuelgauge);
