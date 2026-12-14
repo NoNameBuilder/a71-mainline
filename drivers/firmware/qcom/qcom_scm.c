@@ -50,6 +50,7 @@ struct qcom_scm_wq_ctx {
 	wait_queue_head_t wq;
 	unsigned int gen;
 	bool armed;
+	bool pending;
 };
 
 struct qcom_scm {
@@ -2413,6 +2414,14 @@ int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
 	spin_lock_irqsave(&scm->wq_lock, flags);
 	ctx->armed = true;
 	gen = ctx->gen;
+	/* Prearm wake latched before we armed (SMC->wait window):
+	 * consume it instead of sleeping full timeout (S1). */
+	if (ctx->pending) {
+		ctx->pending = false;
+		ctx->armed = false;
+		spin_unlock_irqrestore(&scm->wq_lock, flags);
+		return 0;
+	}
 	spin_unlock_irqrestore(&scm->wq_lock, flags);
 
 	ret = wait_event_timeout(ctx->wq, READ_ONCE(ctx->gen) != gen,
@@ -2420,6 +2429,7 @@ int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
 
 	spin_lock_irqsave(&scm->wq_lock, flags);
 	ctx->armed = false;
+	ctx->pending = false;
 	spin_unlock_irqrestore(&scm->wq_lock, flags);
 
 	if (!ret) {
@@ -2428,6 +2438,21 @@ int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
 	}
 
 	return 0;
+}
+
+/* Clear latched prearm wakes from previous SCM calls before issuing
+ * a new SMC, so only wakes after this issue can latch-consume.
+ */
+void qcom_scm_waitq_clear_pending(struct device *dev)
+{
+	struct qcom_scm *scm = dev_get_drvdata(dev);
+	unsigned long flags;
+	unsigned int i;
+
+	spin_lock_irqsave(&scm->wq_lock, flags);
+	for (i = 0; i < scm->wq_cnt; i++)
+		scm->waitq_ctxs[i].pending = false;
+	spin_unlock_irqrestore(&scm->wq_lock, flags);
 }
 
 static int qcom_scm_waitq_wakeup(struct qcom_scm *scm, unsigned int wq_ctx)
@@ -2445,8 +2470,12 @@ static int qcom_scm_waitq_wakeup(struct qcom_scm *scm, unsigned int wq_ctx)
 		ctx->gen++;
 		wake_up_interruptible(&ctx->wq);
 	} else {
-		dev_warn_ratelimited(scm->dev,
-			"scm: dropping stale waitq wakeup ctx %u\n", wq_ctx);
+		/* Wake arrived before waiter armed (issued during SMC
+		 * execution): latch it for the waiter entry check.
+		 * Pre-SMC clear (qcom_scm_waitq_clear_pending) discards
+		 * latches from previous calls. */
+		ctx->pending = true;
+		ctx->gen++;
 	}
 	spin_unlock_irqrestore(&scm->wq_lock, flags);
 

@@ -67,6 +67,7 @@ struct qcom_scm_res {
 };
 
 int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx);
+void qcom_scm_waitq_clear_pending(struct device *dev);
 int scm_get_wq_ctx(u32 *wq_ctx, u32 *flags, u32 *more_pending);
 
 #define SCM_SMC_FNID(s, c)	((((s) & 0xFF) << 8) | ((c) & 0xFF))

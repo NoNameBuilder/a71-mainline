@@ -111,6 +111,8 @@ static int __scm_smc_do_quirk_handle_waitq(struct device *dev, struct arm_smccc_
 	 * wait needs per-call state plumbing + TZ interleaving checks;
 	 * documented here until that lands. */
 
+	qcom_scm_waitq_clear_pending(dev);
+
 	do {
 		__scm_smc_do_quirk(smc, res);
 
