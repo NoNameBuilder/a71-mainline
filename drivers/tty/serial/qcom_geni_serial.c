@@ -1270,6 +1270,22 @@ static int qcom_geni_serial_startup(struct uart_port *uport)
 	qcom_geni_serial_start_rx(uport);
 	uart_port_unlock_irq(uport);
 
+	/*
+	 * Drop bytes left in the RX FIFO by the bootloader or a previous
+	 * user of the port.  HCI and other framed protocols treat the first
+	 * stale byte as a packet type and abort frame reassembly; console
+	 * ports keep their input.
+	 */
+	if (!uart_console(uport)) {
+		for (int i = 0; i < 64; i++) {
+			u32 status = readl(uport->membase + SE_GENI_RX_FIFO_STATUS);
+
+			if (!(status & RX_FIFO_WC_MSK))
+				break;
+			readl(uport->membase + SE_GENI_RX_FIFOn);
+		}
+	}
+
 	enable_irq(uport->irq);
 
 	return 0;

@@ -5263,7 +5263,14 @@ link_startup:
 	ret = ufshcd_make_hba_operational(hba);
 out:
 	if (ret)
-		dev_err(hba->dev, "link startup failed %d\n", ret);
+		dev_err(hba->dev,
+			"link startup failed %d (UECPA=0x%x UECDL=0x%x UECN=0x%x UECT=0x%x dev_present=%d)\n",
+			ret,
+			ufshcd_readl(hba, REG_UIC_ERROR_CODE_PHY_ADAPTER_LAYER),
+			ufshcd_readl(hba, REG_UIC_ERROR_CODE_DATA_LINK_LAYER),
+			ufshcd_readl(hba, REG_UIC_ERROR_CODE_NETWORK_LAYER),
+			ufshcd_readl(hba, REG_UIC_ERROR_CODE_TRANSPORT_LAYER),
+			ufshcd_is_device_present(hba));
 	return ret;
 }
 
