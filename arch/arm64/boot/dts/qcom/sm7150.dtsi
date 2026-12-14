@@ -2011,8 +2011,8 @@
 			};
 
 			/*
-			 * Stock qusb2 legacy efuse window @0x780200,
-			 * trim = bits[27:25] of u32 there (sc7180 pattern).
+			 * Stock qusb2 legacy efuse window @0x780258 (LOS
+			 * efuse_addr), trim = bits[27:25] of u32 there.
 			 */
 			qusb2p_hstx_trim: hstx-trim@258 {
 				reg = <0x258 0x4>;
