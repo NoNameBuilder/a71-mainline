@@ -52,7 +52,18 @@ struct qcom_adsp_sensors {
 	struct device *dev;
 	struct pdr_handle *pdr;
 	struct mutex lock;
+	/* Serializes attach/detach invokes (each may block up to the
+	 * 10s FastRPC invoke timeout) without holding @lock, so
+	 * read_raw is not stalled behind an invoke.
+	 */
+	struct mutex attach_lock;
 	bool sensor_pd_up;
+	/* Shadow of the FastRPC client's attached latch, kept in sync
+	 * by this (sole) caller: set only on attach success observed
+	 * while sensor_pd is still up, cleared on any detach attempt
+	 * (see fastrpc detach force-clear). Guarded by @lock.
+	 */
+	bool sns_attached;
 	struct qcom_fastrpc_client *fastrpc_client;
 	struct sns_sample samples[SNS_NUM];
 };
@@ -223,6 +234,48 @@ static int qcom_adsp_sensors_register_iio(struct qcom_adsp_sensors *adsp)
 	return 0;
 }
 
+/*
+ * Attach sensor_pd once, if up and not already attached. Bounded:
+ * a single invoke per call (the FastRPC invoke itself times out
+ * after 10s); @lock is dropped before the invoke and state is
+ * re-checked after, so read_raw does not stall behind it.
+ * @attach_lock serializes this against detach so attach/detach
+ * invokes on the same client never run concurrently.
+ * Returns 0 also when there was nothing to do (already attached,
+ * PD down, or no client); the dev_info/warn lines below are the
+ * only record of an actual invoke attempt.
+ */
+static int qcom_adsp_sensors_attach_once(struct qcom_adsp_sensors *adsp)
+{
+	struct qcom_fastrpc_client *client;
+	int ret;
+
+	mutex_lock(&adsp->attach_lock);
+	mutex_lock(&adsp->lock);
+	if (!adsp->sensor_pd_up || !adsp->fastrpc_client || adsp->sns_attached) {
+		mutex_unlock(&adsp->lock);
+		mutex_unlock(&adsp->attach_lock);
+		return 0;
+	}
+	client = adsp->fastrpc_client;
+	mutex_unlock(&adsp->lock);
+
+	ret = qcom_fastrpc_client_attach_sns(client);
+	if (ret) {
+		dev_warn(adsp->dev, "adsp-sensors: fastrpc attach sns failed (%d)\n", ret);
+	} else {
+		dev_info(adsp->dev, "adsp-sensors: fastrpc attach sns ok\n");
+		dev_info(adsp->dev, "adsp-sensors: sns register capture pending (GAP-2)\n");
+		mutex_lock(&adsp->lock);
+		if (adsp->sensor_pd_up)
+			adsp->sns_attached = true;
+		mutex_unlock(&adsp->lock);
+	}
+
+	mutex_unlock(&adsp->attach_lock);
+	return ret;
+}
+
 static void qcom_adsp_sensors_pdr_callback(int state, char *service_path,
 					   void *priv)
 {
@@ -231,44 +284,57 @@ static void qcom_adsp_sensors_pdr_callback(int state, char *service_path,
 	if (strcmp(service_path, ADSP_SENSORS_SERVICE_PATH))
 		return;
 
-	guard(mutex)(&adsp->lock);
 	if (state == SERVREG_SERVICE_STATE_UP) {
+		guard(mutex)(&adsp->lock);
 		adsp->sensor_pd_up = true;
 		dev_info(adsp->dev, "adsp-sensors: sensor_pd up\n");
-		/* ponytail: attach under PDR callback lock; move to workqueue
-		 * if invoke latency in callback context blocks PDR handling.
-		 */
-		if (adsp->fastrpc_client) {
-			int ret = qcom_fastrpc_client_attach_sns(adsp->fastrpc_client);
-
-			if (ret)
-				dev_warn(adsp->dev, "adsp-sensors: fastrpc attach sns failed (%d)\n", ret);
-			else {
-				dev_info(adsp->dev, "adsp-sensors: fastrpc attach sns ok\n");
-				dev_info(adsp->dev, "adsp-sensors: sns register capture pending (GAP-2)\n");
-			}
-		}
+		/* lock scope ends before the attach invoke below */
 	} else if (state == SERVREG_SERVICE_STATE_DOWN ||
 		   state == SERVREG_SERVICE_STATE_EARLY_DOWN) {
+		struct qcom_fastrpc_client *client;
 		unsigned int i;
+		int ret = 0;
 
+		mutex_lock(&adsp->attach_lock);
+		mutex_lock(&adsp->lock);
 		adsp->sensor_pd_up = false;
 		for (i = 0; i < SNS_NUM; i++)
 			adsp->samples[i].valid = false;
+		client = adsp->fastrpc_client;
 		dev_info(adsp->dev, "adsp-sensors: sensor_pd down\n");
-		if (adsp->fastrpc_client) {
-			int ret = qcom_fastrpc_client_detach(adsp->fastrpc_client);
-
+		mutex_unlock(&adsp->lock);
+		/* detach invoke runs with @lock dropped */
+		if (client) {
+			ret = qcom_fastrpc_client_detach(client);
+			/*
+			 * Force-clear the shadow latch on any detach
+			 * outcome: on failure the PD is going/gone, so
+			 * the next UP must re-attach for real instead
+			 * of hitting the stale-attach no-op in
+			 * qcom_fastrpc_client_attach_sns. The FastRPC
+			 * core latch is force-cleared likewise
+			 * (drivers/misc/fastrpc.c detach).
+			 */
+			mutex_lock(&adsp->lock);
+			adsp->sns_attached = false;
+			mutex_unlock(&adsp->lock);
 			if (ret)
 				dev_warn(adsp->dev, "adsp-sensors: fastrpc detach sns failed (%d)\n", ret);
 		}
+		mutex_unlock(&adsp->attach_lock);
+		return;
+	} else {
+		return;
 	}
+
+	qcom_adsp_sensors_attach_once(adsp);
 }
 
 static int qcom_adsp_sensors_probe(struct platform_device *pdev)
 {
 	struct qcom_adsp_sensors *adsp;
 	struct pdr_service *pds;
+	bool pd_up_unattached;
 	int ret;
 
 	adsp = devm_kzalloc(&pdev->dev, sizeof(*adsp), GFP_KERNEL);
@@ -277,43 +343,79 @@ static int qcom_adsp_sensors_probe(struct platform_device *pdev)
 
 	adsp->dev = &pdev->dev;
 	mutex_init(&adsp->lock);
+	mutex_init(&adsp->attach_lock);
 	dev_set_drvdata(&pdev->dev, adsp);
 
+	/*
+	 * Allocate the FastRPC client BEFORE the PDR lookup: once the
+	 * lookup is added, an async UP indication can land at any
+	 * moment, and the callback must never observe a NULL client
+	 * with sensor_pd_up=true and no later re-check (latched-never-
+	 * attached race). The post-probe attach_once below covers any
+	 * UP that still beats probe completion.
+	 */
+	adsp->fastrpc_client = qcom_fastrpc_client_alloc(&pdev->dev);
+	if (IS_ERR(adsp->fastrpc_client)) {
+		int ret = PTR_ERR(adsp->fastrpc_client);
+
+		adsp->fastrpc_client = NULL;
+		/*
+		 * Session pool full (-EBUSY from fastrpc_user_create)
+		 * is transient under userspace pressure, not a fatal
+		 * probe error: defer and let the driver core retry
+		 * when a session frees up. Other errors stay fatal.
+		 * The userspace-facing -EBUSY in the ioctl path is
+		 * unchanged.
+		 */
+		if (ret == -EBUSY)
+			ret = -EPROBE_DEFER;
+		return dev_err_probe(&pdev->dev, ret,
+				     "adsp-sensors: fastrpc client alloc failed\n");
+	}
+
 	adsp->pdr = pdr_handle_alloc(qcom_adsp_sensors_pdr_callback, adsp);
-	if (IS_ERR(adsp->pdr))
+	if (IS_ERR(adsp->pdr)) {
+		qcom_fastrpc_client_free(adsp->fastrpc_client);
+		adsp->fastrpc_client = NULL;
 		return dev_err_probe(&pdev->dev, -EPROBE_DEFER,
 				     "adsp-sensors: pdr_handle_alloc failed\n");
+	}
 
 	pds = pdr_add_lookup(adsp->pdr, ADSP_SENSORS_SERVICE_NAME,
 			     ADSP_SENSORS_SERVICE_PATH);
 	if (IS_ERR(pds)) {
 		pdr_handle_release(adsp->pdr);
 		adsp->pdr = NULL;
+		qcom_fastrpc_client_free(adsp->fastrpc_client);
+		adsp->fastrpc_client = NULL;
 		return dev_err_probe(&pdev->dev, -EPROBE_DEFER,
 				     "adsp-sensors: pdr_add_lookup failed\n");
 	}
 
-	adsp->fastrpc_client = qcom_fastrpc_client_alloc(&pdev->dev);
-	if (IS_ERR(adsp->fastrpc_client)) {
-		int ret = PTR_ERR(adsp->fastrpc_client);
-
-		adsp->fastrpc_client = NULL;
-		pdr_handle_release(adsp->pdr);
-		adsp->pdr = NULL;
-		return dev_err_probe(&pdev->dev, ret,
-				     "adsp-sensors: fastrpc client alloc failed\n");
-	}
-
 	ret = qcom_adsp_sensors_register_iio(adsp);
 	if (ret) {
-		qcom_fastrpc_client_free(adsp->fastrpc_client);
-		adsp->fastrpc_client = NULL;
 		pdr_handle_release(adsp->pdr);
 		adsp->pdr = NULL;
+		qcom_fastrpc_client_free(adsp->fastrpc_client);
+		adsp->fastrpc_client = NULL;
 		return dev_err_probe(&pdev->dev, ret,
 				     "adsp-sensors: iio register failed\n");
 	}
 	dev_info(&pdev->dev, "adsp-sensors: iio registered accel gyro mag light prox (sns wire pending GAP-2)\n");
+
+	/*
+	 * Catch an UP indication that landed while probe was running
+	 * (client existed, but the callback's attach may have raced
+	 * IIO registration or failed): attach once here if still up
+	 * and not attached. Failure is warn-only (logged in
+	 * attach_once); probe still succeeds and the next UP retries.
+	 */
+	{
+		guard(mutex)(&adsp->lock);
+		pd_up_unattached = adsp->sensor_pd_up && !adsp->sns_attached;
+	}
+	if (pd_up_unattached)
+		qcom_adsp_sensors_attach_once(adsp);
 
 	dev_info(&pdev->dev, "adsp-sensors: waiting for sensor_pd\n");
 
@@ -324,8 +426,11 @@ static void qcom_adsp_sensors_remove(struct platform_device *pdev)
 {
 	struct qcom_adsp_sensors *adsp = dev_get_drvdata(&pdev->dev);
 
-	qcom_fastrpc_client_free(adsp->fastrpc_client);
+	/* Release PDR first (cancels pending callback work) so no
+	 * callback can run against the freed FastRPC client.
+	 */
 	pdr_handle_release(adsp->pdr);
+	qcom_fastrpc_client_free(adsp->fastrpc_client);
 }
 
 static const struct of_device_id qcom_adsp_sensors_of_match[] = {

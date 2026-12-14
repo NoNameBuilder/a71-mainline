@@ -1808,8 +1808,16 @@ int qcom_fastrpc_client_detach(struct qcom_fastrpc_client *client)
 		return 0;
 
 	ret = fastrpc_release_current_dsp_process(client->fl);
-	if (!ret)
-		client->attached = false;
+	/*
+	 * Force-clear the latch even on failure: detach is issued on
+	 * sensor-PD DOWN/SSR, where the DSP process state is being
+	 * torn down regardless of the release invoke's result.
+	 * Keeping attached=true would make the next UP's
+	 * attach_sns a false-success no-op (stale-attach latch) and
+	 * the PD would never be re-attached. The error is still
+	 * returned to the caller for logging.
+	 */
+	client->attached = false;
 
 	return ret;
 }
