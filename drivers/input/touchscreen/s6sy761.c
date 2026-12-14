@@ -14,6 +14,7 @@
 #include <linux/input/touchscreen.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/pm_runtime.h>
@@ -49,6 +50,9 @@
 #define S6SY761_FW_VERIFY_CHUNK		1024
 #define S6SY761_FW_WRITE_CHUNK		256
 #define S6SY761_TS_MODE_FLASH		4
+/* P4 alternative: no retry attempt once the flash loop has run this long
+ * and the IC is freshly valid+APP (see s6sy761_fw_update). */
+#define S6SY761_FW_RETRY_DEADLINE_MS	8000
 
 /* Stock/LOS select the fw bin by cmdline lcd_id byte (no panel coupling). */
 static int s6sy761_lcd_id = -EINVAL;
@@ -826,10 +830,47 @@ static int s6sy761_fw_update(struct s6sy761_data *sdata, bool force)
 		return 0;
 	}
 
-	for (attempt = 0; attempt < 3; attempt++) {
-		ret = s6sy761_firmware_flash(sdata, fw->data, fw->size, attempt);
-		if (!ret)
-			break;
+	{
+		ktime_t start = ktime_get();
+
+		for (attempt = 0; attempt < 3; attempt++) {
+			if (attempt) {
+				s64 elapsed_ms = ktime_to_ms(ktime_sub(ktime_get(),
+								      start));
+
+				/* Extend hw_init's valid+APP tolerance into
+				 * the retry loop: past the deadline, a
+				 * healthy APP IC makes another full flash
+				 * (retry attempts double-write every page)
+				 * pointless. Re-read fresh: a failed attempt
+				 * may have left the IC in the bootloader
+				 * with fw erased, where the pre-flash
+				 * snapshot no longer applies. Short-circuit
+				 * reads boot first, so a dead bus costs one
+				 * failed read here, not two. */
+				if (elapsed_ms > S6SY761_FW_RETRY_DEADLINE_MS &&
+				    !s6sy761_read_reg(sdata, S6SY761_BOOT_STATUS,
+						      &boot, 1) &&
+				    boot == S6SY761_BS_APPLICATION) {
+					u8 integrity;
+
+					if (!s6sy761_read_reg(sdata,
+							      S6SY761_FIRMWARE_INTEGRITY,
+							      &integrity, 1) &&
+					    (integrity & S6SY761_FW_OK)) {
+						dev_warn(&sdata->client->dev,
+							 "fw retry deadline (%lld ms) but IC valid+APP, skipping attempt %d\n",
+							 elapsed_ms, attempt);
+						release_firmware(fw);
+						return 0;
+					}
+				}
+			}
+			ret = s6sy761_firmware_flash(sdata, fw->data, fw->size,
+						     attempt);
+			if (!ret)
+				break;
+		}
 	}
 	release_firmware(fw);
 	if (attempt == 3)
