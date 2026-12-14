@@ -5125,8 +5125,14 @@ link_startup:
 		goto out;
 	}
 
-	if (link_startup_again) {
+	/* LOS: second pass only after a failed link startup, and only
+	 * with a device reset first. A successful first pass never
+	 * restarts link startup. */
+	if (ret && link_startup_again) {
 		link_startup_again = false;
+
+		ufshcd_device_reset(hba);
+
 		retries = DME_LINKSTARTUP_RETRIES;
 		goto link_startup;
 	}

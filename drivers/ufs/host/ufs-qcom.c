@@ -1200,12 +1200,6 @@ static void ufs_qcom_set_caps(struct ufs_hba *hba)
 	hba->caps |= UFSHCD_CAP_AGGR_POWER_COLLAPSE;
 	hba->caps |= UFSHCD_CAP_RPM_AUTOSUSPEND;
 
-	/* LOS: DME_LINKSTARTUP once on success; second pass only after
-	 * failure + device reset. Mainline second pass is unconditional
-	 * when link_startup_again (forced by poweroff clears); match LOS
-	 * (harness_ufs rank1 NOP suspect). */
-	hba->quirks |= UFSHCD_QUIRK_PERFORM_LINK_STARTUP_ONCE;
-
 	ufs_qcom_set_host_caps(hba);
 }
 
