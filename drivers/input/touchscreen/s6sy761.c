@@ -351,6 +351,23 @@ static irqreturn_t s6sy761_irq_handler(int irq, void *dev)
 	int ret;
 	u8 n_events;
 
+	/* LOS sec_ts_irq_thread (sec_ts.c:1640): pin high on thread
+	 * entry means no event is latched in the IC (LEVEL_LOW holds
+	 * the pin until the stack is drained) -- spurious or already
+	 * drained IRQ. Return without touching the bus; a spurious
+	 * ONE read here costs retry x3 GENI-GPI transfers and a
+	 * "failed to read events" line. Skipped when irq_gpio is
+	 * NULL (no interrupt-gpios), keeping the unconditional path.
+	 * Genuine events arriving during processing re-trigger on
+	 * unmask: LEVEL_LOW + ONESHOT, line still low. == 1, not
+	 * truthy: gpiod_get_value_cansleep returns -errno on
+	 * failure, which must fail open to the read path below
+	 * rather than suppress a latched event.
+	 */
+	if (sdata->irq_gpio &&
+	    gpiod_get_value_cansleep(sdata->irq_gpio) == 1)
+		return IRQ_HANDLED;
+
 	ret = s6sy761_read_reg(sdata, S6SY761_READ_ONE_EVENT,
 			       sdata->data, S6SY761_EVENT_SIZE);
 	if (ret < 0) {
