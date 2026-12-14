@@ -939,6 +939,7 @@
 		regulator-max-microvolt = <3300000>;
 		gpio = <&tlmm 56 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
+		regulator-boot-on;
 	};
 
 	/* Stock frag83 tsp_ldo_en (r00:4801-4809): same TLMM56 shared
