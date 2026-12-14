@@ -1188,6 +1188,10 @@ static int s6sy761_resume(struct device *dev)
 
 	err = s6sy761_power_on(sdata);
 	if (err) {
+		/* power_on_raw may have reset the IC before failing:
+		 * releases lost while unpowered/reset are never replayed,
+		 * so synthesize them (input reporting only, no bus). */
+		s6sy761_release_all(sdata);
 		/*
 		 * Suspend masked this IRQ on both paths (wake:
 		 * disable_irq :1172; non-wake: power_off :997).
@@ -1202,6 +1206,12 @@ static int s6sy761_resume(struct device *dev)
 	enable_irq(sdata->client->irq);
 
 	guard(mutex)(&sdata->input->mutex);
+
+	/* IC was reset by power_on: a touch released during
+	 * suspend/power-off is never reported. Release all slots
+	 * before re-sensing (a still-down finger re-presses from
+	 * the IC after SENSE_ON); LOS start_device does the same. */
+	s6sy761_release_all(sdata);
 
 	if (!input_device_enabled(sdata->input))
 		return 0;
