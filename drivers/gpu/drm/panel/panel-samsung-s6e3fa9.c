@@ -268,9 +268,25 @@ static int s6e3fa9_panel_aod_enter(struct s6e3fa9_panel *ctx)
 		} else if (s6e3fa9_panel_aod_exit(ctx) < 0) {
 			/* Pre-53 failure: nothing entered HLPM via 53.
 			 * Rollback above only undoes a partial UM06
-			 * self-display enter; aod stays false either
-			 * way so a later 0-write retries the enter.
+			 * self-display enter. On rollback success
+			 * aod stays false, so a later 0-write retries
+			 * the enter. On rollback failure the panel may
+			 * still be in self-display (75 00 01 landed,
+			 * 75 00 00 never did) while aod is false, and
+			 * the normal gamma packet never exits
+			 * self-display: mark aod + the exit latch so
+			 * the wake path (nonzero write), the
+			 * brightness-0 exit retry, and .disable all
+			 * run aod_exit and clean it. UM06 only: UK01
+			 * has no self-display state to strand.
+			 * Tradeoff: aod=true while HLPM was never
+			 * entered (53 never landed), so aod != HLPM
+			 * until the next event runs the exit.
 			 */
+			if (!ctx->is_uk01) {
+				ctx->aod = true;
+				ctx->aod_exit_pending = true;
+			}
 			dev_warn(&ctx->dsi->dev,
 				 "aod enter failed: %d (rollback exit failed)\n",
 				 ret);
