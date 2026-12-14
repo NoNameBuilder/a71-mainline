@@ -446,6 +446,29 @@ static struct attribute *s6sy761_sysfs_attrs[] = {
 };
 ATTRIBUTE_GROUPS(s6sy761_sysfs);
 
+static void s6sy761_ktime_msleep(unsigned int ms)
+{
+	u64 deadline, now, remain_us;
+
+	/*
+	 * Tick-independent replacement for msleep(ms): sleep in <=10ms
+	 * hrtimer (usleep_range) chunks against a monotonic ktime
+	 * deadline, so a stalled jiffies tick cannot park the caller
+	 * and the total sleep stays >= ms even if a chunk returns
+	 * early. Per-call deadline (not one overall deadline for
+	 * wait_boot_ready): preserves the >=20ms spacing between
+	 * polls irrespective of read latency.
+	 */
+	deadline = ktime_get_mono_fast_ns() + (u64)ms * NSEC_PER_MSEC;
+	now = ktime_get_mono_fast_ns();
+	while ((s64)(deadline - now) > 0) {
+		remain_us = DIV_ROUND_UP(deadline - now, NSEC_PER_USEC);
+		usleep_range(min_t(u64, remain_us, 10000),
+			     min_t(u64, remain_us, 10000));
+		now = ktime_get_mono_fast_ns();
+	}
+}
+
 static int s6sy761_wait_boot_ready(struct s6sy761_data *sdata)
 {
 	u8 buffer[S6SY761_EVENT_SIZE] = { 0 };
@@ -458,7 +481,7 @@ static int s6sy761_wait_boot_ready(struct s6sy761_data *sdata)
 	for (retry = 0; retry <= 100; retry++) {
 		if (sdata->irq_gpio &&
 		    gpiod_get_value_cansleep(sdata->irq_gpio) == 1) {
-			msleep(20);
+			s6sy761_ktime_msleep(20);
 			continue;
 		}
 		ret = s6sy761_read_reg(sdata, S6SY761_READ_ONE_EVENT,
@@ -470,7 +493,7 @@ static int s6sy761_wait_boot_ready(struct s6sy761_data *sdata)
 			 */
 			if (++errors >= 3)
 				return ret;
-			msleep(20);
+			s6sy761_ktime_msleep(20);
 			continue;
 		}
 		errors = 0;
@@ -479,7 +502,7 @@ static int s6sy761_wait_boot_ready(struct s6sy761_data *sdata)
 		     event == S6SY761_EVENT_VENDOR_INFO) &&
 		    buffer[1] == S6SY761_INFO_BOOT_COMPLETE)
 			return 0;
-		msleep(20);
+		s6sy761_ktime_msleep(20);
 	}
 
 	return -ETIMEDOUT;
