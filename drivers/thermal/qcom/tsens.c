@@ -680,8 +680,8 @@ static irqreturn_t tsens_critical_irq_thread(int irq, void *data)
 		if (ret < 0) {
 			/* LOS masks from status reg without read dependency;
 			 * a failed status read must not leave level IRQ asserted. */
-			if (tsens_set_interrupt(priv, hw_id, CRITICAL, false))
-				dev_warn_ratelimited(priv->dev, "[%u] crit mask on read-error failed\n", hw_id);
+			tsens_set_interrupt(priv, hw_id, CRITICAL, false);
+			dev_warn_ratelimited(priv->dev, "[%u] crit mask on read-error\n", hw_id);
 			continue;
 		}
 		if (!ret)
@@ -702,12 +702,10 @@ static irqreturn_t tsens_critical_irq_thread(int irq, void *data)
 
 			for (tries = 0; tries < 2; tries++) {
 				ret = tsens_read_irq_state(priv, hw_id, s, &d);
-				if (ret || !masked_irq(hw_id, d.crit_irq_mask,
-							tsens_version(priv))) {
-					if (!tsens_set_interrupt(priv, hw_id, CRITICAL, false))
-						break;
-				} else
+				if (!ret && masked_irq(hw_id, d.crit_irq_mask,
+						       tsens_version(priv)))
 					break;
+				tsens_set_interrupt(priv, hw_id, CRITICAL, false);
 			}
 			if (tries == 2)
 				dev_warn_ratelimited(priv->dev, "[%u] crit mask write failing\n", hw_id);
