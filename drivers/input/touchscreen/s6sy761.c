@@ -148,6 +148,7 @@ struct s6sy761_data {
 	struct touchscreen_properties prop;
 	bool irq_requested;
 	bool powered; /* under lock */
+	u32 sense_gen; /* landed sense writes, under input->mutex */
 
 	u8 data[S6SY761_EVENT_SIZE * S6SY761_EVENT_COUNT];
 
@@ -157,35 +158,39 @@ struct s6sy761_data {
 	u8 boot_ver[3];
 };
 
+/* Single powered-gated attempt under sdata->lock (no retry sleep). */
+static int s6sy761_write_once(struct s6sy761_data *sdata,
+			      const u8 *buf, int len)
+{
+	int ret;
+
+	mutex_lock(&sdata->lock);
+	if (!sdata->powered) {
+		mutex_unlock(&sdata->lock);
+		return -EIO;
+	}
+	ret = i2c_master_send(sdata->client, buf, len);
+	mutex_unlock(&sdata->lock);
+	return ret == len ? 0 : (ret < 0 ? ret : -EIO);
+}
+
 /* Bulk I2C helpers for the fw path (LOS retry x3/1ms shape). */
 static int s6sy761_write_burst(struct s6sy761_data *sdata,
 			       const u8 *buf, int len)
 {
 	int ret = -EIO, i;
 
-	mutex_lock(&sdata->lock);
 	for (i = 0; i < 3; i++) {
-		if (!sdata->powered) {
-			mutex_unlock(&sdata->lock);
-			return -EIO;
-		}
-		ret = i2c_master_send(sdata->client, buf, len);
-		if (ret == len) {
-			mutex_unlock(&sdata->lock);
-			return 0;
-		}
-		if (i < 2) {
-			/* Drop lock across retry sleep: a freezable
-			 * task frozen here would otherwise block
-			 * resume's power_on forever (resume runs
-			 * before thaw; frozen holder cannot release). */
-			mutex_unlock(&sdata->lock);
-			usleep_range(1000, 1000);
-			mutex_lock(&sdata->lock);
-		}
+		ret = s6sy761_write_once(sdata, buf, len);
+		if (!ret || i == 2)
+			return ret;
+		/* Drop lock across retry sleep: a freezable
+		 * task frozen here would otherwise block
+		 * resume's power_on forever (resume runs
+		 * before thaw; frozen holder cannot release). */
+		usleep_range(1000, 1000);
 	}
-	mutex_unlock(&sdata->lock);
-	return ret < 0 ? ret : -EIO;
+	return ret;
 }
 
 static int s6sy761_read_reg(struct s6sy761_data *sdata, u8 reg,
@@ -451,8 +456,12 @@ static int s6sy761_input_open(struct input_dev *dev)
 	struct s6sy761_data *sdata = input_get_drvdata(dev);
 
 	u8 cmd = S6SY761_SENSE_ON;
+	int ret;
 
-	return s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
+	ret = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
+	if (!ret)
+		sdata->sense_gen++;
+	return ret;
 }
 
 static void s6sy761_input_close(struct input_dev *dev)
@@ -465,6 +474,8 @@ static void s6sy761_input_close(struct input_dev *dev)
 	ret = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
 	if (ret)
 		dev_err(&sdata->client->dev, "failed to turn off sensing\n");
+	else
+		sdata->sense_gen++;
 }
 
 static ssize_t s6sy761_sysfs_devid(struct device *dev,
@@ -1195,45 +1206,67 @@ static void s6sy761_remove(struct i2c_client *client)
 	pm_runtime_disable(&client->dev);
 }
 
-static int s6sy761_runtime_suspend(struct device *dev)
+/* Sense writes must serialize against input open/close, which
+ * hold input->mutex across their helper (incl. the unlocked
+ * dead-bus retry window). Completing here in that window lets
+ * the holder's stale retry overwrite this command last
+ * (ORDER-SWAP). Trylock: never stall/block against a holder;
+ * -EAGAIN defers to PM core, which re-invokes after it.
+ *
+ * Hold input->mutex only around a single attempt, never across
+ * the 1ms retry sleep: a freezable runtime task frozen in that
+ * sleep would otherwise hold input->mutex into suspend, and an
+ * uninterruptible closer racing it on input->mutex cannot freeze
+ * (20s freezer abort). A peer sense landing in the window bumps
+ * sense_gen (open/close/resume under input->mutex); on reacquire
+ * a changed generation defers with -EAGAIN exactly like an
+ * initial trylock failure, so the peer's sense stands last and
+ * no stale retry overwrites it. A peer whose write failed does
+ * not bump, and this retry may still land. */
+static int s6sy761_runtime_sense(struct device *dev, u8 mode)
 {
 	struct s6sy761_data *sdata = dev_get_drvdata(dev);
-	int ret;
+	u8 cmd[2] = { S6SY761_APPLICATION_MODE, mode };
+	int ret = -EIO, i;
+	u32 gen;
 
-	/* Sense writes must serialize against input open/close, which
-	 * hold input->mutex across their helper (incl. the unlocked
-	 * dead-bus retry window). Completing here in that window lets
-	 * the holder's stale retry overwrite this command last
-	 * (ORDER-SWAP). Trylock: never stall/block against a holder;
-	 * -EAGAIN defers to PM core, which re-invokes after it. */
-	if (sdata->input && !mutex_trylock(&sdata->input->mutex))
+	if (!sdata->input)
+		return s6sy761_write_burst(sdata, cmd, sizeof(cmd));
+
+	if (!mutex_trylock(&sdata->input->mutex))
 		return -EAGAIN;
-
-	ret = s6sy761_write_burst(sdata,
-				  (u8[]){ S6SY761_APPLICATION_MODE,
-					  S6SY761_APP_SLEEP }, 2);
-	if (sdata->input)
+	gen = sdata->sense_gen;
+	for (i = 0; i < 3; i++) {
+		ret = s6sy761_write_once(sdata, cmd, sizeof(cmd));
+		if (!ret) {
+			sdata->sense_gen++;
+			mutex_unlock(&sdata->input->mutex);
+			return 0;
+		}
+		if (i == 2)
+			break;
 		mutex_unlock(&sdata->input->mutex);
-
+		usleep_range(1000, 1000);
+		if (!mutex_trylock(&sdata->input->mutex))
+			return -EAGAIN;
+		if (sdata->sense_gen != gen) {
+			mutex_unlock(&sdata->input->mutex);
+			return -EAGAIN;
+		}
+	}
+	mutex_unlock(&sdata->input->mutex);
 	return ret;
+}
+
+static int s6sy761_runtime_suspend(struct device *dev)
+{
+	return s6sy761_runtime_sense(dev, S6SY761_APP_SLEEP);
 }
 
 static int s6sy761_runtime_resume(struct device *dev)
 {
-	struct s6sy761_data *sdata = dev_get_drvdata(dev);
-	int ret;
-
-	/* See runtime_suspend: serialize vs open/close via trylock. */
-	if (sdata->input && !mutex_trylock(&sdata->input->mutex))
-		return -EAGAIN;
-
-	ret = s6sy761_write_burst(sdata,
-				  (u8[]){ S6SY761_APPLICATION_MODE,
-					  S6SY761_APP_NORMAL }, 2);
-	if (sdata->input)
-		mutex_unlock(&sdata->input->mutex);
-
-	return ret;
+	/* See runtime_sense: serialize vs open/close via trylock. */
+	return s6sy761_runtime_sense(dev, S6SY761_APP_NORMAL);
 }
 
 static int s6sy761_suspend(struct device *dev)
@@ -1302,6 +1335,8 @@ static int s6sy761_resume(struct device *dev)
 		u8 cmd = S6SY761_SENSE_ON;
 
 		err = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
+		if (!err)
+			sdata->sense_gen++;
 		enable_irq(sdata->client->irq);
 		mutex_unlock(&sdata->input->mutex);
 		return err;
