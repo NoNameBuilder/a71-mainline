@@ -1193,9 +1193,8 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 	}
 	dev_info(&ctx->dsi->dev, "display-on sent\n");
 
-	/* DISPFLASH: first kickoff DMA follows .enable in the same
-	 * commit; light the panel only after it has landed. */
-	mod_delayed_work(system_wq, &ctx->bl_on_work, msecs_to_jiffies(500));
+	/* Brightness already synced at 255 (LOS/ana6705 shape); no
+	 * deferred bl_on_work restore. */
 	return 0;
 }
 
@@ -1483,15 +1482,10 @@ s6e3fa9_panel_create_backlight(struct s6e3fa9_panel *ctx)
 	struct device *dev = &dsi->dev;
 	struct backlight_properties props = {
 		.type = BACKLIGHT_RAW,
-		/*
-		 * DISPFLASH falsifier: start dark. .enable sends display-on
-		 * (0x29) before the first kickoff DMA, so a 255 default
-		 * lights post-reset GRAM garbage for one frame window.
-		 * bl_on_work raises this to 255 after the first frame.
-		 * ponytail: 500 ms timer, not a pp-done hook; replace with
-		 * a first-frame-done callback if it survives editing.
+		/* Sync at 255 (LOS ss_panel_on_post/ana6705 shape): no
+		 * deferred-dark state; .enable gamma sends this level.
 		 */
-		.brightness = 0,
+		.brightness = 255,
 		.max_brightness = ctx->is_uk01 ? 365 : 425,
 	};
 
