@@ -591,6 +591,26 @@
 			status = "disabled";
 		};
 
+		/* Remaining stock dtbo fixup symbols. ufdt needs every referenced
+		 * symbol to resolve or ABL refuses to boot; these phandles only
+		 * land in downstream-only nodes (dsi-display, cam-sensor) and
+		 * GDSC supply properties that mainline never parses. */
+		mdss_dsi0_pll: mdss-dsi0-pll-stub {
+			status = "disabled";
+		};
+
+		mdss_dsi1_pll: mdss-dsi1-pll-stub {
+			status = "disabled";
+		};
+
+		titan_top_gdsc: titan-top-gdsc-stub {
+			status = "disabled";
+		};
+
+		ufs_phy_gdsc: ufs-phy-gdsc-stub {
+			status = "disabled";
+		};
+
 		/* @45/@48/@80 overwrite sm6150_snd qcom,audio-routing with
 		 * downstream widget names (Analog Mic1-3, Digital Mic0-3,
 		 * SpkrLeft/Right IN) that mainline codec drivers never

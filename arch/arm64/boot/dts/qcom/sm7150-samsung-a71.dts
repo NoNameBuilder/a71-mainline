@@ -75,13 +75,13 @@
 			thermal-sensors = <&tsens0 0>;
 
 			trips {
-				reset-mon-cfg {
+				pm6150l_trip0: soc_trip: reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
 					type = "passive";
 				};
 
-				active-config0 {
+				pm6150_trip1: pm6150l_trip1: active-config0 {
 					temperature = <125000>;
 					hysteresis = <1000>;
 					type = "passive";
@@ -3542,4 +3542,23 @@ a71_snd: sound {
 	qcom,lmh-temp-arm-millicelsius = <55000>;
 	qcom,lmh-temp-low-millicelsius = <84500>;
 	qcom,lmh-temp-high-millicelsius = <85000>;
+};
+
+/* ABL stock dtbo fragment@22 references sde_te_active/suspend as external
+ * __fixups__; bare soc stubs so the fixup phandle resolves (same pattern as
+ * sde_te1_* in sm7150.dtsi). Mainline TE pinmux is panel_default
+ * (gpio10/mdp_vsync) on panel@0.
+ */
+&soc {
+	sde_te_active: sde_te_active {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+	};
+
+	sde_te_suspend: sde_te_suspend {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+	};
 };
