@@ -2561,7 +2561,7 @@ static int sdhci_msm_gcc_reset(struct device *dev, struct sdhci_host *host)
 	 * is at least 3-4 sleep clock (32.7KHz) cycles, which comes to
 	 * ~125us (4/32768). To be on the safe side add 200us delay.
 	 */
-	usleep_range(200, 210);
+	udelay(200);
 
 	ret = reset_control_deassert(reset);
 	if (ret) {
@@ -2569,7 +2569,7 @@ static int sdhci_msm_gcc_reset(struct device *dev, struct sdhci_host *host)
 		return dev_err_probe(dev, ret, "core_reset deassert failed\n");
 	}
 
-	usleep_range(200, 210);
+	udelay(200);
 	reset_control_put(reset);
 
 	return ret;
