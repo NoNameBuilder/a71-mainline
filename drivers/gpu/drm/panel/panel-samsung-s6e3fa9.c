@@ -281,6 +281,11 @@ static int s6e3fa9_panel_prepare(struct drm_panel *panel)
 	dev_info(&ctx->dsi->dev, "panel on start\n"); /* hang breadcrumb (CA) */
 	ret = s6e3fa9_panel_on(ctx->dsi, ctx->is_uk01);
 	if (ret < 0) {
+		/* One bounded retry: covers OCTA rail ramp > reset window. */
+		s6e3fa9_panel_reset(ctx);
+		ret = s6e3fa9_panel_on(ctx->dsi, ctx->is_uk01);
+	}
+	if (ret < 0) {
 		dev_err(&ctx->dsi->dev, "panel init sequence failed: %d\n", ret);
 		usleep_range(1000, 1100);
 		gpiod_set_value_cansleep(ctx->reset_gpio, 0);

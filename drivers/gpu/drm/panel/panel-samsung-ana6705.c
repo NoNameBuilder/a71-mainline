@@ -125,6 +125,11 @@ static int ana6705_panel_prepare(struct drm_panel *panel)
 
 	ret = ana6705_panel_on(ctx->dsi, ctx->is_ana_uk01);
 	if (ret < 0) {
+		/* One bounded retry: covers OCTA rail ramp > reset window. */
+		ana6705_panel_reset(ctx);
+		ret = ana6705_panel_on(ctx->dsi, ctx->is_ana_uk01);
+	}
+	if (ret < 0) {
 		dev_err(&ctx->dsi->dev, "panel init sequence failed: %d\n", ret);
 		usleep_range(1000, 1100);
 		gpiod_set_value_cansleep(ctx->reset_gpio, 0);
