@@ -606,6 +606,7 @@ struct tsens_priv {
 	int				tsens_reinit_cnt;
 	unsigned int			tsens_reinit_fail_cnt;
 	unsigned long			tsens_reinit_backoff_until;
+	unsigned int			tsens_reinit_backoff_lvl;
 
 	struct tsens_sensor		sensor[] __counted_by(num_sensors);
 };

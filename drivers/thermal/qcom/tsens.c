@@ -676,7 +676,15 @@ static irqreturn_t tsens_critical_irq_thread(int irq, void *data)
 
 		if (!s->tzd)
 			continue;
-		if (!tsens_threshold_violated(priv, hw_id, &d))
+		ret = tsens_threshold_violated(priv, hw_id, &d);
+		if (ret < 0) {
+			/* LOS masks from status reg without read dependency;
+			 * a failed status read must not leave level IRQ asserted. */
+			if (tsens_set_interrupt(priv, hw_id, CRITICAL, false))
+				dev_warn_ratelimited(priv->dev, "[%u] crit mask on read-error failed\n", hw_id);
+			continue;
+		}
+		if (!ret)
 			continue;
 
 		/*
@@ -690,12 +698,20 @@ static irqreturn_t tsens_critical_irq_thread(int irq, void *data)
 		 * irq-state read itself fails.
 		 */
 		if (d.crit_viol) {
-			ret = tsens_read_irq_state(priv, hw_id, s, &d);
-			if (ret || !masked_irq(hw_id, d.crit_irq_mask,
-						tsens_version(priv))) {
-				tsens_set_interrupt(priv, hw_id, CRITICAL, false);
+			int tries;
+
+			for (tries = 0; tries < 2; tries++) {
+				ret = tsens_read_irq_state(priv, hw_id, s, &d);
+				if (ret || !masked_irq(hw_id, d.crit_irq_mask,
+							tsens_version(priv))) {
+					if (!tsens_set_interrupt(priv, hw_id, CRITICAL, false))
+						break;
+				} else
+					break;
 			}
-			if (ret)
+			if (tries == 2)
+				dev_warn_ratelimited(priv->dev, "[%u] crit mask write failing\n", hw_id);
+			else if (ret)
 				dev_warn(priv->dev, "[%u] %s: error reading irq state\n",
 					 hw_id, __func__);
 		}
@@ -984,6 +1000,7 @@ static int tsens_check_first_round(struct tsens_priv *priv)
 		/* First round completed: clear any reinit backoff. */
 		priv->tsens_reinit_fail_cnt = 0;
 		priv->tsens_reinit_backoff_until = 0;
+		priv->tsens_reinit_backoff_lvl = 0;
 		return 0;
 	}
 
@@ -1021,9 +1038,13 @@ static int tsens_check_first_round(struct tsens_priv *priv)
 				__func__);
 			ret = tsens_reinit_controller(priv);
 			if (++priv->tsens_reinit_fail_cnt >=
-			    TSENS_REINIT_MAX_CONSECUTIVE)
-				priv->tsens_reinit_backoff_until =
-					jiffies + msecs_to_jiffies(TSENS_REINIT_COOLDOWN_MS);
+			    TSENS_REINIT_MAX_CONSECUTIVE) {
+				unsigned int lvl = min(priv->tsens_reinit_backoff_lvl, 3u);
+
+				priv->tsens_reinit_backoff_until = jiffies +
+					msecs_to_jiffies(TSENS_REINIT_COOLDOWN_MS << lvl);
+				priv->tsens_reinit_backoff_lvl++;
+			}
 			if (!ret)
 				ret = -EAGAIN;
 		}
@@ -1506,6 +1527,7 @@ static int tsens_reinit(struct tsens_priv *priv)
 		/* Resume may legitimately restart the first round. */
 		priv->tsens_reinit_fail_cnt = 0;
 		priv->tsens_reinit_backoff_until = 0;
+		priv->tsens_reinit_backoff_lvl = 0;
 		/*
 		 * Re-enable the watchdog, unmask the bark.
 		 * Disable cycle completion monitoring
