@@ -1419,6 +1419,31 @@ static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
 	if (brightness == 0 && !ctx->panel.enabled)
 		return 0;
 
+	/* Keep-flag display-on net: armed only when all .enable
+	 * attempts failed. Retried x3 here, cleared only on success
+	 * and retained on failure for the next brightness event;
+	 * dies at .disable/.unprepare. Placed before the HLPM
+	 * branches below: at brightness 0 the HLPM-enter return
+	 * would otherwise starve it forever (repeated 0-writes
+	 * never fire it, display stays off instead of dim). Synchronous in this update,
+	 * immediately before the gamma packet below -- same context
+	 * as routine brightness writes, no timer/workqueue (the
+	 * removed 50 ms work hazard).
+	 */
+	if (ctx->wait_disp_on && ctx->panel.enabled) {
+		int attempt;
+		int on_ret = -EIO;
+
+		for (attempt = 0; attempt < 3; attempt++) {
+			on_ret = mipi_dsi_dcs_set_display_on(dsi);
+			if (on_ret >= 0)
+				break;
+		}
+		if (on_ret >= 0)
+			ctx->wait_disp_on = false;
+		else
+			dev_warn(&dsi->dev, "keep-flag display-on retry failed: %d (retained)\n", on_ret);
+	}
 	/*
 	 * HLPM trigger: brightness 0 while enabled and not already
 	 * in HLPM enters HLPM at the nit mapped from the last
@@ -1443,31 +1468,6 @@ static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
 			return ret;
 	}
 
-	/* Keep-flag display-on net: armed only when all .enable
-	 * attempts failed. Retried x3 here, cleared only on success
-	 * and retained on failure for the next brightness event;
-	 * dies at .disable/.unprepare. Placed after the HLPM
-	 * branches above, so blank and bl=0/HLPM paths return first
-	 * and never fire it (first nonzero write does), and any
-	 * aod_exit still precedes it. Synchronous in this update,
-	 * immediately before the gamma packet below -- same context
-	 * as routine brightness writes, no timer/workqueue (the
-	 * removed 50 ms work hazard).
-	 */
-	if (ctx->wait_disp_on && ctx->panel.enabled) {
-		int attempt;
-		int on_ret = -EIO;
-
-		for (attempt = 0; attempt < 3; attempt++) {
-			on_ret = mipi_dsi_dcs_set_display_on(dsi);
-			if (on_ret >= 0)
-				break;
-		}
-		if (on_ret >= 0)
-			ctx->wait_disp_on = false;
-		else
-			dev_warn(&dsi->dev, "keep-flag display-on retry failed: %d (retained)\n", on_ret);
-	}
 	if (ctx->is_uk01) {
 		if (brightness > 365)
 			brightness = 365;
