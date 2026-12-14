@@ -105,6 +105,14 @@ static int qcom_wdt_ping(struct watchdog_device *wdd)
 static int qcom_wdt_set_timeout(struct watchdog_device *wdd,
 				unsigned int timeout)
 {
+	/*
+	 * max_hw_heartbeat_ms (below) makes the core skip its
+	 * max_timeout check in watchdog_timeout_invalid(); keep
+	 * rejecting timeouts the HW counter cannot represent.
+	 */
+	if (timeout > wdd->max_timeout)
+		return -EINVAL;
+
 	wdd->timeout = timeout;
 	return qcom_wdt_start(wdd);
 }
@@ -278,6 +286,25 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 	 */
 	wdt->wdd.timeout = min(wdt->wdd.max_timeout, 30U);
 	watchdog_init_timeout(&wdt->wdd, 0, dev);
+
+	/*
+	 * Pet from the core worker while ACTIVE, not only from the
+	 * fd holder: with max_hw_heartbeat_ms=0 watchdog_need_worker()
+	 * is false once opened, so a holder that stops (stopped or
+	 * D-state orphan, fd still open) or closes without 'V'
+	 * leaves HW running with nobody petting until bark/bite.
+	 * hm < timeout arms the worker (timeout*1000 > hm); the
+	 * worker pings every hm/2 for hm after the last userspace
+	 * ping, extending the bite deadline by timeout-hm/1000.
+	 * Set after watchdog_init_timeout() so DT timeout-sec
+	 * validation against max_timeout is unchanged, and derive
+	 * from the final timeout (DT or default) so t > hm holds
+	 * for every timeout value. Magic-'V' close still stops
+	 * HW+worker (watchdog_stop clears ACTIVE/HW_RUNNING).
+	 * HW-off-at-probe stays inert: need_worker() also requires
+	 * hw_running pre-open, so no worker starts until first open.
+	 */
+	wdt->wdd.max_hw_heartbeat_ms = wdt->wdd.timeout * 500U;
 
 	/*
 	 * Arm at probe only if the bootloader left HW running
