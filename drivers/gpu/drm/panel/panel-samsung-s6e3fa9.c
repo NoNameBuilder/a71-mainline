@@ -181,8 +181,8 @@ s6e3fa9_self_mask_on_multi(struct mipi_dsi_multi_context *dsi_ctx)
 /* TX_LPM_ON / TX_LPM_BL_CMD packet with per-nit BB/53 (no
  * self-display block: that is enter-only, UM06).
  */
-static void s6e3fa9_hlpm_tx_multi(struct mipi_dsi_multi_context *dsi_ctx,
-				  struct s6e3fa9_panel *ctx, unsigned int idx)
+static void s6e3fa9_hlpm_tx_bb_multi(struct mipi_dsi_multi_context *dsi_ctx,
+				     struct s6e3fa9_panel *ctx, unsigned int idx)
 {
 	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xf0, 0x5a, 0x5a);
 	if (ctx->is_uk01) {
@@ -197,18 +197,36 @@ static void s6e3fa9_hlpm_tx_multi(struct mipi_dsi_multi_context *dsi_ctx,
 		mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xb0, 0x02, 0xbb);
 		mipi_dsi_dcs_write_buffer_multi(dsi_ctx, buf, sizeof(buf));
 	}
-	{
-		u8 buf[] = { 0x53, idx == 0 ? 0x23 : 0x22 };
+}
 
-		mipi_dsi_dcs_write_buffer_multi(dsi_ctx, buf, sizeof(buf));
-	}
+static void s6e3fa9_hlpm_tx_53_multi(struct mipi_dsi_multi_context *dsi_ctx,
+				     unsigned int idx)
+{
+	u8 buf[] = { 0x53, idx == 0 ? 0x23 : 0x22 };
+
+	mipi_dsi_dcs_write_buffer_multi(dsi_ctx, buf, sizeof(buf));
+}
+
+static void s6e3fa9_hlpm_tx_lock_multi(struct mipi_dsi_multi_context *dsi_ctx)
+{
 	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xf0, 0xa5, 0xa5);
 }
+
+static void s6e3fa9_hlpm_tx_multi(struct mipi_dsi_multi_context *dsi_ctx,
+				  struct s6e3fa9_panel *ctx, unsigned int idx)
+{
+	s6e3fa9_hlpm_tx_bb_multi(dsi_ctx, ctx, idx);
+	s6e3fa9_hlpm_tx_53_multi(dsi_ctx, idx);
+	s6e3fa9_hlpm_tx_lock_multi(dsi_ctx);
+}
+
+static int s6e3fa9_panel_aod_exit(struct s6e3fa9_panel *ctx);
 
 static int s6e3fa9_panel_aod_enter(struct s6e3fa9_panel *ctx)
 {
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
 	unsigned int idx = s6e3fa9_aod_idx(ctx->brightness);
+	bool lpm53;
 
 	/* Self-display enter (UM06 only): 75 00 01, mask off 7a 00. */
 	if (!ctx->is_uk01) {
@@ -224,10 +242,41 @@ static int s6e3fa9_panel_aod_enter(struct s6e3fa9_panel *ctx)
 	 * is downstream's panel-off error path only (aod_delay);
 	 * entry here requires an enabled panel.
 	 */
-	s6e3fa9_hlpm_tx_multi(&dsi_ctx, ctx, idx);
+	s6e3fa9_hlpm_tx_bb_multi(&dsi_ctx, ctx, idx);
+	s6e3fa9_hlpm_tx_53_multi(&dsi_ctx, idx);
+	/* Snapshot before the lock write: accum_err still clear here
+	 * iff BB and the LPM-on 53 both landed on the panel.
+	 */
+	lpm53 = !dsi_ctx.accum_err;
+	s6e3fa9_hlpm_tx_lock_multi(&dsi_ctx);
 
-	if (dsi_ctx.accum_err)
-		return dsi_ctx.accum_err;
+	if (dsi_ctx.accum_err) {
+		int ret = dsi_ctx.accum_err;
+
+		if (lpm53) {
+			/* 53 landed, so the panel is in HLPM even though
+			 * the lock write NACKed. Say so: with aod left
+			 * false every exit path (.disable, wake latch,
+			 * adjust) gates off, and HW-B panels (gamma 53
+			 * does not exit HLPM) can never leave HLPM.
+			 * pending untouched, as on other failures.
+			 */
+			ctx->aod = true;
+			dev_warn(&ctx->dsi->dev,
+				 "aod enter failed after LPM-on landed: %d (ctx->aod set)\n",
+				 ret);
+		} else if (s6e3fa9_panel_aod_exit(ctx) < 0) {
+			/* Pre-53 failure: nothing entered HLPM via 53.
+			 * Rollback above only undoes a partial UM06
+			 * self-display enter; aod stays false either
+			 * way so a later 0-write retries the enter.
+			 */
+			dev_warn(&ctx->dsi->dev,
+				 "aod enter failed: %d (rollback exit failed)\n",
+				 ret);
+		}
+		return ret;
+	}
 
 	ctx->aod = true;
 	ctx->aod_exit_pending = false;
@@ -241,8 +290,11 @@ static int s6e3fa9_panel_aod_exit(struct s6e3fa9_panel *ctx)
 {
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
 
-	if (!ctx->aod)
-		return 0;
+	/* No !ctx->aod gate here: .disable and the latched-wake path
+	 * gate on ctx->aod at their call sites, and aod_enter calls
+	 * this as a forced rollback after a pre-53 failure (aod is
+	 * still false; the exit packet is harmless when not in HLPM).
+	 */
 
 	/* Self-display exit (UM06 only): 75 00 00 + 85 00, mask on. */
 	if (!ctx->is_uk01) {
