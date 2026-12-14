@@ -815,7 +815,7 @@ err:
 	return -EINVAL;
 }
 
-void s2mu106_batcap_learning(struct s2mu106_fuelgauge_data *fuelgauge)
+static void s2mu106_batcap_learning(struct s2mu106_fuelgauge_data *fuelgauge)
 {
 	int bat_w = 0;
 	u8 data[2], temp = 0;
@@ -1511,7 +1511,7 @@ err:
 	return -EINVAL;
 }
 
-bool s2mu106_fuelgauge_fuelalert_init(struct i2c_client *client, int soc)
+static bool s2mu106_fuelgauge_fuelalert_init(struct i2c_client *client, int soc)
 {
 	struct s2mu106_fuelgauge_data *fuelgauge = i2c_get_clientdata(client);
 	u8 data[2];

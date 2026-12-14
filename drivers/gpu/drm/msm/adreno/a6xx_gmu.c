@@ -886,8 +886,9 @@ static int a6xx_gmu_fw_start(struct a6xx_gmu *gmu, unsigned int state)
 	/* Turn on TCM (Tightly Coupled Memory) retention */
 	if (adreno_is_a7xx(adreno_gpu))
 		a6xx_llc_write(a6xx_gpu, REG_A7XX_CX_MISC_TCM_RET_CNTL, 1);
-	else
-		/* written after successful fw load below */;
+	else {
+		/* written after successful fw load below */
+	}
 
 	ret = a6xx_rpmh_start(gmu);
 	if (ret)

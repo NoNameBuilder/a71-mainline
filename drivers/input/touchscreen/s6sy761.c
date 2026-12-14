@@ -58,8 +58,13 @@
 static int s6sy761_lcd_id = -EINVAL;
 static int s6sy761_parse_lcd_id(char *val)
 {
-	kstrtouint(val, 0, &s6sy761_lcd_id);
-	return 0;
+	int ret = kstrtouint(val, 0, &s6sy761_lcd_id);
+
+	if (ret) {
+		s6sy761_lcd_id = -EINVAL;
+		pr_warn("s6sy761: ignoring invalid lcd_id '%s' (kept auto)\n", val);
+	}
+	return ret;
 }
 early_param("lcd_id", s6sy761_parse_lcd_id);
 
