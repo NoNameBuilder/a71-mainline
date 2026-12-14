@@ -1187,8 +1187,17 @@ static int s6sy761_resume(struct device *dev)
 		disable_irq_wake(sdata->client->irq);
 
 	err = s6sy761_power_on(sdata);
-	if (err)
+	if (err) {
+		/*
+		 * Suspend masked this IRQ on both paths (wake:
+		 * disable_irq :1172; non-wake: power_off :997).
+		 * Re-enable before failing resume, or IRQs stay
+		 * masked until a later successful resume cycle
+		 * (LOS sec_ts_start_device err path enables too).
+		 */
+		enable_irq(sdata->client->irq);
 		return err;
+	}
 
 	enable_irq(sdata->client->irq);
 
