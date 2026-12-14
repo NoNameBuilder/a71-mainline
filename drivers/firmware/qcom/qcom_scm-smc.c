@@ -116,6 +116,16 @@ static int __scm_smc_do_quirk_handle_waitq(struct device *dev, struct arm_smccc_
 	*resumed = false;
 
 	do {
+		/* Re-check immediately before issuing: the
+		 * ORIG/EBUSY-retry issue reaches here after the
+		 * post-gate lock wait in __scm_smc_do, and a
+		 * RESUME after staging slop past the gate below.
+		 * Fail-stop only; no wake consumed for this
+		 * call is discarded on the ORIG/EBUSY path (TZ
+		 * has not accepted it yet). */
+		if (time_after_eq(jiffies, deadline))
+			return -ETIMEDOUT;
+
 		/* Clear latched wakes before every issue (orig and
 		 * each RESUME), not only at handle entry: a latch
 		 * present before this issue cannot belong to the
@@ -183,6 +193,15 @@ static int __scm_smc_do(struct device *dev, struct arm_smccc_args *smc,
 
 	do {
 		mutex_lock(&qcom_scm_lock);
+
+		/* Post-lock re-check: the deadline was set
+		 * before the first lock, and the EBUSY gate
+		 * below ran before this reacquire; either wait
+		 * can cross it. Do not issue past the deadline. */
+		if (time_after_eq(jiffies, deadline)) {
+			mutex_unlock(&qcom_scm_lock);
+			return -ETIMEDOUT;
+		}
 
 		ret = __scm_smc_do_quirk_handle_waitq(dev, smc, res,
 						      deadline, &resumed);
