@@ -317,6 +317,7 @@ static int s6e3fa9_panel_aod_exit(struct s6e3fa9_panel *ctx)
 		return dsi_ctx.accum_err;
 
 	ctx->aod = false;
+	ctx->aod_exit_pending = false;
 	dev_info(&ctx->dsi->dev, "aod exit variant=%s\n",
 		 ctx->is_uk01 ? "uk01" : "um06");
 	return 0;
