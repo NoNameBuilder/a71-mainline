@@ -280,6 +280,8 @@ int qcom_icc_bcm_voter_commit(struct bcm_voter *voter)
 	int commit_idx[MAX_VCD + 1];
 	struct tcs_cmd cmds[MAX_BCMS];
 	int ret = 0;
+	int amc_ret = 0;
+	int wake_ret = 0;
 
 	if (!voter)
 		return 0;
@@ -317,6 +319,8 @@ int qcom_icc_bcm_voter_commit(struct bcm_voter *voter)
 	if (ret)
 		/* LOS continues to WAKE/SLEEP regardless of AMC error. */
 		pr_err("Error sending AMC RPMH requests (%d), continuing\n", ret);
+	/* Save AMC error: WAKE/SLEEP success must not mask it. */
+	amc_ret = ret;
 
 	list_for_each_entry_safe(bcm, bcm_tmp, &voter->commit_list, list)
 		list_del_init(&bcm->list);
@@ -346,7 +350,8 @@ int qcom_icc_bcm_voter_commit(struct bcm_voter *voter)
 	ret = rpmh_write_batch(voter->dev, RPMH_WAKE_ONLY_STATE, cmds, commit_idx);
 	if (ret) {
 		pr_err("Error sending WAKE RPMH requests (%d)\n", ret);
-		goto out;
+		/* LOS attempts SLEEP even after a WAKE error. */
+		wake_ret = ret;
 	}
 
 	tcs_list_gen(voter, QCOM_ICC_BUCKET_SLEEP, cmds, commit_idx);
@@ -356,6 +361,12 @@ int qcom_icc_bcm_voter_commit(struct bcm_voter *voter)
 		pr_err("Error sending SLEEP RPMH requests (%d)\n", ret);
 		goto out;
 	}
+
+	/* SLEEP succeeded: surface the last failing stage, if any. */
+	if (wake_ret)
+		ret = wake_ret;
+	else
+		ret = amc_ret;
 
 out:
 	list_for_each_entry_safe(bcm, bcm_tmp, &voter->commit_list, list)
