@@ -16,11 +16,13 @@
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/init.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_gpio.h>
 #include <linux/regulator/consumer.h>
 #include <linux/string.h>
+#include <linux/timekeeping.h>
 #include <linux/workqueue.h>
 #include <linux/gpio.h>
 
@@ -45,13 +47,34 @@ static inline struct ana6705_panel *to_ana6705_panel(struct drm_panel *panel)
 	return container_of(panel, struct ana6705_panel, panel);
 }
 
+/*
+ * Tick-independent replacement for msleep(ms): sleep in <=10ms
+ * hrtimer (usleep_range) chunks against a monotonic ktime
+ * deadline (s6sy761_ktime_msleep landed pattern), so a stalled
+ * jiffies tick cannot park prepare/enable and the total sleep stays
+ * >= ms even if a chunk returns early.
+ */
+static void ana6705_ktime_msleep(unsigned int ms)
+{
+	u64 deadline, now, remain_us;
+
+	deadline = ktime_get_mono_fast_ns() + (u64)ms * NSEC_PER_MSEC;
+	now = ktime_get_mono_fast_ns();
+	while ((s64)(deadline - now) > 0) {
+		remain_us = DIV_ROUND_UP(deadline - now, NSEC_PER_USEC);
+		usleep_range(min_t(u64, remain_us, 10000),
+			     min_t(u64, remain_us, 10000));
+		now = ktime_get_mono_fast_ns();
+	}
+}
+
 static void ana6705_panel_reset(struct ana6705_panel *ctx)
 {
 	/* Stock reset sequence: low 10 ms, high, wait 10 ms. */
 	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
-	msleep(10);
+	ana6705_ktime_msleep(10);
 	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
-	msleep(10);
+	ana6705_ktime_msleep(10);
 }
 
 static int ana6705_panel_on(struct mipi_dsi_device *dsi, bool is_ana_uk01)
@@ -66,7 +89,8 @@ static int ana6705_panel_on(struct mipi_dsi_device *dsi, bool is_ana_uk01)
 
 	/* Sleep out, wait 10 ms (on-blob delay 0x0A). */
 	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
-	mipi_dsi_msleep(&dsi_ctx, 10);
+	if (!dsi_ctx.accum_err)
+		ana6705_ktime_msleep(10);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
 	mipi_dsi_dcs_set_tear_on_multi(&dsi_ctx, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
