@@ -368,7 +368,7 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 	 * for 10 times instead.
 	 */
 	if (DWC3_VER_IS_WITHIN(DWC31, 190A, ANY) || DWC3_IP_IS(DWC32))
-		retries = 10;
+		retries = 200; /* hybrid: udelay(1000) spacing bounds frozen-tick case */
 
 	do {
 		reg = dwc3_readl(dwc, DWC3_DCTL);
@@ -376,7 +376,7 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 			goto done;
 
 		if (DWC3_VER_IS_WITHIN(DWC31, 190A, ANY) || DWC3_IP_IS(DWC32))
-			msleep(20);
+			udelay(1000);
 		else
 			udelay(1);
 	} while (--retries);

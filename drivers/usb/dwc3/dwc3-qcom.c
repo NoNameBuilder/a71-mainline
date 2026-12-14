@@ -4,6 +4,7 @@
  * Inspired by dwc3-of-simple.c
  */
 
+#include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/clk.h>
@@ -455,12 +456,12 @@ static void dwc3_qcom_select_utmi_clk(struct dwc3_qcom *qcom)
 	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_GENERAL_CFG,
 			  PIPE_UTMI_CLK_DIS);
 
-	usleep_range(100, 1000);
+	udelay(100);
 
 	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_GENERAL_CFG,
 			  PIPE_UTMI_CLK_SEL | PIPE3_PHYSTATUS_SW);
 
-	usleep_range(100, 1000);
+	udelay(100);
 
 	dwc3_qcom_clrbits(qcom->qscratch_base, QSCRATCH_GENERAL_CFG,
 			  PIPE_UTMI_CLK_DIS);
@@ -699,7 +700,8 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	usleep_range(10, 1000);
+	dev_info(&pdev->dev, "dwc3-qcom: reset assert->deassert gap\n"); /* hang breadcrumb */
+	udelay(1000); /* tick-independent (was usleep_range) */
 
 	ret = reset_control_deassert(qcom->resets);
 	if (ret) {
