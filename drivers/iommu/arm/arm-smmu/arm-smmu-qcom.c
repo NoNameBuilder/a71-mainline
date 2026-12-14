@@ -395,6 +395,7 @@ static const struct of_device_id qcom_smmu_client_of_match[] __maybe_unused = {
 	{ .compatible = "qcom,sm6350-mdss" },
 	{ .compatible = "qcom,sm6375-mdss" },
 	{ .compatible = "qcom,sm7150-mdss" }, /* hang breadcrumb (EE) */
+	{ .compatible = "qcom,sm7150-dpu" }, /* hang breadcrumb (EE): mdss iommus moved to mdp child, keep IDENTITY */
 	{ .compatible = "qcom,sm8150-mdss" },
 	{ .compatible = "qcom,sm8250-mdss" },
 	{ .compatible = "qcom,sm8450-mdss" },

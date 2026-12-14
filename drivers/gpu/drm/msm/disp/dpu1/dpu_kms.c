@@ -1249,7 +1249,7 @@ static int _dpu_kms_mmu_init(struct dpu_kms *dpu_kms)
 	struct drm_gpuvm *vm;
 	int ret;
 
-	vm = msm_kms_init_vm(dpu_kms->dev, dpu_kms->dev->dev->parent);
+	vm = msm_kms_init_vm(dpu_kms->dev, dpu_kms->dev->dev);
 	if (IS_ERR(vm))
 		return PTR_ERR(vm);
 
