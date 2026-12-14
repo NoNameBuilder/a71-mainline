@@ -2812,6 +2812,7 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	}
 
 	msm_host->mmc->caps |= MMC_CAP_WAIT_WHILE_BUSY | MMC_CAP_NEED_RSP_BUSY;
+	msm_host->mmc->caps2 |= MMC_CAP2_DETECT_ON_ERR;
 	if (of_property_present(node, "cd-gpios")) {
 		msm_host->mmc->caps2 |= MMC_CAP2_NO_PRESCAN_POWERUP;
 		/*
