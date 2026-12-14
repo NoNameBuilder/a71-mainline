@@ -1181,14 +1181,6 @@ static struct qcom_icc_node xs_sys_tcu_cfg = {
 	.buswidth = 8,
 };
 
-static struct qcom_icc_bcm bcm_acv = {
-	.name = "ACV",
-	.enable_mask = BIT(3),
-	.keepalive = false,
-	.num_nodes = 1,
-	.nodes = { &ebi },
-};
-
 static struct qcom_icc_bcm bcm_mc0 = {
 	.name = "MC0",
 	.keepalive = true,
@@ -1630,7 +1622,13 @@ static const struct qcom_icc_desc sm7150_gem_noc = {
 };
 
 static struct qcom_icc_bcm * const mc_virt_bcms[] = {
-	&bcm_acv,
+	/*
+	 * Samsung sm7150 firmware ships an ACV command DB entry without
+	 * usable aux data (unit/width/vcd all invalid), so qcom_icc_bcm_init()
+	 * rejects it and mc_virt never probes. Every path through mc_virt
+	 * (DPU mdp0/1-mem, USB usb-ddr) then defers forever, leaving no
+	 * display and no USB gadget. MC0 alone covers the DDR vote.
+	 */
 	&bcm_mc0,
 };
 
