@@ -138,6 +138,7 @@ struct s6sy761_data {
 	struct gpio_desc *irq_gpio;
 	struct mutex lock;
 	struct regulator_bulk_data regulators[2];
+	struct regulator *vdd; /* optional dvdd, NULL when absent in DT */
 	struct input_dev *input;
 	struct touchscreen_properties prop;
 	bool irq_requested;
@@ -466,10 +467,20 @@ static int s6sy761_power_on_raw(struct s6sy761_data *sdata)
 {
 	int ret;
 
-	ret = regulator_bulk_enable(ARRAY_SIZE(sdata->regulators),
-				    sdata->regulators);
-	if (ret)
+	/* dvdd first (LOS sec_ts_power order), when DT provides it. */
+	if (sdata->vdd) {
+		ret = regulator_enable(sdata->vdd);
+		if (ret)
+			return ret;
+	}
+
+	ret = regulator_bulk_enable(1,
+				    &sdata->regulators[S6SY761_REGULATOR_AVDD]);
+	if (ret) {
+		if (sdata->vdd)
+			regulator_disable(sdata->vdd);
 		return ret;
+	}
 
 	/* Stock powers the IC through a reset pulse on the shared
 	 * touch-reset net; pulse low then release before polling boot. */
@@ -881,8 +892,10 @@ static void s6sy761_power_off(void *data)
 
 	if (sdata->irq_requested)
 		disable_irq(sdata->client->irq);
-	regulator_bulk_disable(ARRAY_SIZE(sdata->regulators),
-						sdata->regulators);
+	regulator_bulk_disable(1,
+			       &sdata->regulators[S6SY761_REGULATOR_AVDD]);
+	if (sdata->vdd)
+		regulator_disable(sdata->vdd);
 }
 
 static int s6sy761_probe(struct i2c_client *client)
@@ -904,13 +917,20 @@ static int s6sy761_probe(struct i2c_client *client)
 	sdata->client = client;
 	mutex_init(&sdata->lock);
 
-	sdata->regulators[S6SY761_REGULATOR_VDD].supply = "vdd";
 	sdata->regulators[S6SY761_REGULATOR_AVDD].supply = "avdd";
-	err = devm_regulator_bulk_get(&client->dev,
-				      ARRAY_SIZE(sdata->regulators),
-				      sdata->regulators);
+	err = devm_regulator_bulk_get(&client->dev, 1,
+				      &sdata->regulators[S6SY761_REGULATOR_AVDD]);
 	if (err)
 		return err;
+
+	/* Optional: absent vdd-supply -> -ENODEV -> NULL. A present but
+	 * unregistered supplier still defers (-EPROBE_DEFER). */
+	sdata->vdd = devm_regulator_get_optional(&client->dev, "vdd");
+	if (IS_ERR(sdata->vdd)) {
+		if (PTR_ERR(sdata->vdd) != -ENODEV)
+			return PTR_ERR(sdata->vdd);
+		sdata->vdd = NULL;
+	}
 
 	sdata->reset_gpio = devm_gpiod_get_optional(&client->dev, "reset",
 						    GPIOD_OUT_HIGH);

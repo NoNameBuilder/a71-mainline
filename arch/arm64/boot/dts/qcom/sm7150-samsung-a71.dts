@@ -926,6 +926,7 @@
 		regulator-name = "tsp_dvdd";
 		gpio = <&pm6150_gpios 4 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
+		status = "disabled";
 	};
 
 	/* Named as stock (tsp_ldo_avdd) so the ABL fragment merges into
@@ -2685,7 +2686,10 @@
 		 * TLMM8 belongs to stmfts/tas2562 (shared sdz net);
 		 * claiming it here failed -EINVAL vs tas2562 (pstore_d2ec).
 		 * Driver tolerates a busy reset if ABL re-adds the prop. */
-		vdd-supply = <&tsp_dvdd>;
+		/* No vdd-supply while tsp_dvdd is disabled: an optional
+		 * get on a phandle to a disabled node returns
+		 * -EPROBE_DEFER forever (of_regulator_dev_lookup),
+		 * never -ENODEV. Restore both together to re-enable. */
 		avdd-supply = <&tsp_ldo_avdd>;
 		firmware-name = "tsp_sec/y771_a71_1l.bin", "tsp_sec/y771_a71.bin";
 		pinctrl-names = "default";
