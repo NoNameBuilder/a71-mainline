@@ -120,6 +120,7 @@ static int qcom_cpufreq_hw_target_index(struct cpufreq_policy *policy,
 	unsigned int i;
 
 	writel_relaxed(index, data->base + soc_data->reg_perf_state);
+	readl_relaxed(data->base + soc_data->reg_enable); /* clk_osm_mb() fence (LOS) */
 
 	if (data->per_core_dcvs)
 		for (i = 1; i < cpumask_weight(policy->related_cpus); i++)
@@ -159,7 +160,18 @@ static unsigned int qcom_cpufreq_get_freq(struct cpufreq_policy *policy)
 	index = readl_relaxed(data->base + soc_data->reg_perf_state);
 	index = min(index, LUT_MAX_ENTRIES - 1);
 
-	return policy->freq_table[index].frequency;
+	/* perf_state past the last valid LUT row (or a hole/INVALID row)
+	 * reads 0/INVALID: walk down to the nearest valid entry. */
+	for (;;) {
+		unsigned int freq = policy->freq_table[index].frequency;
+
+		if (freq && freq != CPUFREQ_ENTRY_INVALID &&
+		    freq != CPUFREQ_TABLE_END)
+			return freq;
+		if (!index)
+			return 0;
+		index--;
+	}
 }
 
 /* Validated LMH throttle freq in kHz, or 0 if unusable.
@@ -227,6 +239,7 @@ static unsigned int qcom_cpufreq_hw_fast_switch(struct cpufreq_policy *policy,
 
 	index = policy->cached_resolved_idx;
 	writel_relaxed(index, data->base + soc_data->reg_perf_state);
+	readl_relaxed(data->base + soc_data->reg_enable); /* clk_osm_mb() fence (LOS) */
 
 	if (data->per_core_dcvs)
 		for (i = 1; i < cpumask_weight(policy->related_cpus); i++)
@@ -250,6 +263,9 @@ static int qcom_cpufreq_hw_read_lut(struct device *cpu_dev,
 	table = kcalloc(LUT_MAX_ENTRIES + 1, sizeof(*table), GFP_KERNEL);
 	if (!table)
 		return -ENOMEM;
+
+	for (i = 0; i < LUT_MAX_ENTRIES; i++)
+		table[i].frequency = CPUFREQ_ENTRY_INVALID;
 
 	ret = dev_pm_opp_of_add_table(cpu_dev);
 	if (!ret) {
@@ -387,7 +403,7 @@ static void qcom_lmh_dcvs_notify(struct qcom_cpufreq_data *data)
 			data->lmh_invalid_poll_cnt = 0;
 			arch_update_hw_pressure(policy->related_cpus,
 						qcom_cpufreq_get_freq(policy));
-			if (data->throttle_irq > 0)
+			if (data->throttle_irq >= 0)
 				enable_irq(data->throttle_irq);
 			return;
 		}
@@ -503,6 +519,7 @@ static int qcom_cpufreq_hw_lmh_init(struct cpufreq_policy *policy, int index)
 				   IRQF_ONESHOT | IRQF_NO_AUTOEN, data->irq_name, data);
 	if (ret) {
 		dev_err(&pdev->dev, "Error registering %s: %d\n", data->irq_name, ret);
+		data->throttle_irq = -1;
 		return 0;
 	}
 
@@ -520,7 +537,7 @@ static int qcom_cpufreq_hw_cpu_online(struct cpufreq_policy *policy)
 	struct platform_device *pdev = cpufreq_get_driver_data();
 	int ret;
 
-	if (data->throttle_irq <= 0)
+	if (data->throttle_irq < 0)
 		return 0;
 
 	mutex_lock(&data->throttle_lock);
@@ -539,7 +556,7 @@ static int qcom_cpufreq_hw_cpu_offline(struct cpufreq_policy *policy)
 {
 	struct qcom_cpufreq_data *data = policy->driver_data;
 
-	if (data->throttle_irq <= 0)
+	if (data->throttle_irq < 0)
 		return 0;
 
 	mutex_lock(&data->throttle_lock);
@@ -555,7 +572,7 @@ static int qcom_cpufreq_hw_cpu_offline(struct cpufreq_policy *policy)
 
 static void qcom_cpufreq_hw_lmh_exit(struct qcom_cpufreq_data *data)
 {
-	if (data->throttle_irq <= 0)
+	if (data->throttle_irq < 0)
 		return;
 
 	free_irq(data->throttle_irq, data);
@@ -637,7 +654,7 @@ static void qcom_cpufreq_hw_cpu_exit(struct cpufreq_policy *policy)
 	data->cancel_throttle = true;
 	mutex_unlock(&data->throttle_lock);
 	cancel_delayed_work_sync(&data->throttle_work);
-	if (data->throttle_irq > 0)
+	if (data->throttle_irq >= 0)
 		disable_irq(data->throttle_irq);
 
 	dev_pm_opp_remove_all_dynamic(cpu_dev);
