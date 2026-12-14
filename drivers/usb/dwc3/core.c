@@ -390,8 +390,18 @@ done:
 	 * is cleared, we must wait at least 50ms before accessing the PHY
 	 * domain (synchronization delay).
 	 */
-	if (DWC3_VER_IS_WITHIN(DWC31, ANY, 180A))
-		msleep(50);
+	if (DWC3_VER_IS_WITHIN(DWC31, ANY, 180A)) {
+		int i;
+
+		/*
+		 * Tick-independent replacement for msleep(50): split the
+		 * required >=50ms PHY sync delay into 1ms busy chunks so a
+		 * frozen tick/jiffies cannot stall soft-reset indefinitely.
+		 * Same pattern as the udelay(1000) poll above.
+		 */
+		for (i = 0; i < 50; i++)
+			udelay(1000);
+	}
 
 	return 0;
 }
