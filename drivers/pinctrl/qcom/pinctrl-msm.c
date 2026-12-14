@@ -311,6 +311,8 @@ static int msm_config_reg(struct msm_pinctrl *pctrl,
 			*mask |= BIT(g->i2c_pull_bit) >> *bit;
 		break;
 	case PIN_CONFIG_DRIVE_OPEN_DRAIN:
+		if (!g->od_bit)
+			return -ENOTSUPP;
 		*bit = g->od_bit;
 		*mask = 1;
 		break;
