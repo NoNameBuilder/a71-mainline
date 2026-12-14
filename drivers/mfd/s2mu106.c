@@ -23,6 +23,7 @@
  */
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
+#include <linux/jiffies.h>
 #include <linux/kconfig.h>
 #include <linux/mfd/core.h>
 #include <linux/mfd/samsung/s2mu106.h>
@@ -32,6 +33,14 @@
 #include <linux/slab.h>
 
 #define I2C_RETRY_CNT	3
+#define S2MU106_I2C_TIMEOUT_MS	100
+
+/*
+ * Deadline is checked between attempts only: it cannot abort a txn
+ * already inside i2c_smbus_* (the adapter timeout owns that). The
+ * I2C_RETRY_CNT loop bound stays as the tick-independent fallback
+ * if jiffies is frozen (cf. sclhi max_loops in i2c-algo-bit.c).
+ */
 
 /* Charger cell (Tier-B) + FLED cell (Tier-B+ platform mode of
  * leds-s2mu107.c). The FLED cell carries .of_compatible so mfd-core
@@ -52,10 +61,16 @@ static const struct mfd_cell s2mu106_devs[] = {
 int s2mu106_read_reg(struct i2c_client *i2c, u8 reg, u8 *dest)
 {
 	struct s2mu106_dev *s2mu106 = i2c_get_clientdata(i2c);
+	unsigned long deadline;
 	int ret, i;
 
 	mutex_lock(&s2mu106->i2c_lock);
+	deadline = jiffies + msecs_to_jiffies(S2MU106_I2C_TIMEOUT_MS);
 	for (i = 0; i < I2C_RETRY_CNT; ++i) {
+		if (time_after(jiffies, deadline)) {
+			ret = -ETIMEDOUT;
+			break;
+		}
 		ret = i2c_smbus_read_byte_data(i2c, reg);
 		if (ret >= 0)
 			break;
@@ -74,10 +89,16 @@ EXPORT_SYMBOL_GPL(s2mu106_read_reg);
 int s2mu106_bulk_read(struct i2c_client *i2c, u8 reg, int count, u8 *buf)
 {
 	struct s2mu106_dev *s2mu106 = i2c_get_clientdata(i2c);
+	unsigned long deadline;
 	int ret, i;
 
 	mutex_lock(&s2mu106->i2c_lock);
+	deadline = jiffies + msecs_to_jiffies(S2MU106_I2C_TIMEOUT_MS);
 	for (i = 0; i < I2C_RETRY_CNT; ++i) {
+		if (time_after(jiffies, deadline)) {
+			ret = -ETIMEDOUT;
+			break;
+		}
 		ret = i2c_smbus_read_i2c_block_data(i2c, reg, count, buf);
 		if (ret >= 0)
 			break;
@@ -93,10 +114,16 @@ EXPORT_SYMBOL_GPL(s2mu106_bulk_read);
 int s2mu106_write_reg(struct i2c_client *i2c, u8 reg, u8 value)
 {
 	struct s2mu106_dev *s2mu106 = i2c_get_clientdata(i2c);
+	unsigned long deadline;
 	int ret, i;
 
 	mutex_lock(&s2mu106->i2c_lock);
+	deadline = jiffies + msecs_to_jiffies(S2MU106_I2C_TIMEOUT_MS);
 	for (i = 0; i < I2C_RETRY_CNT; ++i) {
+		if (time_after(jiffies, deadline)) {
+			ret = -ETIMEDOUT;
+			break;
+		}
 		ret = i2c_smbus_write_byte_data(i2c, reg, value);
 		if (ret >= 0)
 			break;
@@ -115,11 +142,20 @@ EXPORT_SYMBOL_GPL(s2mu106_write_reg);
 int s2mu106_update_reg(struct i2c_client *i2c, u8 reg, u8 val, u8 mask)
 {
 	struct s2mu106_dev *s2mu106 = i2c_get_clientdata(i2c);
+	unsigned long deadline;
 	int ret, i;
 	u8 old_val, new_val;
 
 	mutex_lock(&s2mu106->i2c_lock);
+	/* One deadline across both phases: no write if the read
+	 * phase already consumed the budget.
+	 */
+	deadline = jiffies + msecs_to_jiffies(S2MU106_I2C_TIMEOUT_MS);
 	for (i = 0; i < I2C_RETRY_CNT; ++i) {
+		if (time_after(jiffies, deadline)) {
+			ret = -ETIMEDOUT;
+			break;
+		}
 		ret = i2c_smbus_read_byte_data(i2c, reg);
 		if (ret >= 0)
 			break;
@@ -128,6 +164,10 @@ int s2mu106_update_reg(struct i2c_client *i2c, u8 reg, u8 val, u8 mask)
 		old_val = ret & 0xff;
 		new_val = (val & mask) | (old_val & (~mask));
 		for (i = 0; i < I2C_RETRY_CNT; ++i) {
+			if (time_after(jiffies, deadline)) {
+				ret = -ETIMEDOUT;
+				break;
+			}
 			ret = i2c_smbus_write_byte_data(i2c, reg, new_val);
 			if (ret >= 0)
 				break;

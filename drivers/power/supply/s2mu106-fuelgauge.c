@@ -20,6 +20,7 @@
 
 #include <linux/delay.h>
 #include <linux/i2c.h>
+#include <linux/jiffies.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -30,6 +31,7 @@
 #include <linux/workqueue.h>
 
 #define SINGLE_BYTE	1
+#define S2MU106_FG_I2C_TIMEOUT_MS	100
 #define TABLE_SIZE	22
 
 #define TEMP_COMPEN		1
@@ -226,14 +228,28 @@ static int s2mu106_get_current(struct s2mu106_fuelgauge_data *fuelgauge);
 static int s2mu106_get_avgcurrent(struct s2mu106_fuelgauge_data *fuelgauge);
 static int s2mu106_get_avgvbat(struct s2mu106_fuelgauge_data *fuelgauge);
 
-static int s2mu106_read_reg_byte(struct i2c_client *client, int reg, void *data)
+/*
+ * Deadline checked between attempts only (cnt<5 loop bound remains
+ * the tick-independent fallback if jiffies is frozen); cannot abort
+ * a txn already inside i2c_smbus_* (adapter timeout owns that).
+ */
+static int s2mu106_read_reg_byte_until(struct i2c_client *client, int reg,
+				       void *data, unsigned long deadline)
 {
 	int ret = 0;
 	int cnt = 0;
 
+	if (time_after(jiffies, deadline)) {
+		*(u8 *)data = (u8)-ETIMEDOUT;
+		return -ETIMEDOUT;
+	}
 	ret = i2c_smbus_read_byte_data(client, reg);
 	if (ret < 0) {
 		while (ret < 0 && cnt < 5) {
+			if (time_after(jiffies, deadline)) {
+				ret = -ETIMEDOUT;
+				break;
+			}
 			ret = i2c_smbus_read_byte_data(client, reg);
 			cnt++;
 			/* dev_dbg (build144): per-retry dev_err flooded pstore
@@ -252,15 +268,28 @@ static int s2mu106_read_reg_byte(struct i2c_client *client, int reg, void *data)
 	return ret;
 }
 
+static int s2mu106_read_reg_byte(struct i2c_client *client, int reg, void *data)
+{
+	return s2mu106_read_reg_byte_until(client, reg, data,
+		jiffies + msecs_to_jiffies(S2MU106_FG_I2C_TIMEOUT_MS));
+}
+
 static int s2mu106_write_and_verify_reg_byte(struct i2c_client *client, int reg, u8 data)
 {
 	int ret, i = 0;
 	int i2c_corrupted_cnt = 0;
+	unsigned long deadline;
 	u8 temp = 0;
 
+	/* One deadline across write retries + verify loop below. */
+	deadline = jiffies + msecs_to_jiffies(S2MU106_FG_I2C_TIMEOUT_MS);
 	ret = i2c_smbus_write_byte_data(client, reg, data);
 	if (ret < 0) {
 		for (i = 0; i < 3; i++) {
+			if (time_after(jiffies, deadline)) {
+				ret = -ETIMEDOUT;
+				break;
+			}
 			ret = i2c_smbus_write_byte_data(client, reg, data);
 			if (ret >= 0)
 				break;
@@ -276,13 +305,17 @@ static int s2mu106_write_and_verify_reg_byte(struct i2c_client *client, int reg,
 		return ret;
 	}
 
-	s2mu106_read_reg_byte(client, reg, &temp);
+	s2mu106_read_reg_byte_until(client, reg, &temp, deadline);
 	while ((temp != data) && (i2c_corrupted_cnt < 5)) {
+		if (time_after(jiffies, deadline)) {
+			ret = -ETIMEDOUT;
+			break;
+		}
 		dev_dbg(&client->dev,
 			"%s: I2C write Incorrect! REG: 0x%x Expected: 0x%x Real-Value: 0x%x\n",
 			__func__, reg, data, temp);
 		ret = i2c_smbus_write_byte_data(client, reg, data);
-		s2mu106_read_reg_byte(client, reg, &temp);
+		s2mu106_read_reg_byte_until(client, reg, &temp, deadline);
 		i2c_corrupted_cnt++;
 	}
 
