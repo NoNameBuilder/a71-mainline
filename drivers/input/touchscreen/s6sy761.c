@@ -639,7 +639,7 @@ static int s6sy761_flash_chunk(struct s6sy761_data *sdata,
 				}
 			}
 			if (retry && pass == 0)
-				msleep(50);
+				msleep(5);
 			(void)attempt;
 			usleep_range(5000, 5000);
 		}
