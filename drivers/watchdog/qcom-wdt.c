@@ -65,7 +65,9 @@ struct qcom_wdt *to_qcom_wdt(struct watchdog_device *wdd)
 static irqreturn_t qcom_wdt_isr(int irq, void *arg)
 {
 	struct watchdog_device *wdd = arg;
+	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
 
+	writel(1, wdt_addr(wdt, WDT_RST)); /* emerg pet (LOS parity) */
 	watchdog_notify_pretimeout(wdd);
 
 	return IRQ_HANDLED;
@@ -278,14 +280,16 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 	watchdog_init_timeout(&wdt->wdd, 0, dev);
 
 	/*
-	 * Always start the WDT at probe (stock watchdog_v2 pets from
-	 * probe via its kthread). Setting WDOG_HW_RUNNING before
-	 * registration makes the watchdog core pet it pre-userspace
-	 * (CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED); qcom_wdt_start resets
-	 * any bootloader timeouts to ours.
+	 * Arm at probe only if the bootloader left HW running
+	 * (upstream conditional; da42 unconditional arm created a
+	 * 30s ceiling that bit during long probes). If HW is on,
+	 * WDOG_HW_RUNNING makes the core pet it pre-userspace
+	 * (CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED).
 	 */
-	qcom_wdt_start(&wdt->wdd);
-	set_bit(WDOG_HW_RUNNING, &wdt->wdd.status);
+	if (readl(wdt_addr(wdt, WDT_EN)) & QCOM_WDT_ENABLE) {
+		qcom_wdt_start(&wdt->wdd);
+		set_bit(WDOG_HW_RUNNING, &wdt->wdd.status);
+	}
 
 	ret = devm_watchdog_register_device(dev, &wdt->wdd);
 	if (ret) {
