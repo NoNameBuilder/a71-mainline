@@ -147,6 +147,7 @@ struct s6sy761_data {
 	struct input_dev *input;
 	struct touchscreen_properties prop;
 	bool irq_requested;
+	bool powered; /* under lock */
 
 	u8 data[S6SY761_EVENT_SIZE * S6SY761_EVENT_COUNT];
 
@@ -164,6 +165,10 @@ static int s6sy761_write_burst(struct s6sy761_data *sdata,
 
 	mutex_lock(&sdata->lock);
 	for (i = 0; i < 3; i++) {
+		if (!sdata->powered) {
+			mutex_unlock(&sdata->lock);
+			return -EIO;
+		}
 		ret = i2c_master_send(sdata->client, buf, len);
 		if (ret == len) {
 			mutex_unlock(&sdata->lock);
@@ -196,6 +201,10 @@ static int s6sy761_read_reg(struct s6sy761_data *sdata, u8 reg,
 
 	mutex_lock(&sdata->lock);
 	for (i = 0; i < 3; i++) {
+		if (!sdata->powered) {
+			mutex_unlock(&sdata->lock);
+			return -EIO;
+		}
 		ret = i2c_transfer(sdata->client->adapter, msgs, 2);
 		if (ret == 2) {
 			mutex_unlock(&sdata->lock);
@@ -239,6 +248,10 @@ static int s6sy761_read_events(struct s6sy761_data *sdata, u16 n_events)
 
 	mutex_lock(&sdata->lock);
 	for (i = 0; i < 3; i++) {
+		if (!sdata->powered) {
+			mutex_unlock(&sdata->lock);
+			return -EIO;
+		}
 		ret = i2c_transfer(sdata->client->adapter, msgs, ARRAY_SIZE(msgs));
 		if (ret == ARRAY_SIZE(msgs)) {
 			mutex_unlock(&sdata->lock);
@@ -551,6 +564,9 @@ static int s6sy761_power_on_raw(struct s6sy761_data *sdata)
 			regulator_disable(sdata->vdd);
 		return ret;
 	}
+
+	/* Helpers gate on this; cleared under lock in power_off. */
+	sdata->powered = true;
 
 	/* Stock powers the IC through a reset pulse on the shared
 	 * touch-reset net; pulse low then release before polling boot. */
@@ -1017,12 +1033,24 @@ static void s6sy761_power_off(void *data)
 {
 	struct s6sy761_data *sdata = data;
 
+	/* disable_irq first: it synchronizes any running threaded
+	 * handler, which may itself wait on sdata->lock -- taking the
+	 * lock before disabling would deadlock against it. Once the
+	 * handler is quiesced, serialize regulator teardown against
+	 * a helper retrying in its unlocked window (LOS stop_device
+	 * powers off under device_mutex with power_status=OFF set
+	 * first; helpers then fail fast instead of hitting a dying
+	 * IC): mark unpowered under the lock, drop regulators. */
 	if (sdata->irq_requested)
 		disable_irq(sdata->client->irq);
+
+	mutex_lock(&sdata->lock);
+	sdata->powered = false;
 	regulator_bulk_disable(1,
 			       &sdata->regulators[S6SY761_REGULATOR_AVDD]);
 	if (sdata->vdd)
 		regulator_disable(sdata->vdd);
+	mutex_unlock(&sdata->lock);
 }
 
 static int s6sy761_probe(struct i2c_client *client)
