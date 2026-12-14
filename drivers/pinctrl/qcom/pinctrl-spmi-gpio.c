@@ -1144,12 +1144,12 @@ static int pmic_gpio_probe(struct platform_device *pdev)
 
 	parent_node = of_irq_find_parent(state->dev->of_node);
 	if (!parent_node)
-		return -ENXIO;
+		return -EPROBE_DEFER;
 
 	parent_domain = irq_find_host(parent_node);
 	of_node_put(parent_node);
 	if (!parent_domain)
-		return -ENXIO;
+		return -EPROBE_DEFER;
 
 	girq = &state->chip.irq;
 	gpio_irq_chip_set_chip(girq, &spmi_gpio_irq_chip);
