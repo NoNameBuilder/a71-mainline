@@ -13,7 +13,6 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/phy/phy.h>
-#include <linux/phy/qualcomm/phy-qcom-qmp-ufs.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 #include <linux/reset-controller.h>
@@ -504,29 +503,54 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 
 	mode = host_params->hs_rate == PA_HS_MODE_B ? PHY_MODE_UFS_HS_B : PHY_MODE_UFS_HS_A;
 
-	/* Core already POR'd by .full_reset in ufshcd_init; do not
-	 * pulse BCR a second time here (downstream has no core pulse).
-	 */
-	/* PHY already powered on by qcom_init POST_CHANGE setup_clocks;
-	 * do not power-cycle it here (downstream power_up_sequence
-	 * has no phy_power_off/on). */
-
-
-	/* phy_init/power_on owned by variant init + setup_clocks
-	 * POST_CHANGE (counts 1/1); stock power_up_sequence has none. */
-	ret = phy_set_mode_ext(phy, mode, host->phy_gear);
+	/* Reset UFS host controller and PHY before re-initialising. */
+	ret = ufs_qcom_host_reset(hba);
 	if (ret)
 		return ret;
+
+	if (phy->power_count) {
+		phy_power_off(phy);
+		host->is_phy_pwr_on = false;
+	}
+
+	ret = phy_init(phy);
+	if (ret) {
+		dev_err(hba->dev, "%s: phy init failed, ret = %d\n",
+			__func__, ret);
+		return ret;
+	}
+
+	ret = phy_set_mode_ext(phy, mode, host->phy_gear);
+	if (ret)
+		goto out_disable_phy;
+
+	/* power on phy - start serdes and phy's power and clocks */
+	ret = phy_power_on(phy);
+	if (ret) {
+		dev_err(hba->dev, "%s: phy power on failed, ret = %d\n",
+			__func__, ret);
+		goto out_disable_phy;
+	}
+	host->is_phy_pwr_on = true;
 
 	ret = phy_calibrate(phy);
 	if (ret) {
 		dev_err(hba->dev, "Failed to calibrate PHY: %d\n", ret);
-		return ret;
+		goto out_disable_phy;
 	}
 
 	ufs_qcom_select_unipro_mode(host);
 
 	return 0;
+
+out_disable_phy:
+	if (host->is_phy_pwr_on) {
+		phy_power_off(phy);
+		host->is_phy_pwr_on = false;
+	}
+	phy_exit(phy);
+
+	return ret;
 }
 
 /*
@@ -665,40 +689,22 @@ cfg_timers:
 	return 0;
 }
 
-static bool ufs_qcom_is_unipro_1_41(struct ufs_hba *hba)
-{
-	/* stock ufshcd_get_local_unipro_ver(): HCI 1.0/1.1 -> UniPro 1.41 */
-	return hba->ufs_version <= ufshci_version(1, 1);
-}
-
 static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 					enum ufs_notify_change_status status)
 {
 	int err = 0;
 
 	switch (status) {
-	case PRE_CHANGE: {
-		struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-
+	case PRE_CHANGE:
 		if (ufs_qcom_cfg_timers(hba, false, ULONG_MAX)) {
 			dev_err(hba->dev, "%s: ufs_qcom_cfg_timers() failed\n",
 				__func__);
 			return -EINVAL;
 		}
 
-		/* Stock: enable host RX LineCfg before DME_LINKSTARTUP. */
-		err = qcom_qmp_ufs_ctrl_rx_linecfg(host->generic_phy, true);
-		if (err) {
-			dev_err(hba->dev, "rx linecfg enable failed %d\n", err);
-			return err;
-		}
-
 		err = ufs_qcom_set_core_clk_ctrl(hba, true, ULONG_MAX);
-		if (err) {
+		if (err)
 			dev_err(hba->dev, "cfg core clk ctrl failed\n");
-			return err;
-		}
-
 		/*
 		 * Some UFS devices (and may be host) have issues if LCC is
 		 * enabled. So we are setting PA_Local_TX_LCC_Enable to 0
@@ -707,39 +713,8 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 		 * completed.
 		 */
 		err = ufshcd_disable_host_tx_lcc(hba);
-		if (err) {
-			dev_err(hba->dev, "disable host tx lcc failed %d\n",
-				err);
-			return err;
-		}
 
-		/*
-		 * Stock additionally writes PA_VS_CONFIG_REG1 here when
-		 * UFS_QCOM_CAP_QUNIPRO_CLK_GATING is set. Link startup
-		 * started failing with UIC result 1 after this write was
-		 * added, so leave it out until the sequence is understood.
-		 */
 		break;
-	}
-	case POST_CHANGE: {
-		struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-
-		/* Stock tx-lane enable is a no-op on QMP v3/v4 PHYs: skip. */
-		if (ufs_qcom_is_unipro_1_41(hba)) {
-			err = qcom_qmp_ufs_ctrl_rx_linecfg(host->generic_phy,
-							   false);
-			if (err)
-				return err;
-		}
-
-		if (ufshcd_is_auto_hibern8_supported(hba)) {
-			ufshcd_writel(hba, ufshcd_readl(hba, UFS_AH8_CFG) |
-					       UFS_HW_CLK_CTRL_EN,
-				      UFS_AH8_CFG);
-			mb();
-		}
-		break;
-	}
 	default:
 		break;
 	}
@@ -1450,9 +1425,6 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 
 	ufs_qcom_get_controller_revision(hba, &host->hw_ver.major,
 		&host->hw_ver.minor, &host->hw_ver.step);
-	dev_info(dev, "controller version %u.%u.%u, ufs_version 0x%x\n",
-		 host->hw_ver.major, host->hw_ver.minor, host->hw_ver.step,
-		 hba->ufs_version);
 
 	host->dev_ref_clk_ctrl_mmio = hba->mmio_base + REG_UFS_CFG1;
 	host->dev_ref_clk_en_mask = BIT(26);

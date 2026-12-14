@@ -126,27 +126,6 @@ static int s6e3fa9_panel_on(struct mipi_dsi_device *dsi, bool is_uk01)
 	 * order (brightness -> FFC -> deferred display-on).
 	 */
 
-	/* Warn-only link sanity check: panel status must read back.
-	 * Stock reads in LP (an HS readback risks an SoT error), so
-	 * toggle LPM around the read only.
-	 */
-	if (!dsi_ctx.accum_err) {
-		u8 status = 0;
-		int ret;
-
-		dsi->mode_flags |= MIPI_DSI_MODE_LPM;
-		ret = mipi_dsi_dcs_read(dsi, MIPI_DCS_GET_POWER_MODE,
-					&status, 1);
-		dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
-
-		if (ret < 0)
-			dev_warn(&dsi->dev, "panel status readback failed: %d\n",
-				 ret);
-		else
-			dev_info(&dsi->dev, "panel status: 0x%02x\n", status);
-	}
-
-
 	return dsi_ctx.accum_err;
 }
 

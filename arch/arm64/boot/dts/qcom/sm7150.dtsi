@@ -250,7 +250,6 @@
 				entry-latency-us = <549>;
 				exit-latency-us = <901>;
 				min-residency-us = <1774>;
-				local-timer-stop;
 			};
 
 			little_cpu_sleep_1: cpu-sleep-0-1 {
@@ -260,7 +259,6 @@
 				entry-latency-us = <702>;
 				exit-latency-us = <915>;
 				min-residency-us = <4001>;
-				local-timer-stop;
 			};
 
 			big_cpu_sleep_0: cpu-sleep-1-0 {
@@ -270,7 +268,6 @@
 				entry-latency-us = <523>;
 				exit-latency-us = <1244>;
 				min-residency-us = <2207>;
-				local-timer-stop;
 			};
 
 			big_cpu_sleep_1: cpu-sleep-1-1 {
@@ -280,7 +277,6 @@
 				entry-latency-us = <526>;
 				exit-latency-us = <1854>;
 				min-residency-us = <5555>;
-				local-timer-stop;
 			};
 		};
 
@@ -1882,6 +1878,14 @@
 				 <&gcc GCC_UFS_PHY_AHB_CLK>;
 			clock-names = "core", "iface";
 			power-domains = <&gcc UFS_PHY_GDSC>;
+		};
+
+		/* Stock refgen@ff1000: same register layout as sdm845. */
+		refgen: refgen-regulator@ff1000 {
+			compatible = "qcom,sdm845-refgen-regulator";
+			reg = <0 0xff1000 0 0x60>;
+			regulator-name = "refgen";
+			regulator-enable-ramp-delay = <5>;
 		};
 
 		/*

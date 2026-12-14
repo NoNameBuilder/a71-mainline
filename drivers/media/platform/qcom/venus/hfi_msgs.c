@@ -315,16 +315,34 @@ sys_get_prop_image_version(struct venus_core *core,
 		img_ver[i] = pkt->data[i] ?: ' ';
 	img_ver[VER_STR_SZ] = '\0';
 
-	ret = sscanf(img_ver, "14:video-firmware.%u.%u-%u",
-		     &core->venus_ver.major, &core->venus_ver.minor, &core->venus_ver.rev);
-	if (ret <= 0)
-		ret = sscanf(img_ver, "14:VIDEO.VPU.%u.%u-%u",
-			     &core->venus_ver.major, &core->venus_ver.minor, &core->venus_ver.rev);
-	if (ret <= 0)
-		ret = sscanf(img_ver, "14:VIDEO.VE.%u.%u-%u",
-			     &core->venus_ver.major, &core->venus_ver.minor, &core->venus_ver.rev);
+	{
+		char *ver = img_ver;
+
+		if (!strncmp(ver, "14:", 3))
+			ver += 3;
+
+		ret = sscanf(ver, "video-firmware.%u.%u-%u",
+			     &core->venus_ver.major, &core->venus_ver.minor,
+			     &core->venus_ver.rev);
+		if (ret <= 0)
+			ret = sscanf(ver, "VIDEO.VPU.%u.%u-%u",
+				     &core->venus_ver.major,
+				     &core->venus_ver.minor,
+				     &core->venus_ver.rev);
+		if (ret <= 0)
+			ret = sscanf(ver, "VIDEO.VE.%u.%u-%u",
+				     &core->venus_ver.major,
+				     &core->venus_ver.minor,
+				     &core->venus_ver.rev);
+		if (ret <= 0)
+			ret = sscanf(ver, "VIDEO.IR.%u.%u-%u",
+				     &core->venus_ver.major,
+				     &core->venus_ver.minor,
+				     &core->venus_ver.rev);
+	}
 	if (ret <= 0) {
-		dev_err(dev, VDBGL "error reading F/W version\n");
+		dev_dbg(dev, VDBGL "unparsed F/W version string: %s\n",
+			img_ver);
 		return;
 	}
 

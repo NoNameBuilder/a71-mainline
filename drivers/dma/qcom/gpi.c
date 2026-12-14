@@ -981,7 +981,7 @@ static void gpi_process_imed_data_event(struct gchan *gchan,
 	dma_cookie_complete(&vd->tx);
 	dmaengine_desc_get_callback_invoke(&vd->tx, &result);
 
-gpi_free_desc:
+
 	spin_lock_irqsave(&gchan->vc.lock, flags);
 	list_del(&vd->node);
 	spin_unlock_irqrestore(&gchan->vc.lock, flags);
@@ -1053,7 +1053,7 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 	dma_cookie_complete(&vd->tx);
 	dmaengine_desc_get_callback_invoke(&vd->tx, &result);
 
-gpi_free_desc:
+
 	spin_lock_irqsave(&gchan->vc.lock, flags);
 	list_del(&vd->node);
 	spin_unlock_irqrestore(&gchan->vc.lock, flags);

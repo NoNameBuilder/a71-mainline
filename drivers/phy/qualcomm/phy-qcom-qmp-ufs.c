@@ -14,7 +14,6 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/phy/phy.h>
-#include <linux/phy/qualcomm/phy-qcom-qmp-ufs.h>
 #include <linux/platform_device.h>
 #include <linux/regulator/consumer.h>
 #include <linux/reset.h>
@@ -1869,26 +1868,6 @@ err_disable_regulators:
 	return ret;
 }
 
-int qcom_qmp_ufs_ctrl_rx_linecfg(struct phy *phy, bool enable)
-{
-	struct qmp_ufs *qmp;
-	u32 offset;
-
-	if (!phy)
-		return 0;
-	qmp = phy_get_drvdata(phy);
-	offset = qmp->cfg->regs[QPHY_PCS_LINECFG_DISABLE];
-	if (!offset)
-		return 0;
-	if (enable)
-		qphy_clrbits(qmp->pcs, offset, BIT(1));
-	else
-		qphy_setbits(qmp->pcs, offset, BIT(1));
-	mb();
-	return 0;
-}
-EXPORT_SYMBOL_GPL(qcom_qmp_ufs_ctrl_rx_linecfg);
-
 static int qmp_ufs_phy_calibrate(struct phy *phy)
 {
 	struct qmp_ufs *qmp = phy_get_drvdata(phy);
@@ -1924,9 +1903,6 @@ static int qmp_ufs_phy_calibrate(struct phy *phy)
 		dev_err(qmp->dev, "phy initialization timed-out\n");
 		return ret;
 	}
-
-	/* RX LineCfg is enabled by the host in link-startup PRE_CHANGE,
-	 * matching stock; do not touch it here. */
 
 	return 0;
 }

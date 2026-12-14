@@ -3090,6 +3090,7 @@
 &dsi0 {
 	/* Stock vdda-1p2 = pm6150l_l3 (1.144-1.232 V). */
 	vdda-supply = <&pm6150l_l3>;
+	refgen-supply = <&refgen>;
 	status = "okay";
 
 	panel@0 {

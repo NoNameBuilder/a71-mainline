@@ -55,7 +55,7 @@ static int q6voice_callback(struct apr_device *adev,
  * q6afe/q6adm/q6core have zero ion/misc/dma_buf hits. Until a
  * mem_handle -> dma-buf -> paddr/kvaddr import exists, paddr stays 0
  * and no register leg below may send to ADSP. */
-static int q6voice_cal_import(struct q6voice *voice)
+static int __maybe_unused q6voice_cal_import(struct q6voice *voice)
 {
 	return -EOPNOTSUPP;
 }
@@ -63,7 +63,7 @@ static int q6voice_cal_import(struct q6voice *voice)
 /* TODO Phase-B leg 1/4 (CVS): downstream voice_send_cvs_register_cal_cmd
  * (linux-android/techpack/audio/dsp/q6voice.c:2624, 97 lines), opcode
  * 0x00011369 (include/dsp/q6voice.h:780), apr send :2690. */
-static int q6voice_register_cvs_cal(struct q6voice *voice)
+static int __maybe_unused q6voice_register_cvs_cal(struct q6voice *voice)
 {
 	return -EOPNOTSUPP;
 }
@@ -71,7 +71,7 @@ static int q6voice_register_cvs_cal(struct q6voice *voice)
 /* TODO Phase-B leg 2/4 (CVP devcfg): downstream
  * voice_send_cvp_register_dev_cfg_cmd (dsp/q6voice.c:2921, 87 lines),
  * opcode 0x00011371 (include/dsp/q6voice.h:1279), send :2976. */
-static int q6voice_register_cvp_devcfg(struct q6voice *voice)
+static int __maybe_unused q6voice_register_cvp_devcfg(struct q6voice *voice)
 {
 	return -EOPNOTSUPP;
 }
@@ -79,7 +79,7 @@ static int q6voice_register_cvp_devcfg(struct q6voice *voice)
 /* TODO Phase-B leg 3/4 (CVP cal): downstream
  * voice_send_cvp_register_cal_cmd (dsp/q6voice.c:3070, 105 lines),
  * opcode 0x00011373 (include/dsp/q6voice.h:1289), send :3144. */
-static int q6voice_register_cvp_cal(struct q6voice *voice)
+static int __maybe_unused q6voice_register_cvp_cal(struct q6voice *voice)
 {
 	return -EOPNOTSUPP;
 }
@@ -88,7 +88,7 @@ static int q6voice_register_cvp_cal(struct q6voice *voice)
  * voice_send_cvp_register_vol_cal_cmd (dsp/q6voice.c:3238, 98 lines),
  * opcode 0x00011374 (include/dsp/q6voice.h:1292), send :3304.
  * Fixed upload order CVS, devcfg, CVP cal, vol: dsp/q6voice.c:4403. */
-static int q6voice_register_cvp_vol_cal(struct q6voice *voice)
+static int __maybe_unused q6voice_register_cvp_vol_cal(struct q6voice *voice)
 {
 	return -EOPNOTSUPP;
 }
@@ -128,7 +128,7 @@ static const struct file_operations q6voice_cal_fops = {
  * leg carries types 0/1; ids ride the create payload. */
 /* TODO cal_edge/topo_ids_create: fetch types 0/1 blocks, copy ids and
  * channel mapping into the CVP create payload. */
-static int q6voice_gate_cvp_create_topo(struct q6voice *voice)
+static int __maybe_unused q6voice_gate_cvp_create_topo(struct q6voice *voice)
 {
 	return -EOPNOTSUPP;
 }
@@ -140,7 +140,7 @@ static int q6voice_gate_cvp_create_topo(struct q6voice *voice)
  * q6map_handle from common.cal_mem_handle and every reg leg needs
  * a mapped handle. Until the dma-buf import lands, no handle. */
 /* TODO cal_edge/shared_mem_probe: alloc the cal shared memory. */
-static int q6voice_gate_cal_shared_mem(struct q6voice *voice)
+static int __maybe_unused q6voice_gate_cal_shared_mem(struct q6voice *voice)
 {
 	return -EOPNOTSUPP;
 }
