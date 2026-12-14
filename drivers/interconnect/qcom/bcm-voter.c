@@ -314,10 +314,9 @@ int qcom_icc_bcm_voter_commit(struct bcm_voter *voter)
 
 	ret = rpmh_write_batch(voter->dev, RPMH_ACTIVE_ONLY_STATE,
 			       cmds, commit_idx);
-	if (ret) {
-		pr_err("Error sending AMC RPMH requests (%d)\n", ret);
-		goto out;
-	}
+	if (ret)
+		/* LOS continues to WAKE/SLEEP regardless of AMC error. */
+		pr_err("Error sending AMC RPMH requests (%d), continuing\n", ret);
 
 	list_for_each_entry_safe(bcm, bcm_tmp, &voter->commit_list, list)
 		list_del_init(&bcm->list);

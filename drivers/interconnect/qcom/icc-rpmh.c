@@ -146,14 +146,15 @@ int qcom_icc_bcm_init(struct qcom_icc_bcm *bcm, struct device *dev)
 	struct qcom_icc_node *qn;
 	const struct bcm_db *data;
 	size_t data_count;
+	u32 addr;
 	int i;
 
 	/* BCM is already initialised*/
 	if (bcm->addr)
 		return 0;
 
-	bcm->addr = cmd_db_read_addr(bcm->name);
-	if (!bcm->addr) {
+	addr = cmd_db_read_addr(bcm->name);
+	if (!addr) {
 		dev_err(dev, "%s could not find RPMh address\n",
 			bcm->name);
 		return -EINVAL;
@@ -171,6 +172,7 @@ int qcom_icc_bcm_init(struct qcom_icc_bcm *bcm, struct device *dev)
 		return -EINVAL;
 	}
 
+	bcm->addr = addr;
 	bcm->aux_data.unit = le32_to_cpu(data->unit);
 	bcm->aux_data.width = le16_to_cpu(data->width);
 	bcm->aux_data.vcd = data->vcd;
@@ -274,8 +276,12 @@ int qcom_icc_rpmh_probe(struct platform_device *pdev)
 	if (IS_ERR(qp->voter))
 		return PTR_ERR(qp->voter);
 
-	for (i = 0; i < qp->num_bcms; i++)
-		qcom_icc_bcm_init(qp->bcms[i], dev);
+	for (i = 0; i < qp->num_bcms; i++) {
+		ret = qcom_icc_bcm_init(qp->bcms[i], dev);
+		if (ret)
+			return dev_err_probe(dev, ret, "BCM %s init failed\n",
+					       qp->bcms[i]->name);
+	}
 
 	for (i = 0; i < num_nodes; i++) {
 		qn = qnodes[i];

@@ -658,7 +658,9 @@ int rpmh_rsc_send_data(struct rsc_drv *drv, const struct tcs_request *msg)
 
 	if (!wait_event_lock_irq_timeout(drv->tcs_wait,
 			    (tcs_id = claim_tcs_for_req(drv, tcs, msg)) >= 0,
-			    drv->lock, msecs_to_jiffies(10000))) {
+			    drv->lock,
+			    msg->wait_for_compl && msg->num_cmds > 1 ?
+			    msecs_to_jiffies(100) : msecs_to_jiffies(10000))) {
 		spin_unlock_irq(&drv->lock);
 		pr_err("rpmh: TCS claim timeout state=%d addr=%#x\n",
 		       msg->state, msg->num_cmds ? msg->cmds[0].addr : 0);
