@@ -21,6 +21,7 @@
 #include <linux/usb.h>
 #include "core.h"
 #include "glue.h"
+#include "io.h"
 
 /* USB QSCRATCH Hardware registers */
 #define QSCRATCH_HS_PHY_CTRL			0x10
@@ -31,6 +32,7 @@
 #define LANE0_PWR_PRESENT			BIT(24)
 
 #define QSCRATCH_GENERAL_CFG			0x08
+#define QSCRATCH_CGCTL				0x28
 #define PIPE_UTMI_CLK_SEL			BIT(0)
 #define PIPE3_PHYSTATUS_SW			BIT(3)
 #define PIPE_UTMI_CLK_DIS			BIT(8)
@@ -112,6 +114,33 @@ static inline void dwc3_qcom_clrbits(void __iomem *base, u32 offset, u32 val)
 
 	/* ensure that above write is through */
 	readl(base + offset);
+}
+
+/*
+ * Read-only register dump for dwc3fuzz falsifiers. On A71 (sm7150,
+ * glue reg 0xa600000): QSCRATCH base is phys 0xa6f8800, so
+ * GENERAL_CFG = 0xa6f8808 and CGCTL = 0xa6f8828. GCTL is the DWC3
+ * global control register (DWC3_GCTL, phys 0xa60c110 on A71).
+ * Reads only; no register is written here.
+ */
+static void dwc3_qcom_dump_regs(struct dwc3_qcom *qcom, const char *where)
+{
+	u32 general_cfg, cgctl, gctl = 0;
+
+	if (!qcom->qscratch_base)
+		return;
+
+	general_cfg = readl(qcom->qscratch_base + QSCRATCH_GENERAL_CFG);
+	cgctl = readl(qcom->qscratch_base + QSCRATCH_CGCTL);
+	/* dwc.regs is mapped at all four call sites; 0 if not yet mapped. */
+	if (qcom->dwc.regs)
+		gctl = dwc3_readl(&qcom->dwc, DWC3_GCTL);
+
+	dev_info(qcom->dev,
+		 "dwc3fuzz dump %s: GENERAL_CFG(qscratch+0x08)=0x%08x "
+		 "CGCTL(qscratch+0x28)=0x%08x GCTL=0x%08x DSBLCLKGTNG=%u\n",
+		 where, general_cfg, cgctl, gctl,
+		 !!(gctl & DWC3_GCTL_DSBLCLKGTNG));
 }
 
 static void dwc3_qcom_vbus_override_enable(struct dwc3_qcom *qcom, bool enable)
@@ -587,7 +616,7 @@ static void dwc3_qcom_qscratch_restore(struct dwc3_qcom *qcom)
 {
 	if (qcom->select_utmi_as_pipe_clk)
 		dwc3_qcom_select_utmi_clk(qcom);
-	dwc3_qcom_setbits(qcom->qscratch_base, 0x28 /* CGCTL */, 0x18);
+	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_CGCTL, 0x18);
 	if (qcom->current_role == USB_ROLE_DEVICE)
 		dwc3_qcom_vbus_override_enable(qcom, true);
 }
@@ -605,6 +634,7 @@ static void dwc3_qcom_post_set_role(struct dwc3 *dwc, enum usb_role role)
 	qcom->current_role = role;
 	dwc3_qcom_vbus_override_enable(qcom, role == USB_ROLE_DEVICE);
 	dwc3_qcom_qscratch_restore(qcom);
+	dwc3_qcom_dump_regs(qcom, "post_set_role");
 }
 
 static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
@@ -624,7 +654,7 @@ static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
 	 * (POST_RESET_EVENT); run_stop=on follows soft resets. */
 	if (qcom->select_utmi_as_pipe_clk)
 		dwc3_qcom_select_utmi_clk(qcom);
-	dwc3_qcom_setbits(qcom->qscratch_base, 0x28 /* CGCTL */, 0x18);
+	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_CGCTL, 0x18);
 	dwc3_qcom_vbus_override_enable(qcom, true);
 	pm_runtime_mark_last_busy(qcom->dev);
 }
@@ -697,7 +727,7 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	}
 
 	/* CGCTL: RAM master clock (LOS dwc3_msm_qscratch_reg_init). */
-	dwc3_qcom_setbits(qcom->qscratch_base, 0x28 /* CGCTL */, 0x18);
+	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_CGCTL, 0x18);
 
 	ret = dwc3_qcom_setup_irq(qcom, pdev);
 	if (ret) {
@@ -755,6 +785,8 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	device_init_wakeup(&pdev->dev, wakeup_source);
 
 	qcom->is_suspended = false;
+
+	dwc3_qcom_dump_regs(qcom, "probe");
 
 	return 0;
 
@@ -819,6 +851,7 @@ static int dwc3_qcom_pm_resume(struct device *dev)
 		return ret;
 
 	dwc3_qcom_qscratch_restore(qcom);
+	dwc3_qcom_dump_regs(qcom, "pm_resume");
 
 	return 0;
 }
@@ -865,6 +898,7 @@ static int dwc3_qcom_runtime_resume(struct device *dev)
 		return ret;
 
 	dwc3_qcom_qscratch_restore(qcom);
+	dwc3_qcom_dump_regs(qcom, "runtime_resume");
 
 	return 0;
 }
