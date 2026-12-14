@@ -18,6 +18,7 @@
 #include <linux/mutex.h>
 #include <linux/pm_runtime.h>
 #include <linux/regulator/consumer.h>
+#include <linux/timekeeping.h>
 
 /* commands */
 #define S6SY761_SENSE_ON		0x10
@@ -482,6 +483,7 @@ static int s6sy761_wait_boot_ready(struct s6sy761_data *sdata)
 
 static int s6sy761_power_on_raw(struct s6sy761_data *sdata)
 {
+	u64 deadline, now, remain_us;
 	int ret;
 
 	/* dvdd first (LOS sec_ts_power order), when DT provides it. */
@@ -507,7 +509,26 @@ static int s6sy761_power_on_raw(struct s6sy761_data *sdata)
 		gpiod_set_value_cansleep(sdata->reset_gpio, 1);
 	}
 
-	msleep(140);
+	/*
+	 * >=140ms reset settle before s6sy761_wait_boot_ready().
+	 * Tick-independent replacement for msleep(140): sleep in
+	 * <=10ms hrtimer (usleep_range) chunks against a monotonic
+	 * ktime deadline, so a stalled jiffies tick cannot park probe
+	 * here and a chunk returning early (signal) re-sleeps the
+	 * remainder instead of shortening the settle. No ready-pin
+	 * early exit: the pin is not meaningful until the settle
+	 * elapses, and wait_boot_ready owns pin polling. Busy udelay
+	 * chunks (dwc3 pattern) are unnecessary in this sleepable
+	 * path, which also runs on resume.
+	 */
+	deadline = ktime_get_mono_fast_ns() + 140ULL * NSEC_PER_MSEC;
+	now = ktime_get_mono_fast_ns();
+	while ((s64)(deadline - now) > 0) {
+		remain_us = DIV_ROUND_UP(deadline - now, NSEC_PER_USEC);
+		usleep_range(min_t(u64, remain_us, 10000),
+			     min_t(u64, remain_us, 10000));
+		now = ktime_get_mono_fast_ns();
+	}
 
 	return 0;
 }
