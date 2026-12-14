@@ -54,6 +54,7 @@ struct qcom_cpufreq_data {
 	int throttle_irq;
 	char irq_name[15];
 	bool cancel_throttle;
+	unsigned int lmh_invalid_poll_cnt;
 	struct delayed_work throttle_work;
 	struct cpufreq_policy *policy;
 	struct clk_hw cpu_clk;
@@ -149,7 +150,7 @@ static unsigned int qcom_cpufreq_get_freq(struct cpufreq_policy *policy)
 	const struct qcom_cpufreq_soc_data *soc_data;
 	unsigned int index;
 
-	if (!policy)
+	if (!policy || !policy->freq_table)
 		return 0;
 
 	data = policy->driver_data;
@@ -380,6 +381,16 @@ static void qcom_lmh_dcvs_notify(struct qcom_cpufreq_data *data)
 	 * unvalidated register values. */
 	throttled_freq = qcom_lmh_validated_khz(data, policy);
 	if (!throttled_freq) {
+		/* Bounded invalid-vote polling (LOS snaps+exits; unbounded
+		 * poll on garbage vote wedges the poll thread forever). */
+		if (++data->lmh_invalid_poll_cnt >= 100) {
+			data->lmh_invalid_poll_cnt = 0;
+			arch_update_hw_pressure(policy->related_cpus,
+						qcom_cpufreq_get_freq(policy));
+			if (data->throttle_irq > 0)
+				enable_irq(data->throttle_irq);
+			return;
+		}
 		mutex_lock(&data->throttle_lock);
 		if (!data->cancel_throttle)
 			mod_delayed_work(system_highpri_wq, &data->throttle_work,
@@ -387,6 +398,8 @@ static void qcom_lmh_dcvs_notify(struct qcom_cpufreq_data *data)
 		mutex_unlock(&data->throttle_lock);
 		return;
 	}
+
+	data->lmh_invalid_poll_cnt = 0;
 
 	/* Update HW pressure (the boost frequencies are accepted) */
 	arch_update_hw_pressure(policy->related_cpus, throttled_freq);
@@ -618,9 +631,19 @@ static void qcom_cpufreq_hw_cpu_exit(struct cpufreq_policy *policy)
 	struct device *cpu_dev = get_cpu_device(policy->cpu);
 	struct qcom_cpufreq_data *data = policy->driver_data;
 
+	/* Stop LMH poll/IRQ before freeing policy-owned tables
+	 * (exit-UAF: poll thread reads policy after free). */
+	mutex_lock(&data->throttle_lock);
+	data->cancel_throttle = true;
+	mutex_unlock(&data->throttle_lock);
+	cancel_delayed_work_sync(&data->throttle_work);
+	if (data->throttle_irq > 0)
+		disable_irq(data->throttle_irq);
+
 	dev_pm_opp_remove_all_dynamic(cpu_dev);
 	dev_pm_opp_of_cpumask_remove_table(policy->related_cpus);
 	qcom_cpufreq_hw_lmh_exit(data);
+	data->policy = NULL;
 	kfree(policy->freq_table);
 }
 
