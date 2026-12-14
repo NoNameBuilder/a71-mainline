@@ -8,6 +8,7 @@
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/mmc/mmc.h>
+#include <linux/mmc/slot-gpio.h>
 #include <linux/pm_runtime.h>
 #include <linux/pm_opp.h>
 #include <linux/slab.h>
@@ -2797,8 +2798,19 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	}
 
 	msm_host->mmc->caps |= MMC_CAP_WAIT_WHILE_BUSY | MMC_CAP_NEED_RSP_BUSY;
-	if (of_property_present(node, "cd-gpios"))
+	if (of_property_present(node, "cd-gpios")) {
 		msm_host->mmc->caps2 |= MMC_CAP2_NO_PRESCAN_POWERUP;
+		/*
+		 * Let the CD pin settle after pinctrl muxing it as a GPIO
+		 * before sdhci_add_host() requests the CD GPIO and its IRQ
+		 * (LOS sdhci-msm setup_pins + usleep_range parity). An
+		 * unsettled level at the first mmc_rescan sample, with the
+		 * settling edge landing before the IRQ is requested, would
+		 * otherwise leave the slot in the wrong state until the
+		 * next physical transition.
+		 */
+		usleep_range(10000, 10500);
+	}
 
 	/* Set the timeout value to max possible */
 	host->max_timeout_count = 0xF;
@@ -2910,6 +2922,24 @@ static int sdhci_msm_runtime_resume(struct device *dev)
 	spin_lock_irqsave(&host->lock, flags);
 	host->runtime_suspended = false;
 	spin_unlock_irqrestore(&host->lock, flags);
+
+	/*
+	 * A card transition during system suspend may never reach us:
+	 * the CD IRQ is a threaded ONESHOT on a freezable workqueue, so
+	 * an edge that is not latched by the GPIO controller while IRQ
+	 * delivery is masked is lost, and mainline has no equivalent of
+	 * LOS mmc_pm_notify's POST_SUSPEND get_cd resample. Resample the
+	 * level here (also covers the pm_runtime_force_resume path) and
+	 * let mmc_rescan reconcile only on a genuine mismatch, so the
+	 * common case (level matches registered state, e.g. every
+	 * autosuspend wake during DLL tuning) costs one GPIO read.
+	 */
+	{
+		int cd = mmc_gpio_get_cd(host->mmc);
+
+		if (cd >= 0 && (!!cd) != (!!host->mmc->card))
+			mmc_detect_change(host->mmc, 0);
+	}
 
 	return ret;
 }
