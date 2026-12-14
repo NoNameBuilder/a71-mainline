@@ -37,16 +37,38 @@
 		pm6150l-vph-lvl0 {
 			polling-delay = <1000>;
 			thermal-sensors = <&pm6150l_bcl 2>;
-		};
 
+			trips {
+				vph_lvl0: vph-lvl0 {
+					temperature = <3000>;
+					hysteresis = <200>;
+					type = "passive";
+				};
+			};
+		};
 		pm6150l-vph-lvl1 {
 			polling-delay = <1000>;
 			thermal-sensors = <&pm6150l_bcl 3>;
-		};
 
+			trips {
+				vph_lvl1: vph-lvl1 {
+					temperature = <2750>;
+					hysteresis = <200>;
+					type = "passive";
+				};
+			};
+		};
 		pm6150l-vph-lvl2 {
 			polling-delay = <1000>;
 			thermal-sensors = <&pm6150l_bcl 4>;
+
+			trips {
+				vph_lvl2: vph-lvl2 {
+					temperature = <2500>;
+					hysteresis = <200>;
+					type = "passive";
+				};
+			};
 		};
 
 		pm6150l-bcl-lvl0 {
@@ -56,7 +78,7 @@
 			trips {
 				l_bcl_lvl0: l-bcl-lvl0 {
 					temperature = <1>;
-					hysteresis = <0>;
+					hysteresis = <1>;
 					type = "passive";
 				};
 			};
@@ -69,7 +91,7 @@
 			trips {
 				l_bcl_lvl1: l-bcl-lvl1 {
 					temperature = <1>;
-					hysteresis = <0>;
+					hysteresis = <1>;
 					type = "passive";
 				};
 			};
@@ -82,7 +104,7 @@
 			trips {
 				l_bcl_lvl2: l-bcl-lvl2 {
 					temperature = <1>;
-					hysteresis = <0>;
+					hysteresis = <1>;
 					type = "passive";
 				};
 			};
