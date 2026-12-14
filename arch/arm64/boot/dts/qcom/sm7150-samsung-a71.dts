@@ -2284,6 +2284,8 @@
 	/* USB2-only wiring (stock r06 fragment@119 disables this
 	 * PHY): no supplies, no orientation-switch (see &usb_1).
 	 */
+	vdda-phy-supply = <&pm6150_l4>;
+	vdda-pll-supply = <&pm6150l_l3>;
 	status = "disabled";
 };
 
