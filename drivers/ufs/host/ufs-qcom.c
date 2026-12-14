@@ -688,8 +688,10 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 
 		/* Stock: enable host RX LineCfg before DME_LINKSTARTUP. */
 		err = qcom_qmp_ufs_ctrl_rx_linecfg(host->generic_phy, true);
-		if (err)
+		if (err) {
+			dev_err(hba->dev, "rx linecfg enable failed %d\n", err);
 			return err;
+		}
 
 		err = ufs_qcom_set_core_clk_ctrl(hba, true, ULONG_MAX);
 		if (err) {
@@ -705,13 +707,18 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 		 * completed.
 		 */
 		err = ufshcd_disable_host_tx_lcc(hba);
-		if (err)
+		if (err) {
+			dev_err(hba->dev, "disable host tx lcc failed %d\n",
+				err);
 			return err;
+		}
 
-		if (host->hw_ver.major >= 3) /* stock cap_qunipro_clk_gating */
-			err = ufshcd_dme_rmw(hba, SAVECONFIGTIME_MODE_MASK,
-					     SAVECONFIGTIME_MODE_MASK,
-					     PA_VS_CONFIG_REG1);
+		/*
+		 * Stock additionally writes PA_VS_CONFIG_REG1 here when
+		 * UFS_QCOM_CAP_QUNIPRO_CLK_GATING is set. Link startup
+		 * started failing with UIC result 1 after this write was
+		 * added, so leave it out until the sequence is understood.
+		 */
 		break;
 	}
 	case POST_CHANGE: {
@@ -1443,6 +1450,9 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 
 	ufs_qcom_get_controller_revision(hba, &host->hw_ver.major,
 		&host->hw_ver.minor, &host->hw_ver.step);
+	dev_info(dev, "controller version %u.%u.%u, ufs_version 0x%x\n",
+		 host->hw_ver.major, host->hw_ver.minor, host->hw_ver.step,
+		 hba->ufs_version);
 
 	host->dev_ref_clk_ctrl_mmio = hba->mmio_base + REG_UFS_CFG1;
 	host->dev_ref_clk_en_mask = BIT(26);

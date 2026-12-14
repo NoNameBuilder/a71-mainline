@@ -1925,10 +1925,8 @@ static int qmp_ufs_phy_calibrate(struct phy *phy)
 		return ret;
 	}
 
-	/* Enable RX LineCfg before link startup (stock v3 PRE_CHANGE
-	 * also does this; calibrate keeps it for direct callers). */
-	qcom_qmp_ufs_ctrl_rx_linecfg(phy, true);
-	dev_info(qmp->dev, "rx linecfg enabled\n");
+	/* RX LineCfg is enabled by the host in link-startup PRE_CHANGE,
+	 * matching stock; do not touch it here. */
 
 	return 0;
 }
