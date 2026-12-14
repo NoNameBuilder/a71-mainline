@@ -446,15 +446,21 @@ static int ana6705_panel_enable(struct drm_panel *panel)
 	 * DRM modeset path .enable runs before the first kickoff, so
 	 * no frame DMA can be in flight yet (see s6e3fa9).
 	 */
-	ret = mipi_dsi_dcs_set_display_on(ctx->dsi);
-	if (ret < 0) {
-		/* One retry: display-on is idempotent, and a single
-		 * NACK otherwise aborts .enable (the outer gamma
-		 * replay never runs) with the packet already sent.
-		 * Persistent failure stays fatal, as today. Mirror
-		 * of s6e3fa9_panel_enable().
+	{
+		int attempt;
+		/* Bounded retry x3 (was x2): display-on is idempotent; a
+		 * NACK burst covering all attempts otherwise aborts
+		 * .enable (outer gamma replay never runs, panel->enabled
+		 * stays false; the commit still completes via the void
+		 * bridge .atomic_enable, DMAing to a dark panel). Mirrors
+		 * the gamma x3 retry above and s6e3fa9_panel_enable().
+		 * Persistent failure stays fatal.
 		 */
-		ret = mipi_dsi_dcs_set_display_on(ctx->dsi);
+		for (attempt = 0; attempt < 3; attempt++) {
+			ret = mipi_dsi_dcs_set_display_on(ctx->dsi);
+			if (ret >= 0)
+				break;
+		}
 	}
 	if (ret < 0) {
 		dev_err(&ctx->dsi->dev, "display-on failed: %d\n", ret);

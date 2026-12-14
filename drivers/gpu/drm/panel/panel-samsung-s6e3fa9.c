@@ -1190,14 +1190,20 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 	 * frame engine), interleaving a DCS command with pixel data.
 	 */
 	dev_info(&ctx->dsi->dev, "panel post-FFC, sending display-on\n"); /* hang breadcrumb (FQ) */
-	ret = mipi_dsi_dcs_set_display_on(ctx->dsi);
-	if (ret < 0) {
-		/* One retry: display-on is idempotent, and a single
-		 * NACK otherwise aborts .enable (the outer gamma
-		 * replay never runs) with the packet already sent.
-		 * Persistent failure stays fatal, as today.
+	{
+		int attempt;
+		/* Bounded retry x3 (was x2): display-on is idempotent; a
+		 * NACK burst covering all attempts otherwise aborts
+		 * .enable (outer gamma replay never runs, panel->enabled
+		 * stays false; the commit still completes via the void
+		 * bridge .atomic_enable, DMAing to a dark panel). Mirrors
+		 * the gamma x3 retry above. Persistent failure stays fatal.
 		 */
-		ret = mipi_dsi_dcs_set_display_on(ctx->dsi);
+		for (attempt = 0; attempt < 3; attempt++) {
+			ret = mipi_dsi_dcs_set_display_on(ctx->dsi);
+			if (ret >= 0)
+				break;
+		}
 	}
 	if (ret < 0) {
 		dev_err(&ctx->dsi->dev, "display-on failed: %d\n", ret);
