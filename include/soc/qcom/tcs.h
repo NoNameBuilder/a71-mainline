@@ -60,6 +60,7 @@ struct tcs_request {
 	enum rpmh_state state;
 	u32 wait_for_compl;
 	u32 num_cmds;
+	bool batch;
 	struct tcs_cmd *cmds;
 };
 

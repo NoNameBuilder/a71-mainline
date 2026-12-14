@@ -392,6 +392,7 @@ int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 		ret = __fill_rpmh_msg(rpm_msgs + i, state, cmd, n[i]);
 		if (ret)
 			goto exit;
+		rpm_msgs[i].msg.batch = true;
 		cmd += n[i];
 	}
 

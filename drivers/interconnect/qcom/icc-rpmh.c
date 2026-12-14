@@ -171,6 +171,11 @@ int qcom_icc_bcm_init(struct qcom_icc_bcm *bcm, struct device *dev)
 			bcm->name);
 		return -EINVAL;
 	}
+	if (!le32_to_cpu(data->unit) || !data->width || data->vcd >= 16) {
+		dev_err(dev, "%s command db bad aux values (unit/width/vcd)\n",
+			bcm->name);
+		return -EINVAL;
+	}
 
 	bcm->addr = addr;
 	bcm->aux_data.unit = le32_to_cpu(data->unit);
