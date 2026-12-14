@@ -357,8 +357,12 @@ static void videocc_multipipe_fixup(struct platform_device *pdev)
 	if (!res || resource_size(res) < sizeof(u32))
 		return;
 
-	base = devm_ioremap_resource(&pdev->dev, res);
-	if (IS_ERR(base))
+	/* The videocc efuse window sits inside the qfprom region, so an
+	 * exclusive devm_ioremap_resource() would steal it and make the
+	 * qfprom driver fail with -EBUSY (gpu speed bin, qusb2 trim).
+	 * Map it non-exclusively for the read-only efuse bit. */
+	base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
+	if (!base)
 		return;
 
 	val = readl_relaxed(base);

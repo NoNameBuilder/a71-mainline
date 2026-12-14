@@ -591,6 +591,34 @@
 			status = "disabled";
 		};
 
+		/* Remaining ABL overlay redirects: stock dtbo fragments that
+		 * would otherwise mutate modelled mainline nodes (thermal
+		 * zones, DPU, CCI masters, eSE SPI, NFC I2C) target these
+		 * stubs instead. Real nodes keep internal labels. */
+		thermal_zones: thermal-zones-stub {
+			status = "disabled";
+		};
+
+		mdss_mdp: mdss-stub {
+			status = "disabled";
+		};
+
+		cam_cci0: cam-cci0-stub {
+			status = "disabled";
+		};
+
+		cam_cci1: cam-cci1-stub {
+			status = "disabled";
+		};
+
+		qupv3_se1_spi: qupv3-se1-spi-stub {
+			status = "disabled";
+		};
+
+		qupv3_se2_i2c: qupv3-se2-i2c-stub {
+			status = "disabled";
+		};
+
 		/* Remaining stock dtbo fixup symbols. ufdt needs every referenced
 		 * symbol to resolve or ABL refuses to boot; these phandles only
 		 * land in downstream-only nodes (dsi-display, cam-sensor) and
@@ -758,7 +786,7 @@
 			reg = <0 0x10a2000 0 0x1000>;
 		};
 
-		cam_cci0: cci@ac4a000 {
+		cam_cci0_real: cci@ac4a000 {
 			compatible = "qcom,sm7150-cci", "qcom,msm8996-cci";
 			#address-cells = <1>;
 			#size-cells = <0>;
@@ -795,7 +823,7 @@
 			};
 		};
 
-		cam_cci1: cci@ac4b000 {
+		cam_cci1_real: cci@ac4b000 {
 			compatible = "qcom,sm7150-cci", "qcom,msm8996-cci";
 			#address-cells = <1>;
 			#size-cells = <0>;
@@ -2245,7 +2273,7 @@
 			power-domains = <&gpucc GPU_CX_GDSC>;
 		};
 
-		mdss_mdp: mdss: display-subsystem@ae00000 {
+		mdss_mdp_real: mdss: display-subsystem@ae00000 {
 			compatible = "qcom,sm7150-mdss";
 			reg = <0 0x0ae00000 0 0x1000>;
 			reg-names = "mdss";
@@ -2618,11 +2646,11 @@
 				status = "disabled";
 			};
 
-			qupv3_se1_spi: spi@884000 {
+			qupv3_se1_spi_real: spi@884000 {
 				reg = <0 0x884000 0 0x4000>;
 			};
 
-			qupv3_se2_i2c: i2c@888000 {
+			qupv3_se2_i2c_real: i2c@888000 {
 				reg = <0 0x888000 0 0x4000>;
 			};
 

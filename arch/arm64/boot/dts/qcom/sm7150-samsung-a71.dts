@@ -70,7 +70,7 @@
 		device_type = "memory";
 		reg = <0 0x80000000 1 0x80000000>;
 	};
-	thermal_zones: thermal-zones {
+	thermal-zones {
 		aoss-0-thermal {
 			thermal-sensors = <&tsens0 0>;
 
@@ -979,7 +979,6 @@
 		regulator-name = "tsp_dvdd";
 		gpio = <&pm6150_gpios 4 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		status = "disabled";
 	};
 
 	/* Named as stock (tsp_ldo_avdd) so the ABL fragment merges into
@@ -2741,10 +2740,7 @@
 		 * TLMM8 belongs to stmfts/tas2562 (shared sdz net);
 		 * claiming it here failed -EINVAL vs tas2562 (pstore_d2ec).
 		 * Driver tolerates a busy reset if ABL re-adds the prop. */
-		/* No vdd-supply while tsp_dvdd is disabled: an optional
-		 * get on a phandle to a disabled node returns
-		 * -EPROBE_DEFER forever (of_regulator_dev_lookup),
-		 * never -ENODEV. Restore both together to re-enable. */
+		vdd-supply = <&tsp_dvdd>;
 		avdd-supply = <&tsp_ldo_avdd>;
 		firmware-name = "tsp_sec/y771_a71_1l.bin", "tsp_sec/y771_a71.bin";
 		pinctrl-names = "default";
@@ -2872,7 +2868,7 @@
  * The sm7150.dtsi SE2 node is a bare stub; complete it here
  * (SE0 pattern, GPI DMA channels 2).
  */
-&qupv3_se2_i2c {
+&qupv3_se2_i2c_real {
 	compatible = "qcom,geni-i2c";
 	#address-cells = <1>;
 	#size-cells = <0>;
@@ -2935,7 +2931,7 @@
  * (SE6 precedent), drop the pinctrl refs and rely on the
  * bootloader qup01 mux; falsifier is SPI garbage, not a hang.
  */
-&qupv3_se1_spi {
+&qupv3_se1_spi_real {
 	compatible = "qcom,geni-spi";
 	#address-cells = <1>;
 	#size-cells = <0>;
@@ -3383,14 +3379,14 @@ a71_snd: sound {
 	status = "okay";
 };
 
-&cam_cci0 {
+&cam_cci0_real {
 	status = "okay";
 	pinctrl-names = "default", "sleep";
 	pinctrl-0 = <&cci0_i2c0_default &cci0_i2c1_default>;
 	pinctrl-1 = <&cci0_i2c0_sleep &cci0_i2c1_sleep>;
 };
 
-&cam_cci1 {
+&cam_cci1_real {
 	status = "okay";
 	pinctrl-names = "default", "sleep";
 	pinctrl-0 = <&cci1_i2c0_default>;
