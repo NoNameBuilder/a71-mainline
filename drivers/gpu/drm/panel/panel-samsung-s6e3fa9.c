@@ -1136,7 +1136,8 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 	if (ctx->panel.backlight) {
 		ret = backlight_enable(ctx->panel.backlight);
 		if (ret < 0)
-			return ret;
+			dev_warn(&ctx->dsi->dev, "brightness gamma failed: %d (continuing)\n",
+				 ret);
 		dev_info(&ctx->dsi->dev, "panel brightness done\n"); /* hang breadcrumb (FQ) */
 	}
 
@@ -1151,7 +1152,8 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
 		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xfc, 0xa5, 0xa5);
 		if (dsi_ctx.accum_err)
-			return dsi_ctx.accum_err;
+			dev_warn(&ctx->dsi->dev, "FFC failed: %d (continuing)\n",
+				 dsi_ctx.accum_err);
 	}
 
 	/* UM06 self-mask image before 0x7a; UK01 never takes either.
@@ -1160,14 +1162,16 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 	if (!ctx->is_uk01) {
 		s6e3fa9_self_mask_img_write_multi(&dsi_ctx);
 		if (dsi_ctx.accum_err)
-			return dsi_ctx.accum_err;
+			dev_warn(&ctx->dsi->dev, "self-mask img failed: %d (continuing)\n",
+				 dsi_ctx.accum_err);
 	}
 
 	/* UM06 self-mask (0x7a) before display-on; UK01 never takes it. */
 	if (!ctx->is_uk01) {
 		s6e3fa9_self_mask_on_multi(&dsi_ctx);
 		if (dsi_ctx.accum_err)
-			return dsi_ctx.accum_err;
+			dev_warn(&ctx->dsi->dev, "self-mask failed: %d (continuing)\n",
+				 dsi_ctx.accum_err);
 	}
 
 	/*

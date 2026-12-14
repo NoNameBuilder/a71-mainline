@@ -416,7 +416,8 @@ static int ana6705_panel_enable(struct drm_panel *panel)
 	if (ctx->panel.backlight) {
 		ret = backlight_enable(ctx->panel.backlight);
 		if (ret < 0)
-			return ret;
+			dev_warn(&ctx->dsi->dev, "brightness gamma failed: %d (continuing)\n",
+				 ret);
 	}
 
 	/* Display-on (0x29) synchronously here, still in HS: in the
