@@ -2729,8 +2729,12 @@
 		melfas,event_info = <8 12>;
 	};
 
-	/* Imagis IST40XX at 0x50 (stock frag81, r00:4674-4692). */
+	/* Imagis IST40XX at 0x50 (stock frag81, r00:4674-4692). Not
+	 * populated on A71 (SEC touch at 0x48); the a70s profile ships
+	 * per-unit DTBO variants. Disabled to keep a driverless client
+	 * off SE7. */
 	touchscreen@50 {
+		status = "disabled";
 		compatible = "imagis,ist40xx-ts";
 		reg = <0x50>;
 		interrupt-parent = <&tlmm>;
