@@ -85,6 +85,7 @@ struct dwc3_qcom {
 	struct icc_path		*icc_path_apps;
 
 	enum usb_role		current_role;
+	bool			select_utmi_as_pipe_clk;
 };
 
 #define to_dwc3_qcom(d) container_of((d), struct dwc3_qcom, dwc)
@@ -598,6 +599,11 @@ static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
 	if (!is_on)
 		return;
 
+	/* LOS re-applies UTMI select + CGCTL after every core reset
+	 * (POST_RESET_EVENT); run_stop=on follows soft resets. */
+	if (qcom->select_utmi_as_pipe_clk)
+		dwc3_qcom_select_utmi_clk(qcom);
+	dwc3_qcom_setbits(qcom->qscratch_base, 0x28 /* CGCTL */, 0x18);
 	dwc3_qcom_vbus_override_enable(qcom, true);
 	pm_runtime_mark_last_busy(qcom->dev);
 }
@@ -668,6 +674,9 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 		goto clk_disable;
 	}
 
+	/* CGCTL: RAM master clock (LOS dwc3_msm_qscratch_reg_init). */
+	dwc3_qcom_setbits(qcom->qscratch_base, 0x28 /* CGCTL */, 0x18);
+
 	ret = dwc3_qcom_setup_irq(qcom, pdev);
 	if (ret) {
 		dev_err(dev, "failed to setup IRQs, err=%d\n", ret);
@@ -680,6 +689,7 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	 */
 	ignore_pipe_clk = device_property_read_bool(dev,
 				"qcom,select-utmi-as-pipe-clk");
+	qcom->select_utmi_as_pipe_clk = ignore_pipe_clk;
 	if (ignore_pipe_clk)
 		dwc3_qcom_select_utmi_clk(qcom);
 

@@ -1896,6 +1896,7 @@
 			iommus = <&apps_smmu 0x540 0>;
 			maximum-speed = "super-speed";
 			dr_mode = "otg";
+			snps,disable-clk-gating;
 			snps,dis_u2_susphy_quirk;
 			snps,dis_enblslpm_quirk;
 			/* Same QMP generation as sc7180: disable U1/U2 entry + parkmode. */
@@ -1983,7 +1984,7 @@
 			 * trim = bits[27:25] of u32 there (sc7180 pattern).
 			 */
 			qusb2p_hstx_trim: hstx-trim@200 {
-				reg = <0x200 0x4>;
+				reg = <0x258 0x4>;
 				bits = <25 3>;
 			};
 		};
