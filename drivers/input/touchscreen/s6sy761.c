@@ -599,7 +599,7 @@ static int s6sy761_enter_fw_mode(struct s6sy761_data *sdata)
 	ret = s6sy761_write_burst(sdata, cmd, sizeof(cmd));
 	if (ret)
 		return ret;
-	msleep(20);
+	s6sy761_ktime_msleep(20);
 
 	u8 boot;
 
@@ -631,7 +631,7 @@ static int s6sy761_flash_chunk(struct s6sy761_data *sdata,
 	ret = s6sy761_write_burst(sdata, burst, 6);
 	if (ret)
 		return ret;
-	msleep(page_num + 10);
+	s6sy761_ktime_msleep(page_num + 10);
 
 	/* Pages descending; last (partial) page first. */
 	for (p = page_num; p > 0; p--) {
@@ -687,7 +687,7 @@ static int s6sy761_flash_chunk(struct s6sy761_data *sdata,
 				}
 			}
 			if (retry && pass == 0)
-				msleep(5);
+				s6sy761_ktime_msleep(5);
 			(void)attempt;
 			usleep_range(5000, 5000);
 		}
@@ -754,7 +754,7 @@ static int s6sy761_firmware_flash(struct s6sy761_data *sdata,
 		if (ret)
 			return ret;
 	}
-	msleep(100);
+	s6sy761_ktime_msleep(100);
 
 	ret = s6sy761_wait_boot_ready(sdata);
 	if (ret)
