@@ -1098,6 +1098,7 @@ static const struct qcom_pas_data sm7150_cdsp_resource = {
 	.need_pas_mem_setup = true,
 	.proxy_pd_names = (char*[]){
 		"cx",
+		"mx",
 		NULL
 	},
 	.load_state = "cdsp",

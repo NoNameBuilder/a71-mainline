@@ -3679,8 +3679,9 @@
 		clocks = <&xo_board>;
 		clock-names = "xo";
 
-		power-domains = <&rpmhpd RPMHPD_CX>;
-		power-domain-names = "cx";
+		power-domains = <&rpmhpd RPMHPD_CX>,
+				  <&rpmhpd RPMHPD_MX>;
+		power-domain-names = "cx", "mx";
 
 		qcom,qmp = <&aoss_qmp>;
 		qcom,smem-states = <&cdsp_smp2p_out 0>;
