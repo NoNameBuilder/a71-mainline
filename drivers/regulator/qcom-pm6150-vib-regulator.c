@@ -187,7 +187,7 @@ static int vib_reg_probe(struct platform_device *pdev)
 
 	vib->regmap = dev_get_regmap(dev->parent, NULL);
 	if (!vib->regmap)
-		return -ENODEV;
+		return -EPROBE_DEFER;
 
 	desc = devm_kzalloc(dev, sizeof(*desc), GFP_KERNEL);
 	if (!desc)

@@ -848,13 +848,13 @@
 		compatible = "clk-pwm";
 		#pwm-cells = <3>;
 		clocks = <&gcc GCC_GP1_CLK>;
-		pinctrl-names = "default";
-		pinctrl-0 = <&vib_pwm_gpio6_default>;
 		status = "okay";
 	};
 
 	vibrator_gp1: vibrator-gp1 {
 		compatible = "pwm-vibrator";
+		pinctrl-names = "default";
+		pinctrl-0 = <&vib_pwm_gpio6_default>;
 		pwms = <&gp1_pwm 0 38334 PWM_POLARITY_INVERTED>;
 		pwm-names = "enable";
 		vcc-supply = <&pm6150_vib>;
