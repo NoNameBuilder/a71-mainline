@@ -15,6 +15,7 @@
 #include <linux/interrupt.h>
 #include <linux/irq.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/pm_runtime.h>
 #include <linux/regulator/consumer.h>
 
@@ -134,6 +135,8 @@ enum s6sy761_regulators {
 struct s6sy761_data {
 	struct i2c_client *client;
 	struct gpio_desc *reset_gpio;
+	struct gpio_desc *irq_gpio;
+	struct mutex lock;
 	struct regulator_bulk_data regulators[2];
 	struct input_dev *input;
 	struct touchscreen_properties prop;
@@ -151,14 +154,18 @@ struct s6sy761_data {
 static int s6sy761_write_burst(struct s6sy761_data *sdata,
 			       const u8 *buf, int len)
 {
-	int ret, i;
+	int ret = -EIO, i;
 
+	mutex_lock(&sdata->lock);
 	for (i = 0; i < 3; i++) {
 		ret = i2c_master_send(sdata->client, buf, len);
-		if (ret == len)
+		if (ret == len) {
+			mutex_unlock(&sdata->lock);
 			return 0;
+		}
 		msleep(1);
 	}
+	mutex_unlock(&sdata->lock);
 	return ret < 0 ? ret : -EIO;
 }
 
@@ -171,14 +178,18 @@ static int s6sy761_read_reg(struct s6sy761_data *sdata, u8 reg,
 		{ .addr = sdata->client->addr, .flags = I2C_M_RD,
 		  .len = len, .buf = buf },
 	};
-	int ret, i;
+	int ret = -EIO, i;
 
+	mutex_lock(&sdata->lock);
 	for (i = 0; i < 3; i++) {
 		ret = i2c_transfer(sdata->client->adapter, msgs, 2);
-		if (ret == 2)
+		if (ret == 2) {
+			mutex_unlock(&sdata->lock);
 			return 0;
+		}
 		msleep(1);
 	}
+	mutex_unlock(&sdata->lock);
 	return ret < 0 ? ret : -EIO;
 }
 
@@ -202,13 +213,19 @@ static int s6sy761_read_events(struct s6sy761_data *sdata, u16 n_events)
 			.buf	= sdata->data + S6SY761_EVENT_SIZE,
 		},
 	};
-	int ret;
+	int ret = -EIO, i;
 
-	ret = i2c_transfer(sdata->client->adapter, msgs, ARRAY_SIZE(msgs));
-	if (ret < 0)
-		return ret;
-
-	return ret == ARRAY_SIZE(msgs) ? 0 : -EIO;
+	mutex_lock(&sdata->lock);
+	for (i = 0; i < 3; i++) {
+		ret = i2c_transfer(sdata->client->adapter, msgs, ARRAY_SIZE(msgs));
+		if (ret == ARRAY_SIZE(msgs)) {
+			mutex_unlock(&sdata->lock);
+			return 0;
+		}
+		msleep(1);
+	}
+	mutex_unlock(&sdata->lock);
+	return ret < 0 ? ret : -EIO;
 }
 
 static void s6sy761_report_coordinates(struct s6sy761_data *sdata,
@@ -318,8 +335,9 @@ static void s6sy761_clear_and_release(struct s6sy761_data *sdata)
 {
 	int ret;
 
-	ret = i2c_smbus_write_byte(sdata->client,
-				   S6SY761_CLEAR_EVENT_STACK);
+	u8 cmd = S6SY761_CLEAR_EVENT_STACK;
+
+	ret = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
 	if (ret)
 		dev_err(&sdata->client->dev, "failed to clear event stack\n");
 
@@ -332,10 +350,8 @@ static irqreturn_t s6sy761_irq_handler(int irq, void *dev)
 	int ret;
 	u8 n_events;
 
-	ret = i2c_smbus_read_i2c_block_data(sdata->client,
-					    S6SY761_READ_ONE_EVENT,
-					    S6SY761_EVENT_SIZE,
-					    sdata->data);
+	ret = s6sy761_read_reg(sdata, S6SY761_READ_ONE_EVENT,
+			       sdata->data, S6SY761_EVENT_SIZE);
 	if (ret < 0) {
 		dev_err(&sdata->client->dev, "failed to read events\n");
 		return IRQ_HANDLED;
@@ -374,7 +390,9 @@ static int s6sy761_input_open(struct input_dev *dev)
 {
 	struct s6sy761_data *sdata = input_get_drvdata(dev);
 
-	return i2c_smbus_write_byte(sdata->client, S6SY761_SENSE_ON);
+	u8 cmd = S6SY761_SENSE_ON;
+
+	return s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
 }
 
 static void s6sy761_input_close(struct input_dev *dev)
@@ -382,7 +400,9 @@ static void s6sy761_input_close(struct input_dev *dev)
 	struct s6sy761_data *sdata = input_get_drvdata(dev);
 	int ret;
 
-	ret = i2c_smbus_write_byte(sdata->client, S6SY761_SENSE_OFF);
+	u8 cmd = S6SY761_SENSE_OFF;
+
+	ret = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
 	if (ret)
 		dev_err(&sdata->client->dev, "failed to turn off sensing\n");
 }
@@ -413,10 +433,13 @@ static int s6sy761_wait_boot_ready(struct s6sy761_data *sdata)
 
 	/* Samsung sec_ts_wait_for_ready: poll, hard-fail on timeout. */
 	for (retry = 0; retry <= 100; retry++) {
-		ret = i2c_smbus_read_i2c_block_data(sdata->client,
-						    S6SY761_READ_ONE_EVENT,
-						    S6SY761_EVENT_SIZE,
-						    buffer);
+		if (sdata->irq_gpio &&
+		    gpiod_get_value_cansleep(sdata->irq_gpio)) {
+			msleep(20);
+			continue;
+		}
+		ret = s6sy761_read_reg(sdata, S6SY761_READ_ONE_EVENT,
+				       buffer, S6SY761_EVENT_SIZE);
 		if (ret < 0) {
 			/* GENI-GPI absent-slave reads hang ~1s each; bound error
 			 * retries instead of downstream's unbounded-on-error loop,
@@ -428,13 +451,11 @@ static int s6sy761_wait_boot_ready(struct s6sy761_data *sdata)
 			continue;
 		}
 		errors = 0;
-		if (ret >= 0) {
-			event = (buffer[0] >> 2) & 0xf;
-			if ((event == S6SY761_EVENT_INFO ||
-			     event == S6SY761_EVENT_VENDOR_INFO) &&
-			    buffer[1] == S6SY761_INFO_BOOT_COMPLETE)
-				return 0;
-		}
+		event = (buffer[0] >> 2) & 0xf;
+		if ((event == S6SY761_EVENT_INFO ||
+		     event == S6SY761_EVENT_VENDOR_INFO) &&
+		    buffer[1] == S6SY761_INFO_BOOT_COMPLETE)
+			return 0;
 		msleep(20);
 	}
 
@@ -475,20 +496,19 @@ static int s6sy761_power_on(struct s6sy761_data *sdata)
 	if (ret)
 		return ret;
 
-	ret = i2c_smbus_read_byte_data(sdata->client, S6SY761_BOOT_STATUS);
+	u8 boot;
+
+	ret = s6sy761_read_reg(sdata, S6SY761_BOOT_STATUS, &boot, 1);
 	if (ret < 0)
 		return ret;
 
 	/* for some reasons the device might be stuck in the bootloader */
-	if (ret != S6SY761_BS_APPLICATION)
+	if (boot != S6SY761_BS_APPLICATION)
 		return -ENODEV;
 
 	/* enable touch functionality */
-	ret = i2c_smbus_write_word_data(sdata->client,
-					S6SY761_TOUCH_FUNCTION,
-					S6SY761_MASK_TOUCH |
-					S6SY761_MASK_PALM |
-					S6SY761_MASK_WET);
+	u8 buf[3] = { S6SY761_TOUCH_FUNCTION, S6SY761_MASK_TOUCH | S6SY761_MASK_PALM | S6SY761_MASK_WET, 0 };
+	ret = s6sy761_write_burst(sdata, buf, sizeof(buf));
 	if (ret)
 		return ret;
 
@@ -505,9 +525,13 @@ static int s6sy761_enter_fw_mode(struct s6sy761_data *sdata)
 		return ret;
 	msleep(20);
 
-	ret = i2c_smbus_read_byte_data(sdata->client, S6SY761_BOOT_STATUS);
-	if (ret != S6SY761_BS_BOOT_LOADER)
-		return ret < 0 ? ret : -EIO;
+	u8 boot;
+
+	ret = s6sy761_read_reg(sdata, S6SY761_BOOT_STATUS, &boot, 1);
+	if (ret)
+		return ret;
+	if (boot != S6SY761_BS_BOOT_LOADER)
+		return -EIO;
 	msleep(10);
 
 	return s6sy761_read_reg(sdata, S6SY761_DEVICE_ID, sdata->boot_ver, 3);
@@ -660,13 +684,18 @@ static int s6sy761_firmware_flash(struct s6sy761_data *sdata,
 	if (ret)
 		return ret;
 
-	ret = i2c_smbus_write_byte(sdata->client, S6SY761_SENSE_ON);
+	u8 cmd = S6SY761_SENSE_ON;
+	u8 boot;
+
+	ret = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
 	if (ret)
 		return ret;
 
-	ret = i2c_smbus_read_byte_data(sdata->client, S6SY761_BOOT_STATUS);
-	if (ret != S6SY761_BS_APPLICATION)
-		return ret < 0 ? ret : -EIO;
+	ret = s6sy761_read_reg(sdata, S6SY761_BOOT_STATUS, &boot, 1);
+	if (ret)
+		return ret;
+	if (boot != S6SY761_BS_APPLICATION)
+		return -EIO;
 
 	return 0;
 }
@@ -719,10 +748,12 @@ static int s6sy761_fw_update(struct s6sy761_data *sdata, bool force)
 	}
 
 	/* Version check (bringup=3 policy: force on mismatch). */
-	ret = i2c_smbus_read_byte_data(sdata->client, S6SY761_BOOT_STATUS);
-	if (ret == S6SY761_BS_BOOT_LOADER) {
+	u8 boot;
+
+	ret = s6sy761_read_reg(sdata, S6SY761_BOOT_STATUS, &boot, 1);
+	if (ret == 0 && boot == S6SY761_BS_BOOT_LOADER) {
 		need = true;
-	} else if (ret >= 0) {
+	} else if (!ret) {
 		u32 bin[4];
 		int j;
 
@@ -778,10 +809,8 @@ static int s6sy761_hw_init(struct s6sy761_data *sdata,
 		dev_warn(&sdata->client->dev,
 			 "boot not ready (%d), continuing to fw check\n", ret);
 
-	ret = i2c_smbus_read_i2c_block_data(sdata->client,
-					    S6SY761_DEVICE_ID,
-					    S6SY761_DEVID_SIZE,
-					    buffer);
+	ret = s6sy761_read_reg(sdata, S6SY761_DEVICE_ID, buffer,
+			       S6SY761_DEVID_SIZE);
 	if (ret < 0)
 		return ret;
 
@@ -789,17 +818,13 @@ static int s6sy761_hw_init(struct s6sy761_data *sdata,
 
 	/* Health reads: errors log-and-continue (LOS), fw decision below
 	 * is the arbiter. */
-	ret = i2c_smbus_read_byte_data(sdata->client,
-				       S6SY761_FIRMWARE_INTEGRITY);
-	if (ret >= 0)
-		integrity = ret;
-	else
+	ret = s6sy761_read_reg(sdata, S6SY761_FIRMWARE_INTEGRITY,
+			       &integrity, 1);
+	if (ret)
 		dev_warn(&sdata->client->dev, "integrity read err %d\n", ret);
 
-	ret = i2c_smbus_read_byte_data(sdata->client, S6SY761_BOOT_STATUS);
-	if (ret >= 0)
-		boot = ret;
-	else
+	ret = s6sy761_read_reg(sdata, S6SY761_BOOT_STATUS, &boot, 1);
+	if (ret)
 		dev_warn(&sdata->client->dev, "boot status read err %d\n", ret);
 
 	if (boot == S6SY761_BS_APPLICATION) {
@@ -820,10 +845,8 @@ static int s6sy761_hw_init(struct s6sy761_data *sdata,
 		dev_warn(&sdata->client->dev,
 			 "fw update failed (%d) but IC healthy, continuing\n", ret);
 
-	ret = i2c_smbus_read_i2c_block_data(sdata->client,
-					    S6SY761_PANEL_INFO,
-					    S6SY761_PANEL_ID_SIZE,
-					    buffer);
+	ret = s6sy761_read_reg(sdata, S6SY761_PANEL_INFO, buffer,
+			       S6SY761_PANEL_ID_SIZE);
 	if (ret < 0)
 		return ret;
 
@@ -836,19 +859,16 @@ static int s6sy761_hw_init(struct s6sy761_data *sdata,
 	sdata->tx_channel = max_t(u8, min_t(u8, buffer[8],
 					    S6SY761_MAX_FINGERS), 1);
 
-	ret = i2c_smbus_read_byte_data(sdata->client,
-				       S6SY761_FIRMWARE_INTEGRITY);
+	ret = s6sy761_read_reg(sdata, S6SY761_FIRMWARE_INTEGRITY,
+			       &integrity, 1);
 	if (ret < 0)
 		return ret;
-	else if (!(ret & S6SY761_FW_OK))
+	else if (!(integrity & S6SY761_FW_OK))
 		return -ENODEV;
 
 	/* enable touch functionality (after fw update, LOS order) */
-	ret = i2c_smbus_write_word_data(sdata->client,
-					S6SY761_TOUCH_FUNCTION,
-					S6SY761_MASK_TOUCH |
-					S6SY761_MASK_PALM |
-					S6SY761_MASK_WET);
+	u8 buf[3] = { S6SY761_TOUCH_FUNCTION, S6SY761_MASK_TOUCH | S6SY761_MASK_PALM | S6SY761_MASK_WET, 0 };
+	ret = s6sy761_write_burst(sdata, buf, sizeof(buf));
 	if (ret)
 		return ret;
 
@@ -882,6 +902,7 @@ static int s6sy761_probe(struct i2c_client *client)
 
 	i2c_set_clientdata(client, sdata);
 	sdata->client = client;
+	mutex_init(&sdata->lock);
 
 	sdata->regulators[S6SY761_REGULATOR_VDD].supply = "vdd";
 	sdata->regulators[S6SY761_REGULATOR_AVDD].supply = "avdd";
@@ -908,6 +929,11 @@ static int s6sy761_probe(struct i2c_client *client)
 			return PTR_ERR(sdata->reset_gpio);
 		}
 	}
+
+	sdata->irq_gpio = devm_gpiod_get_optional(&client->dev, "interrupt",
+						  GPIOD_IN);
+	if (IS_ERR(sdata->irq_gpio))
+		return PTR_ERR(sdata->irq_gpio);
 
 	err = devm_add_action_or_reset(&client->dev, s6sy761_power_off, sdata);
 	if (err)
@@ -998,16 +1024,18 @@ static int s6sy761_runtime_suspend(struct device *dev)
 {
 	struct s6sy761_data *sdata = dev_get_drvdata(dev);
 
-	return i2c_smbus_write_byte_data(sdata->client,
-				S6SY761_APPLICATION_MODE, S6SY761_APP_SLEEP);
+	return s6sy761_write_burst(sdata,
+				   (u8[]){ S6SY761_APPLICATION_MODE,
+					   S6SY761_APP_SLEEP }, 2);
 }
 
 static int s6sy761_runtime_resume(struct device *dev)
 {
 	struct s6sy761_data *sdata = dev_get_drvdata(dev);
 
-	return i2c_smbus_write_byte_data(sdata->client,
-				S6SY761_APPLICATION_MODE, S6SY761_APP_NORMAL);
+	return s6sy761_write_burst(sdata,
+				   (u8[]){ S6SY761_APPLICATION_MODE,
+					   S6SY761_APP_NORMAL }, 2);
 }
 
 static int s6sy761_suspend(struct device *dev)
@@ -1046,7 +1074,9 @@ static int s6sy761_resume(struct device *dev)
 	if (!input_device_enabled(sdata->input))
 		return 0;
 
-	err = i2c_smbus_write_byte(sdata->client, S6SY761_SENSE_ON);
+	u8 cmd = S6SY761_SENSE_ON;
+
+	err = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
 
 	return err;
 }

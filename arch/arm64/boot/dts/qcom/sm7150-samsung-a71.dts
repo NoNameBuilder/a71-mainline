@@ -2679,6 +2679,7 @@
 		reg = <0x48>;
 		interrupt-parent = <&tlmm>;
 		interrupts = <9 IRQ_TYPE_LEVEL_LOW>;
+		interrupt-gpios = <&tlmm 9 IRQ_TYPE_LEVEL_LOW>;
 		/* No reset-gpios: downstream sec_ts has no reset GPIO,
 		 * power-cycle (dvdd pm6150_gpios4 -> avdd TLMM56) is the reset.
 		 * TLMM8 belongs to stmfts/tas2562 (shared sdz net);
