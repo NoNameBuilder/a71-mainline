@@ -3768,6 +3768,21 @@ static void sd_revalidate_disk(struct gendisk *disk)
 
 		sd_print_capacity(sdkp, old_capacity);
 
+		/* A71-RC-CAP0 (lane_perf12_ufsrc): this block runs only when
+		 * media_present (sd_read_capacity was attempted) and the device
+		 * is online; first_scan confines it to probe. Capacity still 0
+		 * here means every READ CAPACITY path failed or was rejected
+		 * (see preceding Read Capacity(16/10) failed / sense / sector
+		 * lines). genhd.c:411 then skips disk_scan_partitions(), so
+		 * sda exists but sda32 never appears - exactly the class that
+		 * otherwise looks like a hung initramfs root search. NOP
+		 * failures never reach here (no host at all). */
+		if (!sdkp->capacity && sdkp->first_scan)
+			sd_printk(KERN_ERR, sdkp,
+				  "A71-RC-CAP0: capacity=0 after READ CAPACITY (first scan, "
+				  "media present) - genhd skips partition scan, no sda32; "
+				  "see preceding capacity/sense lines\n");
+
 		sd_read_write_protect_flag(sdkp, buffer);
 		sd_read_cache_type(sdkp, buffer);
 		sd_read_io_hints(sdkp, buffer);
