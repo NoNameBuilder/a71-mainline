@@ -534,6 +534,43 @@ static int bit_xfer(struct i2c_adapter *i2c_adap,
 			return ret;
 	}
 
+	/*
+	 * Stuck-bus fast path: if a readable line is low before START, the
+	 * bus is not idle. Give a clock-stretching slave one sclhi() grace
+	 * period (the same adap->timeout it gets mid-transfer) to release
+	 * SCL, then flush a mid-byte slave with at most 9 clocks + STOP.
+	 * Still low => fail this xfer now instead of multiplying one
+	 * stuck line through try_address/client retries. A NULL getter
+	 * is never sampled.
+	 */
+	if ((adap->getscl && !getscl(adap)) ||
+	    (adap->getsda && !getsda(adap))) {
+		int i;
+
+		sdahi(adap);
+		if (sclhi(adap) < 0) {
+			ret = -ETIMEDOUT;
+			goto bailout;
+		}
+		for (i = 0; i < 9; i++) {
+			if (!adap->getsda || getsda(adap))
+				break;
+			scllo(adap);
+			if (sclhi(adap) < 0) {
+				ret = -ETIMEDOUT;
+				goto bailout;
+			}
+		}
+		if (i) {
+			i2c_stop(adap);
+			if ((adap->getscl && !getscl(adap)) ||
+			    (adap->getsda && !getsda(adap))) {
+				ret = -ETIMEDOUT;
+				goto bailout;
+			}
+		}
+	}
+
 	bit_dbg(3, &i2c_adap->dev, "emitting start condition\n");
 	i2c_start(adap);
 	for (i = 0; i < num; i++) {
