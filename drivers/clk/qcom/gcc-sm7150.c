@@ -3032,7 +3032,7 @@ static int gcc_sm7150_probe(struct platform_device *pdev)
 	ret = qcom_cc_register_rcg_dfs(regmap, gcc_sm7150_dfs_desc,
 					ARRAY_SIZE(gcc_sm7150_dfs_desc));
 	if (ret)
-		return ret;
+		dev_err_probe(&pdev->dev, ret, "Failed to register with DFS!\n");
 
 	return qcom_cc_really_probe(&pdev->dev, &gcc_sm7150_desc, regmap);
 }
