@@ -553,6 +553,7 @@ static void bcl_remove(struct platform_device *pdev)
 static int bcl_probe(struct platform_device *pdev)
 {
 	struct bcl_device *bcl_perph = NULL;
+	int ret;
 
 	if (bcl_device_ct >= MAX_PERPH_COUNT) {
 		dev_err(&pdev->dev, "Max bcl peripheral supported already.\n");
@@ -570,8 +571,11 @@ static int bcl_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
+	ret = bcl_get_devicetree_data(pdev, bcl_perph);
+	if (ret)
+		return ret;
+
 	bcl_device_ct++;
-	bcl_get_devicetree_data(pdev, bcl_perph);
 	bcl_probe_vbat(pdev, bcl_perph);
 	bcl_probe_ibat(pdev, bcl_perph);
 	bcl_probe_lvls(pdev, bcl_perph);
