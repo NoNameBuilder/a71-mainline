@@ -381,6 +381,8 @@ static void s2mu106_jeita_work(struct work_struct *work)
 
 	if (charger->is_charging) {
 		temp = s2mu106_jeita_fg_temp(charger);
+		if (temp == -ENODEV)
+			goto skip_poll; /* FG absent: don't taper on missing sensor */
 		if (temp < 0) {
 			taper = true;
 			want_in = S2MU106_JEITA_FAILSAFE_MA;
@@ -412,6 +414,7 @@ static void s2mu106_jeita_work(struct work_struct *work)
 		charger->jeita_tapered = taper;
 	}
 
+skip_poll:
 	if (!charger->jeita_stopping)
 		schedule_delayed_work(&charger->jeita_work,
 				      msecs_to_jiffies(S2MU106_JEITA_POLL_MS));
@@ -688,6 +691,9 @@ static int s2mu106_chg_set_property(struct power_supply *psy,
 		/* sec_battery cable type (downstream), from sec-battery hub */
 		charger->cable_type = val->intval;
 		s2mu106_change_charge_path(charger, charger->cable_type);
+		if (charger->input_current > 0)
+			s2mu106_set_input_current_limit(charger,
+						       charger->input_current);
 		if (is_wireless_type(charger->cable_type)) {
 			s2mu106_update_reg(charger->i2c, 0x75, 0x1, 0x0F);
 			s2mu106_update_reg(charger->i2c, 0x98, 0x0, 0x07);
@@ -861,7 +867,7 @@ static int s2mu106_charger_probe(struct platform_device *pdev)
 	ret = s2mu106_read_reg(client, S2MU106_REG_PMICID, &data);
 	if (ret < 0) {
 		dev_err(&pdev->dev, "PMICID read failed: %d\n", ret);
-		return ret;
+		return -EPROBE_DEFER;
 	}
 	dev_info(&pdev->dev, "S2MU106 charger PMICID 0x%x\n", data);
 
@@ -874,13 +880,6 @@ static int s2mu106_charger_probe(struct platform_device *pdev)
 	charger->input_current = s2mu106_get_input_current_limit(charger);
 	charger->charging_current = s2mu106_get_fast_charging_current(charger);
 	charger->cable_type = SEC_BATTERY_CABLE_NONE;
-	/* ponytail: boot-on parity (lane_s2mu §4.6). DN kzalloc
-	 * semantics charge_mode==CHARGING(0); ML defaulted OFF so
-	 * nothing pushed AUTO at boot and charger never charged.
-	 * Execute AUTO branch body at probe. */
-	charger->charge_mode = SEC_BAT_CHG_MODE_CHARGING;
-	charger->is_charging = true;
-	s2mu106_enable_charger_switch(charger, true);
 
 	psy_cfg.drv_data = charger;
 	psy_cfg.supplied_to = s2mu106_supplied_to;
@@ -897,6 +896,12 @@ static int s2mu106_charger_probe(struct platform_device *pdev)
 	if (IS_ERR(charger->psy_otg))
 		return dev_err_probe(&pdev->dev, PTR_ERR(charger->psy_otg),
 				     "failed to register psy_otg");
+
+	/* Boot-on only after successful registration (LOS parity:
+	 * LOS never enables at probe; FG/sec drive it after). */
+	charger->charge_mode = SEC_BAT_CHG_MODE_CHARGING;
+	charger->is_charging = true;
+	s2mu106_enable_charger_switch(charger, true);
 
 	/* Guaranteed WDT kick duty (25s << 80s timer), started only
 	 * after successful registration so probe error paths never
