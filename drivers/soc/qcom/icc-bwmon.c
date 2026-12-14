@@ -17,6 +17,7 @@
 #include <linux/pm_opp.h>
 #include <linux/regmap.h>
 #include <linux/sizes.h>
+#include <linux/spinlock.h>
 #define CREATE_TRACE_POINTS
 #include "trace_icc-bwmon.h"
 
@@ -468,6 +469,8 @@ static void bwmon_clear_counters(struct icc_bwmon *bwmon, bool clear_all)
 	regmap_field_force_write(bwmon->regs[F_CLEAR], val);
 	if (bwmon->data->quirks & BWMON_NEEDS_FORCE_CLEAR)
 		regmap_field_force_write(bwmon->regs[F_CLEAR], 0);
+	/* Counter clear must complete before IRQ clear / other counter ops. */
+	mb();
 }
 
 static void bwmon_clear_irq(struct icc_bwmon *bwmon)
@@ -498,23 +501,48 @@ static void bwmon_clear_irq(struct icc_bwmon *bwmon)
 	regmap_field_force_write(bwmon->regs[F_IRQ_CLEAR], BWMON_IRQ_ENABLE_MASK);
 	if (bwmon->data->quirks & BWMON_NEEDS_FORCE_CLEAR)
 		regmap_field_force_write(bwmon->regs[F_IRQ_CLEAR], 0);
-	if (bwmon->data->quirks & BWMON_HAS_GLOBAL_IRQ)
+	if (bwmon->data->quirks & BWMON_HAS_GLOBAL_IRQ) {
+		mb();
 		regmap_field_force_write(global_irq_clr,
 					 BWMON_V4_GLOBAL_IRQ_ENABLE_ENABLE);
+		mb();
+	}
 }
 
-static void bwmon_disable(struct icc_bwmon *bwmon)
+/* Serializes global-reg RMW across bwmon instances sharing the block. */
+static DEFINE_SPINLOCK(bwmon_global_lock);
+
+static void bwmon_global_irq_update(struct icc_bwmon *bwmon, bool enable)
 {
 	struct regmap_field *global_irq_en;
+	unsigned long flags;
+	unsigned int val = 0;
+
+	if (!(bwmon->data->quirks & BWMON_HAS_GLOBAL_IRQ))
+		return;
 
 	if (bwmon->data->global_regmap_fields)
 		global_irq_en = bwmon->global_regs[F_GLOBAL_IRQ_ENABLE];
 	else
 		global_irq_en = bwmon->regs[F_GLOBAL_IRQ_ENABLE];
 
+	spin_lock_irqsave(&bwmon_global_lock, flags);
+	regmap_field_read(global_irq_en, &val);
+	if (enable)
+		val |= BWMON_V4_GLOBAL_IRQ_ENABLE_ENABLE;
+	else
+		val &= ~BWMON_V4_GLOBAL_IRQ_ENABLE_ENABLE;
+	regmap_field_write(global_irq_en, val);
+	spin_unlock_irqrestore(&bwmon_global_lock, flags);
+
+	/* Make sure global irq enable/disable completes before local ops. */
+	mb();
+}
+
+static void bwmon_disable(struct icc_bwmon *bwmon)
+{
 	/* Disable interrupts. Strict ordering, see bwmon_clear_irq(). */
-	if (bwmon->data->quirks & BWMON_HAS_GLOBAL_IRQ)
-		regmap_field_write(global_irq_en, 0x0);
+	bwmon_global_irq_update(bwmon, false);
 	regmap_field_write(bwmon->regs[F_IRQ_ENABLE], 0x0);
 
 	/*
@@ -526,17 +554,8 @@ static void bwmon_disable(struct icc_bwmon *bwmon)
 
 static void bwmon_enable(struct icc_bwmon *bwmon, unsigned int irq_enable)
 {
-	struct regmap_field *global_irq_en;
-
-	if (bwmon->data->global_regmap_fields)
-		global_irq_en = bwmon->global_regs[F_GLOBAL_IRQ_ENABLE];
-	else
-		global_irq_en = bwmon->regs[F_GLOBAL_IRQ_ENABLE];
-
 	/* Enable interrupts */
-	if (bwmon->data->quirks & BWMON_HAS_GLOBAL_IRQ)
-		regmap_field_write(global_irq_en,
-				   BWMON_V4_GLOBAL_IRQ_ENABLE_ENABLE);
+	bwmon_global_irq_update(bwmon, true);
 
 	regmap_field_write(bwmon->regs[F_IRQ_ENABLE], irq_enable);
 
