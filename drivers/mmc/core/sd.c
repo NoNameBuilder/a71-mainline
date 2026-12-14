@@ -1782,6 +1782,13 @@ static int _mmc_sd_resume(struct mmc_host *host)
 
 	mmc_power_up(host, host->card->ocr);
 	err = mmc_sd_init_card(host, host->card->ocr, host->card);
+	if (err == -ENOENT) {
+		/* Card was replaced while suspended: force a rescan. */
+		pr_debug("%s: found a different card, do detect change\n",
+			 mmc_hostname(host));
+		mmc_card_set_removed(host->card);
+		mmc_detect_change(host, msecs_to_jiffies(200));
+	}
 	mmc_card_clr_suspended(host->card);
 
 out:
