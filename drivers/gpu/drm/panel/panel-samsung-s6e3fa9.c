@@ -1588,8 +1588,42 @@ static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
 		ret = s6e3fa9_panel_aod_enter(ctx);
 		return ret;
 	}
-	if (ctx->aod && brightness == 0)
-		return 0;
+	if (ctx->aod && brightness == 0) {
+		/*
+		 * F2 trap: on panels where the normal gamma packet's
+		 * 53 exits HLPM in hardware (HW-A), a gamma that
+		 * landed after a failed latched-wake exit leaves
+		 * ctx->aod set while hardware is already out of
+		 * HLPM. Plain return 0 here then desyncs forever:
+		 * every 0-write hits this branch and neither exits
+		 * nor re-enters. No HLPM readback exists to tell
+		 * that apart from a still-HLPM panel (HW-B, gamma
+		 * 53 does not exit), so key on the wake latch
+		 * instead: steady HLPM has it clear (successful
+		 * enter clears it) and keeps the plain return 0,
+		 * while a latched wake retries the exit here. The
+		 * exit packet is harmless when already out of
+		 * HLPM (see aod_exit), and on success aod_exit has
+		 * cleared aod and the latch, so fall through to
+		 * aod_enter in the same event and restore HLPM at
+		 * the landed level -- on HW-B that is a redundant
+		 * exit+enter burst with the same settled state.
+		 * On exit failure retain aod and the latch and
+		 * return 0 (the pre-patch behaviour for this
+		 * branch): the next brightness event, 0 or
+		 * nonzero, retries. The keep-flag retry above has
+		 * already run for this event (749909ee0).
+		 */
+		if (!ctx->aod_exit_pending)
+			return 0;
+		ret = s6e3fa9_panel_aod_exit(ctx);
+		if (ret < 0) {
+			dev_warn(&dsi->dev, "aod exit retry at brightness 0 failed: %d (retained)\n",
+				 ret);
+			return 0;
+		}
+		return s6e3fa9_panel_aod_enter(ctx);
+	}
 	/* In-HLPM adjust: latched-wake events already exited (or
 	 * fell through on failure) above and must land gamma here;
 	 * only unlatched writes take the TX_LPM_BL_CMD redirect.
