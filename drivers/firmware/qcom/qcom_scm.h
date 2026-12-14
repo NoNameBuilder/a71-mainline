@@ -67,7 +67,10 @@ struct qcom_scm_res {
 };
 
 int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx,
-				    unsigned int remaining_ms);
+				    unsigned int remaining_ms,
+				    unsigned int sleep_gen);
+int qcom_scm_waitq_snapshot_gen(struct device *dev, u32 wq_ctx,
+				unsigned int *gen);
 void qcom_scm_waitq_clear_pending(struct device *dev);
 int scm_get_wq_ctx(u32 *wq_ctx, u32 *flags, u32 *more_pending);
 

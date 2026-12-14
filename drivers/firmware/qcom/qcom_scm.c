@@ -51,6 +51,8 @@ struct qcom_scm_wq_ctx {
 	unsigned int gen;
 	bool armed;
 	bool pending;
+	/* gen stamp of the latch in pending (handler-assigned) */
+	unsigned int pending_gen;
 };
 
 struct qcom_scm {
@@ -2391,8 +2393,27 @@ static struct qcom_scm_wq_ctx *qcom_scm_get_wq_ctx(struct qcom_scm *scm,
 	return &scm->waitq_ctxs[wq_ctx];
 }
 
+int qcom_scm_waitq_snapshot_gen(struct device *dev, u32 wq_ctx,
+				unsigned int *gen)
+{
+	struct qcom_scm *scm = dev_get_drvdata(dev);
+	struct qcom_scm_wq_ctx *ctx;
+	unsigned long flags;
+
+	ctx = qcom_scm_get_wq_ctx(scm, wq_ctx);
+	if (IS_ERR(ctx))
+		return PTR_ERR(ctx);
+
+	spin_lock_irqsave(&scm->wq_lock, flags);
+	*gen = ctx->gen;
+	spin_unlock_irqrestore(&scm->wq_lock, flags);
+
+	return 0;
+}
+
 int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx,
-				    unsigned int remaining_ms)
+				    unsigned int remaining_ms,
+				    unsigned int sleep_gen)
 {
 	struct qcom_scm *scm = dev_get_drvdata(dev);
 	struct qcom_scm_wq_ctx *ctx;
@@ -2422,12 +2443,27 @@ int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx,
 	ctx->armed = true;
 	gen = ctx->gen;
 	/* Prearm wake latched before we armed (SMC->wait window):
-	 * consume it instead of sleeping full timeout (S1). */
+	 * consume it instead of sleeping full timeout (S1), but only
+	 * if it latched after this quantum's SLEEP return
+	 * (pending_gen != sleep_gen, snapshot taken by the caller at
+	 * SLEEP return): a latch stamped at or before that snapshot
+	 * predates this smc_call_ctx entering sleep, so it cannot be
+	 * this quantum's completion (stale/abandoned/spurious from
+	 * during the SMC execution window). Discard it and wait for
+	 * the genuine wake. A genuine wake racing the snapshot
+	 * itself (latched in the EL3-exit->snapshot window) is also
+	 * discarded here and surfaces as -ETIMEDOUT: fail-stop,
+	 * never a premature RESUME. Wakes latching after the SLEEP
+	 * return are still indistinguishable from genuine (see
+	 * lane report); this only narrows the consume window. */
 	if (ctx->pending) {
+		if (ctx->pending_gen != sleep_gen) {
+			ctx->pending = false;
+			ctx->armed = false;
+			spin_unlock_irqrestore(&scm->wq_lock, flags);
+			return 0;
+		}
 		ctx->pending = false;
-		ctx->armed = false;
-		spin_unlock_irqrestore(&scm->wq_lock, flags);
-		return 0;
 	}
 	spin_unlock_irqrestore(&scm->wq_lock, flags);
 
@@ -2458,8 +2494,10 @@ void qcom_scm_waitq_clear_pending(struct device *dev)
 	unsigned int i;
 
 	spin_lock_irqsave(&scm->wq_lock, flags);
-	for (i = 0; i < scm->wq_cnt; i++)
+	for (i = 0; i < scm->wq_cnt; i++) {
 		scm->waitq_ctxs[i].pending = false;
+		scm->waitq_ctxs[i].pending_gen = 0;
+	}
 	spin_unlock_irqrestore(&scm->wq_lock, flags);
 }
 
@@ -2484,6 +2522,7 @@ static int qcom_scm_waitq_wakeup(struct qcom_scm *scm, unsigned int wq_ctx)
 		 * latches from previous calls. */
 		ctx->pending = true;
 		ctx->gen++;
+		ctx->pending_gen = ctx->gen;
 	}
 	spin_unlock_irqrestore(&scm->wq_lock, flags);
 

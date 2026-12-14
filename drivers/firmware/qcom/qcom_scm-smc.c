@@ -103,6 +103,7 @@ static int __scm_smc_do_quirk_handle_waitq(struct device *dev, struct arm_smccc_
 	int ret;
 	u32 wq_ctx, smc_call_ctx;
 	unsigned int remaining_ms;
+	unsigned int sleep_gen = 0;
 	struct arm_smccc_args resume;
 	struct arm_smccc_args *smc = waitq;
 
@@ -113,9 +114,15 @@ static int __scm_smc_do_quirk_handle_waitq(struct device *dev, struct arm_smccc_
 	 * plumbing + TZ interleaving checks; documented. */
 
 	*resumed = false;
-	qcom_scm_waitq_clear_pending(dev);
 
 	do {
+		/* Clear latched wakes before every issue (orig and
+		 * each RESUME), not only at handle entry: a latch
+		 * present before this issue cannot belong to the
+		 * quantum this issue creates. Latches arriving
+		 * during the SMC execution are dropped at arm time
+		 * by the sleep_gen stamp check. */
+		qcom_scm_waitq_clear_pending(dev);
 		__scm_smc_do_quirk(smc, res);
 
 		if (res->a0 == QCOM_SCM_WAITQ_SLEEP) {
@@ -128,11 +135,25 @@ static int __scm_smc_do_quirk_handle_waitq(struct device *dev, struct arm_smccc_
 			if (!remaining_ms)
 				return -ETIMEDOUT;
 
-			trace_scm_waitq_sleep(wq_ctx, smc_call_ctx);
-			ret = qcom_scm_wait_for_wq_completion(dev, wq_ctx,
-							      remaining_ms);
+			/* Stamp the latch epoch at SLEEP return,
+			 * before the preemptible arm window. */
+			ret = qcom_scm_waitq_snapshot_gen(dev, wq_ctx,
+							  &sleep_gen);
 			if (ret)
 				return ret;
+
+			trace_scm_waitq_sleep(wq_ctx, smc_call_ctx);
+			ret = qcom_scm_wait_for_wq_completion(dev, wq_ctx,
+							      remaining_ms,
+							      sleep_gen);
+			if (ret)
+				return ret;
+
+			/* Do not start a RESUME SMC past the
+			 * aggregate deadline: a synchronous SMC
+			 * started here is unbounded (C12). */
+			if (time_after_eq(jiffies, deadline))
+				return -ETIMEDOUT;
 
 			trace_scm_waitq_resume(smc_call_ctx);
 			fill_wq_resume_args(&resume, smc_call_ctx);
@@ -184,6 +205,15 @@ static int __scm_smc_do(struct device *dev, struct arm_smccc_args *smc,
 			msleep(QCOM_SCM_EBUSY_WAIT_MS);
 			if (retry_count == 33)
 				dev_warn(dev, "scm: secure world has been busy for 1 second!\n");
+			/* Bound composed synchronous exec (C12):
+			 * EBUSY retries must not issue another
+			 * unbounded SMC once the aggregate
+			 * deadline has passed. One SMC already in
+			 * flight cannot be preempted (LOS parity). */
+			if (time_after_eq(jiffies, deadline)) {
+				ret = -ETIMEDOUT;
+				break;
+			}
 		}
 	}  while (res->a0 == QCOM_SCM_V2_EBUSY);
 
