@@ -431,6 +431,13 @@ static int qcom_geni_serial_poll_init(struct uart_port *uport)
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
 	int ret;
 
+	/* LOS powers SE resources before first register access;
+	 * otherwise proto/poll reads run with clks possibly off
+	 * and console output silently vanishes. */
+	ret = geni_serial_resources_on(uport);
+	if (ret)
+		return ret;
+
 	if (!port->setup) {
 		ret = qcom_geni_serial_port_setup(uport);
 		if (ret)
@@ -1415,6 +1422,8 @@ static void qcom_geni_serial_set_termios(struct uart_port *uport,
 }
 
 #ifdef CONFIG_SERIAL_QCOM_GENI_CONSOLE
+static int geni_serial_resources_on(struct uart_port *uport);
+
 static int qcom_geni_console_setup(struct console *co, char *options)
 {
 	struct uart_port *uport;
