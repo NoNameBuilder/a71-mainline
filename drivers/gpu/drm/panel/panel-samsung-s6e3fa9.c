@@ -19,7 +19,6 @@
 #include <linux/of_gpio.h>
 #include <linux/regulator/consumer.h>
 #include <linux/string.h>
-#include <linux/workqueue.h>
 #include <linux/gpio.h>
 
 #include <video/mipi_display.h>
@@ -37,8 +36,6 @@ struct s6e3fa9_panel {
 	bool is_uk01;
 	bool aod;
 	u16 bl_seen;
-	u16 bl_restore;
-	struct delayed_work bl_on_work;
 };
 
 static inline struct s6e3fa9_panel *to_s6e3fa9_panel(struct drm_panel *panel)
@@ -300,13 +297,14 @@ static int s6e3fa9_panel_unprepare(struct drm_panel *panel)
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
 
 	ctx->aod = false;
-	cancel_delayed_work_sync(&ctx->bl_on_work);
-	if (ctx->panel.backlight) {
-		if (ctx->panel.backlight->props.brightness)
-			ctx->bl_restore =
-				ctx->panel.backlight->props.brightness;
-		ctx->panel.backlight->props.brightness = 0;
-	}
+	/* Preserve props.brightness across the cycle (LOS shape:
+	 * ss_panel_on_post syncs the level from bd->props.brightness
+	 * and the LOS off path never zeroes it). Zeroing here made
+	 * the resume .enable replay gamma 0, dark until userspace
+	 * rewrote a nonzero level. Nothing needs saving: the props
+	 * value itself persists, and ctx->brightness/bl_seen are
+	 * re-synced by update_status on the resume replay.
+	 */
 
 	/* Stock off-reset delay (usleep 1000) before reset-low. */
 	usleep_range(1000, 1100);
@@ -1108,23 +1106,6 @@ s6e3fa9_self_mask_img_write_multi(struct mipi_dsi_multi_context *dsi_ctx)
 	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xf0, 0xa5, 0xa5);
 }
 
-static void s6e3fa9_panel_bl_on_work(struct work_struct *work)
-{
-	struct s6e3fa9_panel *ctx = container_of(to_delayed_work(work),
-						 struct s6e3fa9_panel,
-						 bl_on_work);
-
-	/* Skip if disabled (or in AOD/HLPM) meanwhile, or userspace
-	 * already set a level. ctx->brightness is clobbered to 0 by the
-	 * .enable backlight replay, so restore from bl_restore (last
-	 * nonzero level, probe default 255), not the literal 255. */
-	if (!ctx->panel.enabled || ctx->aod || !ctx->panel.backlight ||
-	    backlight_get_brightness(ctx->panel.backlight))
-		return;
-	backlight_device_set_brightness(ctx->panel.backlight,
-					ctx->bl_restore ? ctx->bl_restore : 255);
-}
-
 static int s6e3fa9_panel_enable(struct drm_panel *panel)
 {
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
@@ -1198,8 +1179,9 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 	}
 	dev_info(&ctx->dsi->dev, "display-on sent\n");
 
-	/* Brightness already synced at 255 (LOS/ana6705 shape); no
-	 * deferred bl_on_work restore. */
+	/* Brightness preserved in props across unprepare (LOS
+	 * shape); the gamma packet above already sent it.
+	 */
 	return 0;
 }
 
@@ -1456,8 +1438,6 @@ static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
 	}
 
 	ctx->brightness = brightness;
-	if (brightness)
-		ctx->bl_restore = brightness;
 
 	return 0;
 }
@@ -1553,9 +1533,7 @@ static int s6e3fa9_panel_probe(struct mipi_dsi_device *dsi)
 	dev_info(dev, "panel variant is_uk01=%d\n", ctx->is_uk01);
 
 	ctx->brightness = 255;
-	ctx->bl_restore = 255;
 	ctx->bl_seen = 255;
-	INIT_DELAYED_WORK(&ctx->bl_on_work, s6e3fa9_panel_bl_on_work);
 	ctx->panel.backlight = s6e3fa9_panel_create_backlight(ctx);
 	if (IS_ERR(ctx->panel.backlight))
 		return dev_err_probe(dev, PTR_ERR(ctx->panel.backlight),
@@ -1578,7 +1556,6 @@ static void s6e3fa9_panel_remove(struct mipi_dsi_device *dsi)
 	struct s6e3fa9_panel *ctx = mipi_dsi_get_drvdata(dsi);
 	int ret;
 
-	cancel_delayed_work_sync(&ctx->bl_on_work);
 	ret = mipi_dsi_detach(dsi);
 	if (ret < 0)
 		dev_err(&dsi->dev, "Failed to detach from DSI host: %d\n", ret);
