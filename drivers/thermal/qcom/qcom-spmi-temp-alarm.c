@@ -766,6 +766,7 @@ static int qpnp_tm_probe(struct platform_device *pdev)
 	struct device_node *node;
 	u8 type, subtype, dig_major, dig_minor;
 	u32 res, dig_revision;
+	unsigned long irqflags;
 	int ret, irq;
 
 	node = pdev->dev.of_node;
@@ -881,8 +882,13 @@ static int qpnp_tm_probe(struct platform_device *pdev)
 
 	devm_thermal_add_hwmon_sysfs(&pdev->dev, chip->tz_dev);
 
+	/* GEN2 signal is high iff stage > 0: request both edges. */
+	irqflags = IRQF_ONESHOT;
+	if (chip->subtype == QPNP_TM_SUBTYPE_GEN2)
+		irqflags |= IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING;
+
 	ret = devm_request_threaded_irq(&pdev->dev, irq, NULL, qpnp_tm_isr,
-					IRQF_ONESHOT, node->name, chip);
+					irqflags, node->name, chip);
 	if (ret < 0)
 		return ret;
 

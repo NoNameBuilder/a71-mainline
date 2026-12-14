@@ -608,6 +608,7 @@
 		/* PM6150 ADC-TM5 thermistors (stock *-therm-adc zones). */
 		xo-thermal {
 			thermal-sensors = <&pm6150_adc_tm 0>;
+			polling-delay = <1000>;
 
 			trips {
 				active-config0 {
@@ -620,6 +621,7 @@
 
 		rfpa0-thermal {
 			thermal-sensors = <&pm6150_adc_tm 1>;
+			polling-delay = <1000>;
 
 			trips {
 				active-config0 {
@@ -632,6 +634,7 @@
 
 		rfpa1-thermal {
 			thermal-sensors = <&pm6150_adc_tm 2>;
+			polling-delay = <1000>;
 
 			trips {
 				active-config0 {
@@ -644,6 +647,7 @@
 
 		quiet-thermal {
 			thermal-sensors = <&pm6150_adc_tm 3>;
+			polling-delay = <1000>;
 
 			trips {
 				active-config0 {
@@ -656,6 +660,7 @@
 
 		conn-thermal {
 			thermal-sensors = <&pm6150l_adc_tm_real 0>;
+			polling-delay = <1000>;
 
 			trips {
 				active-config0 {
@@ -668,6 +673,7 @@
 
 		cam-ftherm-thermal {
 			thermal-sensors = <&pm6150l_adc_tm_real 1>;
+			polling-delay = <1000>;
 
 			trips {
 				active-config0 {
@@ -680,6 +686,7 @@
 
 		nvm-thermal {
 			thermal-sensors = <&pm6150l_adc_tm_real 2>;
+			polling-delay = <1000>;
 
 			trips {
 				active-config0 {
