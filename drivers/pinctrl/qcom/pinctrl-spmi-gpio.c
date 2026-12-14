@@ -1117,6 +1117,16 @@ static int pmic_gpio_probe(struct platform_device *pdev)
 	pctrldesc->custom_conf_items = pmic_conf_items;
 #endif
 
+	/* parent domain first: defer must cost 0 SPMI txns and must not
+	 * transiently register pinctrl. */
+	parent_node = of_irq_find_parent(state->dev->of_node);
+	if (!parent_node)
+		return -EPROBE_DEFER;
+	parent_domain = irq_find_host(parent_node);
+	of_node_put(parent_node);
+	if (!parent_domain)
+		return -EPROBE_DEFER;
+
 	for (i = 0; i < npins; i++, pindesc++) {
 		pad = &pads[i];
 		pindesc->drv_data = pad;
@@ -1127,7 +1137,8 @@ static int pmic_gpio_probe(struct platform_device *pdev)
 
 		ret = pmic_gpio_populate(state, pad);
 		if (ret < 0)
-			return ret;
+			return (ret == -ETIMEDOUT || ret == -EIO) ?
+				-EPROBE_DEFER : ret;
 	}
 
 	state->chip = pmic_gpio_gpio_template;
@@ -1141,15 +1152,6 @@ static int pmic_gpio_probe(struct platform_device *pdev)
 	state->ctrl = devm_pinctrl_register(dev, pctrldesc, state);
 	if (IS_ERR(state->ctrl))
 		return PTR_ERR(state->ctrl);
-
-	parent_node = of_irq_find_parent(state->dev->of_node);
-	if (!parent_node)
-		return -EPROBE_DEFER;
-
-	parent_domain = irq_find_host(parent_node);
-	of_node_put(parent_node);
-	if (!parent_domain)
-		return -EPROBE_DEFER;
 
 	girq = &state->chip.irq;
 	gpio_irq_chip_set_chip(girq, &spmi_gpio_irq_chip);

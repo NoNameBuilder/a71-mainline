@@ -215,19 +215,8 @@ static int vib_reg_probe(struct platform_device *pdev)
 	cfg.regmap = vib->regmap;
 	cfg.driver_data = vib;
 
-	rdev = devm_regulator_register(dev, desc, &cfg);
-	if (IS_ERR(rdev)) {
-		ret = PTR_ERR(rdev);
-		dev_err(dev, "failed to register vibrator regulator %d\n", ret);
-		return ret;
-	}
-
-	/*
-	 * Fixed-rail DTS (min == max): program VSET now, rail still off.
-	 * Enable-only consumers (the separate GP1 skeleton calls only
-	 * regulator_enable) must not inherit whatever the bootloader
-	 * left in 0x40/0x41. Variable-constraint boots skip this.
-	 */
+	/* Fixed-rail VSET first (was after register: transient fail
+	 * there tore down a good rdev). */
 	min_uV = init_data->constraints.min_uV;
 	max_uV = init_data->constraints.max_uV;
 	if (min_uV && min_uV == max_uV) {
@@ -236,8 +225,17 @@ static int vib_reg_probe(struct platform_device *pdev)
 			return -EINVAL;
 		ret = vib_reg_write_voltage(vib,
 					    VIB_MIN_UV + sel * VIB_STEP_UV);
+		if (ret == -ETIMEDOUT || ret == -EIO)
+			return -EPROBE_DEFER;
 		if (ret)
 			return ret;
+	}
+
+	rdev = devm_regulator_register(dev, desc, &cfg);
+	if (IS_ERR(rdev)) {
+		ret = PTR_ERR(rdev);
+		dev_err(dev, "failed to register vibrator regulator %d\n", ret);
+		return ret;
 	}
 
 	return 0;
