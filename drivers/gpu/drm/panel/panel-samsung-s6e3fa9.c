@@ -1665,6 +1665,7 @@ static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
 		cd = s6e3fa9_cd_by_level[brightness];
 	}
 
+gamma_packet:
 	acl[1] = brightness <= 255 ? (ctx->is_uk01 ? 0x03 : 0x02) : 0x01;
 	p53[1] = brightness <= 255 ? 0x28 : 0xe8;
 	pb5[2] = ctx->is_uk01 ? 0x89 : 0x8d;
@@ -1717,6 +1718,27 @@ static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
 	}
 
 	ctx->brightness = brightness;
+	/*
+	 * Gamma landed after a failed latched-wake exit (ctx->aod
+	 * still set): on HW-A panels the gamma 53 above already
+	 * exited HLPM in hardware, leaving sw=T/hw=F until the
+	 * next brightness event retries the exit (:1551, F2).
+	 * Retry the exit once here, in the same event. This is
+	 * safe on HW-B too: aod_exit clears aod only when its own
+	 * 53-off landed (lock-NACK snapshot included), and a
+	 * pre-53 retry failure retains aod+pending for the next
+	 * event, exactly as now. If the retry cleared aod, redo
+	 * the gamma packet so the settled wire order stays
+	 * exit-then-gamma. The redo cannot loop: it is entered
+	 * only with aod already clear, and gamma never sets it.
+	 */
+	if (ctx->aod) {
+		ret = s6e3fa9_panel_aod_exit(ctx);
+		if (!ctx->aod)
+			goto gamma_packet;
+		dev_warn(&dsi->dev, "aod exit retry after gamma failed: %d (retained)\n",
+			 ret);
+	}
 	/*
 	 * Clear a latched wake only once HLPM is actually exited.
 	 * A failed aod_exit above leaves ctx->aod set and falls
