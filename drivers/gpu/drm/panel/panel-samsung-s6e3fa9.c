@@ -35,7 +35,6 @@ struct s6e3fa9_panel {
 	u16 brightness;
 	bool is_uk01;
 	bool aod;
-	u16 bl_seen;
 };
 
 static inline struct s6e3fa9_panel *to_s6e3fa9_panel(struct drm_panel *panel)
@@ -302,8 +301,9 @@ static int s6e3fa9_panel_unprepare(struct drm_panel *panel)
 	 * and the LOS off path never zeroes it). Zeroing here made
 	 * the resume .enable replay gamma 0, dark until userspace
 	 * rewrote a nonzero level. Nothing needs saving: the props
-	 * value itself persists, and ctx->brightness/bl_seen are
-	 * re-synced by update_status on the resume replay.
+	 * value itself persists, and ctx->brightness (the last
+	 * normal level, HLPM nit source) is re-synced by
+	 * update_status on the resume replay.
 	 */
 
 	/* Stock off-reset delay (usleep 1000) before reset-low. */
@@ -1349,33 +1349,41 @@ static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
 		return 0;
 
 	/*
-	 * HLPM trigger: a brightness write to 0 while enabled enters
-	 * HLPM at the nit mapped from the last normal level
-	 * (ctx->brightness, left unchanged); any nonzero write exits
-	 * HLPM and falls through to the normal gamma packet. The
-	 * bl_seen transition guards the backlight_enable() replays
-	 * in .enable/drm_panel_enable: brightness already 0 across a
-	 * DPMS cycle or resume must not re-enter HLPM.
+	 * Inner .enable replay (panel.enabled still false, display
+	 * not yet on): at brightness 0 send nothing. HLPM entry must
+	 * wait for the outer drm_panel_enable() replay, which runs
+	 * post display-on with panel.enabled == true, exactly like
+	 * an awake write to 0. Sending gamma 0 here would clobber
+	 * ctx->brightness -- the last normal level and HLPM nit
+	 * source, kept across HLPM/suspend (LOS bl_level analog) --
+	 * and neither replay could then re-enter HLPM.
+	 */
+	if (brightness == 0 && !ctx->panel.enabled)
+		return 0;
+
+	/*
+	 * HLPM trigger: brightness 0 while enabled and not already
+	 * in HLPM enters HLPM at the nit mapped from the last
+	 * normal level (ctx->brightness, left unchanged); any
+	 * nonzero write exits HLPM and falls through to the normal
+	 * gamma packet. props.brightness == 0 persists across
+	 * suspend/DPMS (see unprepare), so the resume replay
+	 * re-enters HLPM here instead of landing on gamma 0; a
+	 * failed enter leaves ctx->brightness intact for a retry.
 	 * ponytail: no in-HLPM brightness adjust (downstream
 	 * TX_LPM_BL); add when a consumer needs nit != mapped level.
 	 */
-	if (brightness == 0 && !ctx->aod && ctx->panel.enabled &&
-	    ctx->bl_seen > 0) {
+	if (brightness == 0 && !ctx->aod && ctx->panel.enabled) {
 		ret = s6e3fa9_panel_aod_enter(ctx);
-		ctx->bl_seen = 0;
 		return ret;
 	}
-	if (ctx->aod && brightness == 0) {
-		ctx->bl_seen = 0;
+	if (ctx->aod && brightness == 0)
 		return 0;
-	}
 	if (ctx->aod) {
 		ret = s6e3fa9_panel_aod_exit(ctx);
 		if (ret < 0)
 			return ret;
 	}
-	ctx->bl_seen = brightness;
-
 	if (ctx->is_uk01) {
 		if (brightness > 365)
 			brightness = 365;
@@ -1533,7 +1541,6 @@ static int s6e3fa9_panel_probe(struct mipi_dsi_device *dsi)
 	dev_info(dev, "panel variant is_uk01=%d\n", ctx->is_uk01);
 
 	ctx->brightness = 255;
-	ctx->bl_seen = 255;
 	ctx->panel.backlight = s6e3fa9_panel_create_backlight(ctx);
 	if (IS_ERR(ctx->panel.backlight))
 		return dev_err_probe(dev, PTR_ERR(ctx->panel.backlight),
