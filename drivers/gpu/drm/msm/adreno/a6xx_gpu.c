@@ -2558,9 +2558,7 @@ static int a6xx_set_supported_hw(struct device *dev, const struct adreno_info *i
 	u32 speedbin;
 	int ret;
 
-	dev_info(dev, "gpu init: speedbin read begin\n"); /* hang breadcrumb (DQ) */
 	ret = adreno_read_speedbin(dev, &speedbin);
-	dev_info(dev, "gpu init: speedbin read done ret=%d bin=%u\n", ret, ret ? 0U : speedbin); /* hang breadcrumb (DQ) */
 	/*
 	 * -ENOENT means that the platform doesn't support speedbin which is
 	 * fine
@@ -2730,7 +2728,6 @@ struct msm_gpu *a6xx_gpu_init(struct drm_device *dev)
 		return ERR_PTR(ret);
 	}
 
-	dev_info(&pdev->dev, "gpu init: enter adreno_gpu_init\n"); /* hang breadcrumb (CS) */
 	if ((enable_preemption == 1 && (is_a7xx ||
 	    (config->info->quirks & ADRENO_QUIRK_PREEMPTION))) ||
 	    (enable_preemption == -1 &&
@@ -2755,7 +2752,6 @@ struct msm_gpu *a6xx_gpu_init(struct drm_device *dev)
 	if (adreno_is_a618(adreno_gpu) || adreno_is_7c3(adreno_gpu))
 		priv->gpu_clamp_to_idle = true;
 
-	dev_info(&pdev->dev, "gpu init: enter gmu_init\n"); /* hang breadcrumb (CS) */
 	if (adreno_has_gmu_wrapper(adreno_gpu) || adreno_has_rgmu(adreno_gpu))
 		ret = a6xx_gmu_wrapper_init(a6xx_gpu, node);
 	else

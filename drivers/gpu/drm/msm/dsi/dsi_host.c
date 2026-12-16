@@ -220,9 +220,7 @@ dsi_get_config(struct msm_dsi_host *msm_host)
 		goto runtime_put;
 	}
 
-	dev_info(dev, "dsi_get_config: version read begin\n"); /* hang breadcrumb (EM) */
 	ret = dsi_get_version(msm_host->ctrl_base, &major, &minor);
-	dev_info(dev, "dsi_get_config: version read done\n"); /* hang breadcrumb (EM) */
 	if (ret) {
 		dev_err_probe(dev, ret, "%s: Invalid version\n", __func__);
 		goto disable_clks;

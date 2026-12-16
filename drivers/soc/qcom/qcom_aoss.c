@@ -627,7 +627,6 @@ static int qmp_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "failed to register aoss cooling devices\n");
 
 	platform_set_drvdata(pdev, qmp);
-	dev_info(&pdev->dev, "QMP channel open\n"); /* hang breadcrumb (EV) */
 
 	qmp_debugfs_create(qmp);
 

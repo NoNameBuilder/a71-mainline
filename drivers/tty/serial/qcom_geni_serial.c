@@ -1462,14 +1462,12 @@ static int qcom_geni_console_setup(struct console *co, char *options)
 	uport = &port->uport;
 
 	if (unlikely(!uport->membase)) {
-		pr_info("geni console_setup: membase NULL, index %d\n", co->index); /* hang breadcrumb (DT) */
 		return -ENXIO;
 	}
 
 	if (!port->setup) {
 		ret = qcom_geni_serial_port_setup(uport);
 		if (ret) {
-			pr_info("geni console_setup: port_setup ret %d\n", ret); /* hang breadcrumb (DT) */
 			return ret;
 		}
 	}
@@ -1780,7 +1778,6 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	struct uart_driver *drv;
 	const struct qcom_geni_device_data *data;
 
-	dev_info(&pdev->dev, "probe start\n"); /* hang breadcrumb (CC) */
 	data = of_device_get_match_data(&pdev->dev);
 	if (!data)
 		return -EINVAL;
@@ -1814,7 +1811,6 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	ret = geni_serial_resource_init(port);
 	if (ret)
 		return ret;
-	dev_info(&pdev->dev, "resource_init ok\n"); /* hang breadcrumb (DC) */
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (!res)
@@ -1871,11 +1867,9 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	dev_info(&pdev->dev, "rs485 ok\n"); /* hang breadcrumb (DT) */
 	ret = uart_add_one_port(drv, uport);
 	if (ret)
 		return ret;
-	dev_info(&pdev->dev, "add_one_port ok type=%u membase=%p\n", uport->type, uport->membase); /* hang breadcrumb (DC) */
 
 	if (port->wakeup_irq > 0) {
 		device_init_wakeup(&pdev->dev, true);

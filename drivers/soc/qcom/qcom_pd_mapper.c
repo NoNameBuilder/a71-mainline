@@ -654,7 +654,6 @@ static struct qcom_pdm_data *qcom_pdm_start(void)
 		goto err_stop;
 	}
 
-	pr_info("PDM: servreg locator server registered\n"); /* hang breadcrumb (FA) */
 
 	return data;
 

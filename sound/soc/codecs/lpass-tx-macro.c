@@ -2368,7 +2368,6 @@ static int tx_macro_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_clkout;
 
-	dev_info(dev, "tx-macro probed\n"); /* hang breadcrumb (DZ) */
 	return 0;
 
 err_clkout:

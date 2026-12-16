@@ -4436,7 +4436,6 @@ static int qcom_llcc_probe(struct platform_device *pdev)
 	if (!IS_ERR(drv_data))
 		return -EBUSY;
 
-	dev_info(dev, "llcc: probe entry\n"); /* hang breadcrumb (EH) */
 	drv_data = devm_kzalloc(dev, sizeof(*drv_data), GFP_KERNEL);
 	if (!drv_data) {
 		ret = -ENOMEM;
@@ -4509,7 +4508,6 @@ static int qcom_llcc_probe(struct platform_device *pdev)
 		goto err;
 
 	drv_data->version = version;
-	dev_info(dev, "llcc: banks=%u version=%#x\n", num_banks, version); /* hang breadcrumb (EH) */
 
 	/* Applicable only when drv_data->version >= 4.1 */
 	if (drv_data->version >= LLCC_VERSION_4_1_0_0) {
@@ -4547,7 +4545,6 @@ static int qcom_llcc_probe(struct platform_device *pdev)
 	ret = qcom_llcc_cfg_program(pdev, cfg);
 	if (ret)
 		goto err;
-	dev_info(dev, "llcc: cfg_program done\n"); /* hang breadcrumb (EH) */
 
 	drv_data->ecc_irq = platform_get_irq_optional(pdev, 0);
 

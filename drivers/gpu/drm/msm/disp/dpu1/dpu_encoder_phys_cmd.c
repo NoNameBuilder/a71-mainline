@@ -191,7 +191,8 @@ static int _dpu_encoder_phys_cmd_handle_ppdone_timeout(
 		 * of timing out forever. Frames will be slow (height
 		 * stays 0xFFF0); tearcheck_config rewrites
 		 * hw_vsync_mode=1 on the next modeset, restoring
-		 * external TE. DRAFT: needs on-device validation.
+		 * external TE. Safety fallback only; it needs hardware
+		 * validation before it can be trusted on a new panel.
 		 */
 		_dpu_encoder_phys_cmd_connect_te(phys_enc, false);
 	}
@@ -405,15 +406,14 @@ static void dpu_encoder_phys_cmd_tearcheck_config(
 
 	/*
 	 * Stock (sdmmagpie cmd) sets sync_cfg_height near-max so the HW
-	 * generated TE is essentially disabled and the external panel TE
-	 * paces frames. ML's generic 2*vtotal synthetic TE (~33 ms) would
-	 * race a wired TE pin and push frames mid-scan. Keep hw_vsync_mode=1:
-	 * DS also runs VSYNC_IN_EN=1 in steady state (via control_te).
+	 * generated TE is effectively disabled and the external panel TE
+	 * paces frames; mainline's generic 2*vtotal synthetic TE (~33 ms)
+	 * would race a wired TE pin and push frames mid-scan, so the
+	 * height stays near-max. Downstream still starts internal pacing
+	 * (hw_vsync_mode=0) and connects external TE only after the first
+	 * kickoff: connecting before panel reset/TE-on paces first frames
+	 * off stale bootloader TE state = coin-flip black boots.
 	 */
-	/* Downstream starts internal pacing (hw_vsync_mode=0) and
-	 * connects external TE only after first kickoff: connecting
-	 * before panel reset/TE-on paces first frames off stale
-	 * bootloader TE state = coin-flip black boots. */
 	tc_cfg.hw_vsync_mode = 0;
 	tc_cfg.sync_cfg_height = 0xFFF0;
 	tc_cfg.vsync_init_val = mode->vdisplay;

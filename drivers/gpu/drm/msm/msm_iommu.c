@@ -746,9 +746,7 @@ struct msm_mmu *msm_iommu_new(struct device *dev, unsigned long quirks)
 
 	mutex_init(&iommu->init_lock);
 
-	dev_info(dev, "msm_iommu attach begin\n"); /* hang breadcrumb (DE) */
 	ret = iommu_attach_device(iommu->domain, dev);
-	dev_info(dev, "msm_iommu attach done ret=%d\n", ret); /* hang breadcrumb (DE) */
 	if (ret) {
 		iommu_domain_free(domain);
 		kfree(iommu);

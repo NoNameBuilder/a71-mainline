@@ -326,8 +326,6 @@ static int reg_fixed_voltage_probe(struct platform_device *pdev)
 	if (IS_ERR(cfg.ena_gpiod))
 		return dev_err_probe(&pdev->dev, PTR_ERR(cfg.ena_gpiod),
 				     "can't get GPIO\n");
-	dev_info(&pdev->dev, "fixed-reg %pOFn gpio driven %s\n", /* hang breadcrumb (CR) */
-		 pdev->dev.of_node, config->enabled_at_boot ? "HIGH" : "LOW");
 
 	cfg.dev = &pdev->dev;
 	cfg.init_data = config->init_data;

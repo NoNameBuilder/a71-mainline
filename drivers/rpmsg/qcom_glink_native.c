@@ -1922,11 +1922,9 @@ struct qcom_glink *qcom_glink_native_probe(struct device *dev,
 	if (ret)
 		dev_err(dev, "failed to add groups\n");
 
-	dev_info(dev, "sending glink version\n"); /* hang breadcrumb (EU) */
 	ret = qcom_glink_send_version(glink);
 	if (ret)
 		return ERR_PTR(ret);
-	dev_info(dev, "glink version sent\n"); /* hang breadcrumb (EU) */
 
 	ret = qcom_glink_create_chrdev(glink);
 	if (ret)

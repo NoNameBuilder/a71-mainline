@@ -575,11 +575,10 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 		goto err_pinctrl;
 	}
 
-	ret = lpi_ensure_clks(pctrl);
-	if (ret)
-		dev_warn(dev, "lpi vote clocks not enabled (%d), registered anyway (lazy retry in ops)\n",
-			 ret);
-
+	/* No eager clock vote here: the vote talks to the ADSP over APR and
+	 * must not be part of the probe critical path. Pin ops vote lazily
+	 * through lpi_ensure_clks() on first use.
+	 */
 	return 0;
 
 err_pinctrl:

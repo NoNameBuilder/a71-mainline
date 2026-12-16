@@ -930,8 +930,7 @@ static int adc5_probe(struct platform_device *pdev)
 	indio_dev->num_channels = adc->nchannels;
 
 	ret = devm_iio_device_register(dev, indio_dev);
-	if (!ret)
-		dev_info(dev, "registered %u channels\n", adc->nchannels); /* hang breadcrumb (EG) */
+
 	return ret;
 }
 

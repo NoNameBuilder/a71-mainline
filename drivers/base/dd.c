@@ -121,9 +121,7 @@ static void deferred_probe_work_func(struct work_struct *work)
 		 */
 		device_pm_move_to_tail(dev);
 
-		/* hang breadcrumb: last Retrying line names the hanging
-		 * deferred device; revert after build104 hang diagnosis. */
-		dev_info(dev, "Retrying from deferred list\n");
+		/* deferred device */
 		bus_probe_device_deferred(dev);
 		mutex_lock(&deferred_probe_mutex);
 
@@ -350,11 +348,9 @@ static int deferred_probe_initcall(void)
 			    &deferred_devs_fops);
 
 	driver_deferred_probe_enable = true;
-	pr_info("deferred_probe_initcall begin\n"); /* hang breadcrumb (FS) */
 	driver_deferred_probe_trigger();
 	/* Sort as many dependencies as possible before exiting initcalls */
 	flush_work(&deferred_probe_work);
-	pr_info("deferred_probe flush1 done\n"); /* hang breadcrumb (FS) */
 	initcalls_done = true;
 
 	if (!IS_ENABLED(CONFIG_MODULES))
@@ -366,7 +362,6 @@ static int deferred_probe_initcall(void)
 	 */
 	driver_deferred_probe_trigger();
 	flush_work(&deferred_probe_work);
-	pr_info("deferred_probe flush2 done, initcall exit\n"); /* hang breadcrumb (FS) */
 
 	if (driver_deferred_probe_timeout > 0) {
 		schedule_delayed_work(&deferred_probe_timeout_work,
@@ -699,9 +694,7 @@ re_probe:
 	device_set_driver(dev, drv);
 
 	/* If using pinctrl, bind pins now before probing */
-	pr_info("%s: pinctrl_bind_pins begin\n", dev_name(dev)); /* hang breadcrumb (CW) */
 	ret = pinctrl_bind_pins(dev);
-	pr_info("%s: pinctrl_bind_pins done ret=%d\n", dev_name(dev), ret); /* hang breadcrumb (CW) */
 	if (ret)
 		goto pinctrl_bind_failed;
 
@@ -723,9 +716,7 @@ re_probe:
 			goto probe_failed;
 	}
 
-	pr_info("%s: pre-probe drv=%s\n", dev_name(dev), drv->name); /* hang breadcrumb (HB) */
 	ret = call_driver_probe(dev, drv);
-	pr_info("%s: driver probe done ret=%d drv=%s\n", dev_name(dev), ret, drv->name); /* hang breadcrumb (HB) */
 	if (ret) {
 		/*
 		 * If fw_devlink_best_effort is active (denoted by -EAGAIN), the

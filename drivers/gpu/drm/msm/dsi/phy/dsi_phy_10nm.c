@@ -390,7 +390,6 @@ static int dsi_pll_10nm_vco_prepare(struct clk_hw *hw)
 	struct device *dev = &pll_10nm->phy->pdev->dev;
 	int rc;
 
-	dev_info(dev, "dsi_pll vco_prepare begin id=%d rate=%llu\n", pll_10nm->phy->id, pll_10nm->vco_current_rate); /* hang breadcrumb (FQ) */
 	dsi_pll_enable_pll_bias(pll_10nm);
 	if (pll_10nm->slave)
 		dsi_pll_enable_pll_bias(pll_10nm->slave);
@@ -417,7 +416,6 @@ static int dsi_pll_10nm_vco_prepare(struct clk_hw *hw)
 		goto error;
 	}
 
-	dev_info(dev, "dsi_pll lock ok id=%d\n", pll_10nm->phy->id); /* hang breadcrumb (FQ) */
 	pll_10nm->phy->pll_on = true;
 
 	dsi_pll_enable_global_clk(pll_10nm);

@@ -383,18 +383,15 @@ static int s6e3fa9_panel_prepare(struct drm_panel *panel)
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
 	int ret;
 
-	/* hang breadcrumb (Lane CA): revert after diagnosis */
 	dev_info(&ctx->dsi->dev, "panel prepare start\n");
 	ret = regulator_bulk_enable(ARRAY_SIZE(ctx->supplies), ctx->supplies);
 	if (ret < 0) {
 		dev_err(&ctx->dsi->dev, "panel regulators failed: %d\n", ret);
 		return ret;
 	}
-	dev_info(&ctx->dsi->dev, "panel regulators on\n"); /* hang breadcrumb (CT) */
 
 	s6e3fa9_panel_reset(ctx);
 
-	dev_info(&ctx->dsi->dev, "panel on start\n"); /* hang breadcrumb (CA) */
 	ret = s6e3fa9_panel_on(ctx->dsi, ctx->is_uk01);
 	if (ret < 0) {
 		/* One bounded retry: covers OCTA rail ramp > reset window. */
@@ -1241,7 +1238,6 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 
 	/* A failed prepare leaves the link in LP; stock modes are HS. */
 	ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
-	dev_info(&ctx->dsi->dev, "panel enable begin is_uk01=%d\n", ctx->is_uk01); /* hang breadcrumb (FQ) */
 
 	/* Atomic-commit wake (LOS SS_EVENT_PANEL_ON analog): a
 	 * disable+enable cycle re-entering with HLPM still latched
@@ -1283,7 +1279,6 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 		if (ret < 0)
 			dev_warn(&ctx->dsi->dev, "brightness gamma failed: %d (continuing)\n",
 				 ret);
-		dev_info(&ctx->dsi->dev, "panel brightness done\n"); /* hang breadcrumb (FQ) */
 	}
 
 	/* Stock FFC for the dynamic MIPI clock (default 1176.5 Mbps).
@@ -1301,24 +1296,6 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 				 dsi_ctx.accum_err);
 	}
 
-	/* UM06 self-mask image before 0x7a; UK01 never takes either.
-	 * ML always cold-boots (prepare resets panel), no splash skip.
-	 */
-	if (!ctx->is_uk01) {
-		s6e3fa9_self_mask_img_write_multi(&dsi_ctx);
-		if (dsi_ctx.accum_err)
-			dev_warn(&ctx->dsi->dev, "self-mask img failed: %d (continuing)\n",
-				 dsi_ctx.accum_err);
-	}
-
-	/* UM06 self-mask (0x7a) before display-on; UK01 never takes it. */
-	if (!ctx->is_uk01) {
-		s6e3fa9_self_mask_on_multi(&dsi_ctx);
-		if (dsi_ctx.accum_err)
-			dev_warn(&ctx->dsi->dev, "self-mask failed: %d (continuing)\n",
-				 dsi_ctx.accum_err);
-	}
-
 	/*
 	 * Display-on (0x29) is sent synchronously here, still in HS
 	 * (LPM cleared above). Stock defers 0x29 to the first
@@ -1329,7 +1306,6 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 	 * mid-DMA (cmd-mode host transfers do not wait for the MDP
 	 * frame engine), interleaving a DCS command with pixel data.
 	 */
-	dev_info(&ctx->dsi->dev, "panel post-FFC, sending display-on\n"); /* hang breadcrumb (FQ) */
 	{
 		int attempt;
 		/* Bounded retry x3 (was x2): display-on is idempotent; a
@@ -1367,10 +1343,31 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 		dev_err(&ctx->dsi->dev, "display-on failed: %d\n", ret);
 		return ret;
 	}
-	if (ctx->wait_disp_on)
-		dev_info(&ctx->dsi->dev, "display-on keep-flag armed\n");
-	else
-		dev_info(&ctx->dsi->dev, "display-on sent\n"); /* hang breadcrumb (FQ) */
+
+	/* Stock panel_on_post order: display-on first, self-mask image and
+	 * 0x7a after it.  Sending the 5296-byte image before 0x29 races the
+	 * panel's own start-up scan; a partially landed image leaves the
+	 * mask window black over the top and bottom rows, and whether it
+	 * lands is boot-random.  Enable the mask only after every image
+	 * chunk was ACKed: a partial image must stay masked off instead of
+	 * showing black bands.  UK01 never takes either command.
+	 */
+	if (!ctx->is_uk01) {
+		struct mipi_dsi_multi_context mask_ctx = { .dsi = ctx->dsi };
+
+		s6e3fa9_self_mask_img_write_multi(&mask_ctx);
+		if (mask_ctx.accum_err) {
+			dev_warn(&ctx->dsi->dev,
+				 "self-mask img failed: %d (mask left off)\n",
+				 mask_ctx.accum_err);
+		} else {
+			s6e3fa9_self_mask_on_multi(&mask_ctx);
+			if (mask_ctx.accum_err)
+				dev_warn(&ctx->dsi->dev,
+					 "self-mask on failed: %d (continuing)\n",
+					 mask_ctx.accum_err);
+		}
+	}
 
 	/* Brightness preserved in props across unprepare (LOS
 	 * shape); the gamma packet above already sent it.
@@ -1817,7 +1814,6 @@ static int s6e3fa9_panel_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx->reset_gpio))
 		return dev_err_probe(dev, PTR_ERR(ctx->reset_gpio),
 				     "Failed to get reset-gpios\n");
-	dev_info(dev, "DI panel reset gpio get done\n"); /* hang breadcrumb (DI) */
 
 	ctx->dsi = dsi;
 	mipi_dsi_set_drvdata(dsi, ctx);

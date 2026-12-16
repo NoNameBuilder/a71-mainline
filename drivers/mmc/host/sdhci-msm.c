@@ -2589,7 +2589,6 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	const struct sdhci_msm_variant_info *var_info;
 	struct device_node *node = pdev->dev.of_node;
 
-	pr_info("%s: probe entry\n", dev_name(&pdev->dev)); /* hang breadcrumb (GE) */
 	host = sdhci_pltfm_init(pdev, &sdhci_msm_pdata, sizeof(*msm_host));
 	if (IS_ERR(host))
 		return PTR_ERR(host);
@@ -2741,7 +2740,6 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 				msm_offset->core_hc_mode);
 	}
 
-	pr_info("%s: sdcc regs probe begin\n", dev_name(&pdev->dev)); /* hang breadcrumb (CW) */
 	host_version = readw_relaxed((host->ioaddr + SDHCI_HOST_VERSION));
 	dev_dbg(&pdev->dev, "Host Version: 0x%x Vendor Version 0x%x\n",
 		host_version, ((host_version & SDHCI_VENDOR_VER_MASK) >>
@@ -2857,13 +2855,11 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	if (of_property_read_bool(node, "supports-cqe"))
 		ret = sdhci_msm_cqe_add_host(host, pdev);
 	else {
-		pr_info("%s: sdhci_add_host begin\n", dev_name(&pdev->dev)); /* hang breadcrumb (CW) */
 		ret = sdhci_add_host(host);
 	}
 	if (ret)
 		goto pm_runtime_disable;
 
-	pr_info("%s: add_host done\n", dev_name(&pdev->dev)); /* hang breadcrumb (GC) */
 	pm_runtime_put_autosuspend(&pdev->dev);
 
 	return 0;

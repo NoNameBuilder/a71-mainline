@@ -741,7 +741,15 @@ void dpu_crtc_frame_event_cb(struct drm_crtc *crtc, u32 event)
 	fevent->event = event;
 	fevent->crtc = crtc;
 	fevent->ts = ktime_get();
-	kthread_queue_work(priv->kms->event_thread[crtc_id].worker, &fevent->work);
+	if (!kthread_queue_work(priv->kms->event_thread[crtc_id].worker,
+				&fevent->work)) {
+		/* Worker gone: return the slot instead of leaking it. */
+		pr_err_ratelimited("crtc%d event %u queue failed\n",
+				   crtc->base.id, event);
+		spin_lock_irqsave(&dpu_crtc->spin_lock, flags);
+		list_add_tail(&fevent->list, &dpu_crtc->frame_event_list);
+		spin_unlock_irqrestore(&dpu_crtc->spin_lock, flags);
+	}
 }
 
 /**
@@ -1231,7 +1239,6 @@ static void dpu_crtc_enable(struct drm_crtc *crtc,
 			 pm_ret);
 
 	DRM_DEBUG_KMS("crtc%d\n", crtc->base.id);
-	dev_info(crtc->dev->dev, "dpu_crtc enable begin crtc=%d\n", crtc->base.id); /* hang breadcrumb (FQ) */
 
 	drm_for_each_encoder_mask(encoder, crtc->dev, crtc->state->encoder_mask) {
 		/* in video mode, we hold an extra bandwidth reference
@@ -1255,7 +1262,10 @@ static void dpu_crtc_enable(struct drm_crtc *crtc,
 		/* Stop LK PP/INTF autorefresh before bridge pre_enable
 		 * panel prepare reads the panel over DSI (PP contention
 		 * corrupts reads). Late stops in phys enable stay. */
-		if (!pm_ret) {
+		/* pm_runtime_get_sync returns 1 when the device was already
+		 * active; only a negative value means it did not resume.
+		 */
+		if (pm_ret >= 0) {
 			drm_for_each_encoder_mask(encoder, crtc->dev,
 						  crtc->state->encoder_mask)
 				dpu_encoder_stop_bootloader_autorefresh(encoder);

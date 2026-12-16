@@ -1554,7 +1554,6 @@ static int __init clk_disable_unused(void)
 
 	clk_pm_runtime_put_all();
 
-	pr_info("clk: Disabling unused clocks done\n"); /* hang breadcrumb (DW) */
 	return 0;
 }
 late_initcall_sync(clk_disable_unused);

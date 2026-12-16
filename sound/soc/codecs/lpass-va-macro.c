@@ -1649,7 +1649,6 @@ static int va_macro_probe(struct platform_device *pdev)
 		goto err_clkout;
 	}
 
-	dev_info(dev, "va-macro probed\n"); /* hang breadcrumb (DZ) */
 	return 0;
 
 err_clkout:

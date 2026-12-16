@@ -261,7 +261,6 @@ static int gpu_cc_sm7150_probe(struct platform_device *pdev)
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);
 
-	dev_info(&pdev->dev, "pre-regmap-update\n"); /* hang breadcrumb (DJ) */
 	/* Downstream WAKEUP/SLEEP settings for gpu_cc_cx_gmu_clk CBCR. */
 	mask = 0xf << 8 | 0xf << 4;
 	value = 0xf << 8 | 0xf << 4;

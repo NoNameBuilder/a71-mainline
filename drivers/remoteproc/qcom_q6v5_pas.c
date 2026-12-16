@@ -276,7 +276,6 @@ static int qcom_pas_start(struct rproc *rproc)
 	if (ret)
 		return ret;
 
-	dev_info(pas->dev, "powering proxy domains\n"); /* hang breadcrumb (ES) */
 	ret = qcom_pas_pds_enable(pas, pas->proxy_pds, pas->proxy_pd_count);
 	if (ret < 0)
 		goto disable_irqs;
@@ -310,7 +309,6 @@ static int qcom_pas_start(struct rproc *rproc)
 		}
 	}
 
-	dev_info(pas->dev, "initializing PAS\n"); /* hang breadcrumb (ES) */
 	ret = qcom_mdt_pas_init(pas->dev, pas->firmware, rproc->firmware, pas->pas_id,
 				pas->mem_phys, &pas->pas_metadata,
 				&pas_mem_setup_done);
@@ -334,7 +332,6 @@ static int qcom_pas_start(struct rproc *rproc)
 
 	qcom_pil_info_store(pas->info_name, pas->mem_phys, pas->mem_size);
 
-	dev_info(pas->dev, "authenticating\n"); /* hang breadcrumb (ES) */
 	ret = qcom_scm_pas_auth_and_reset(pas->pas_id);
 	if (ret) {
 		dev_err(pas->dev,
@@ -714,7 +711,6 @@ static int qcom_pas_probe(struct platform_device *pdev)
 	desc = of_device_get_match_data(&pdev->dev);
 	if (!desc)
 		return -EINVAL;
-	dev_info(&pdev->dev, "pas probe entry\n"); /* hang breadcrumb (DG) */
 
 	if (!qcom_scm_is_available())
 		return -EPROBE_DEFER;
@@ -796,7 +792,6 @@ static int qcom_pas_probe(struct platform_device *pdev)
 			     desc->load_state, qcom_pas_handover);
 	if (ret)
 		goto detach_proxy_pds;
-	dev_info(&pdev->dev, "pas q6v5_init done, adding subdevs\n"); /* hang breadcrumb (DG) */
 
 	qcom_add_glink_subdev(rproc, &pas->glink_subdev, desc->ssr_name);
 	qcom_add_smd_subdev(rproc, &pas->smd_subdev);

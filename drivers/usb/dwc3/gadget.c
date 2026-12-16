@@ -4902,7 +4902,6 @@ int dwc3_gadget_init(struct dwc3 *dwc)
 	int irq;
 	struct device *dev;
 
-	dev_info(dwc->dev, "dwc3_gadget_init start\n"); /* hang breadcrumb (CQ) */
 	irq = dwc3_gadget_get_irq(dwc);
 	if (irq < 0) {
 		ret = irq;

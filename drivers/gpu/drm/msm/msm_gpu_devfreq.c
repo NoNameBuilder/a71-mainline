@@ -142,7 +142,6 @@ void msm_devfreq_init(struct msm_gpu *gpu)
 	struct msm_drm_private *priv = gpu->dev->dev_private;
 	int ret;
 
-	dev_info(&gpu->pdev->dev, "gpu init: enter msm_devfreq_init\n"); /* hang breadcrumb (EA) */
 
 	/* We need target support to do devfreq */
 	if (!gpu->funcs->gpu_busy)
@@ -190,7 +189,6 @@ void msm_devfreq_init(struct msm_gpu *gpu)
 	}
 
 	devfreq_suspend_device(df->devfreq);
-	dev_info(&gpu->pdev->dev, "gpu init: devfreq suspend done\n"); /* hang breadcrumb (EA) */
 
 	gpu->cooling = of_devfreq_cooling_register(gpu->pdev->dev.of_node, df->devfreq);
 	if (IS_ERR(gpu->cooling)) {
@@ -203,7 +201,6 @@ void msm_devfreq_init(struct msm_gpu *gpu)
 			      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	msm_hrtimer_work_init(&df->idle_work, gpu->worker, msm_devfreq_idle_work,
 			      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	dev_info(&gpu->pdev->dev, "gpu init: msm_devfreq_init done\n"); /* hang breadcrumb (EA) */
 }
 
 static void cancel_idle_work(struct msm_gpu_devfreq *df)

@@ -613,7 +613,6 @@ static int dsi_phy_driver_probe(struct platform_device *pdev)
 	u32 phy_type;
 	int ret;
 
-	dev_info(dev, "dsi_phy probe entry\n"); /* hang breadcrumb (EL) */
 
 	phy = devm_kzalloc(dev, sizeof(*phy), GFP_KERNEL);
 	if (!phy)
@@ -693,7 +692,6 @@ static int dsi_phy_driver_probe(struct platform_device *pdev)
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "Unable to get iface clk\n");
 
-	dev_info(dev, "dsi_phy: pll_init begin\n"); /* hang breadcrumb (EL) */
 	if (phy->cfg->ops.pll_init) {
 		ret = phy->cfg->ops.pll_init(phy);
 		if (ret)
@@ -707,7 +705,6 @@ static int dsi_phy_driver_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, ret,
 				     "Failed to register clk provider\n");
 
-	dev_info(dev, "dsi_phy probe done\n"); /* hang breadcrumb (EL) */
 	return 0;
 }
 

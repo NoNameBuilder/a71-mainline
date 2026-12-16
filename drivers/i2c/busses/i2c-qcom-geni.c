@@ -76,10 +76,6 @@ enum geni_i2c_err_code {
 
 #define GENI_SE_CLK_32MHZ	(32 * HZ_PER_MHZ)
 #define GENI_SE_CLK_19P2MHZ	19200000UL
-/* SE_GSI_EVENT_EN/SE_IRQ_EN: qcom-geni-se.c private; local copies for
- * the GENI2-next falsifier readback below. Move to geni-se.h if kept. */
-#define SE_GSI_EVENT_EN			0xe18
-#define SE_IRQ_EN			0xe1c
 
 
 struct geni_i2c_dev {
@@ -598,7 +594,7 @@ static int geni_i2c_gpi(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	 * the IOVA in the wrong domain. Upstream maps via parent;
 	 * downstream maps via wrapper_dev (geni_se_iommu_map_buf).
 	 * GPI ring alloc in gpi.c stays on the GPI device (both
-	 * trees). Falsifier: CB9 faults gone + transfer completes. */
+	 * trees). Verified on A71: CB9 faults gone, transfers complete. */
 	addr = dma_map_single(gi2c->se.dev->parent, dma_buf, msg->len, map_dirn);
 	if (dma_mapping_error(gi2c->se.dev->parent, addr)) {
 		i2c_put_dma_safe_msg_buf(dma_buf, msg, false);
@@ -836,7 +832,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	const struct geni_i2c_desc *desc = NULL;
 
-	dev_info(dev, "probe start\n"); /* hang breadcrumb */
 
 	gi2c = devm_kzalloc(dev, sizeof(*gi2c), GFP_KERNEL);
 	if (!gi2c)
@@ -947,7 +942,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		if (ret)
 			goto err_resources;
 
-		dev_info(dev, "Using GPI DMA mode for I2C\n"); /* hang breadcrumb (CY) */
 	} else {
 		gi2c->gpi_mode = false;
 		tx_depth = geni_se_get_tx_fifo_depth(&gi2c->se);
@@ -967,7 +961,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		geni_se_config_packing(&gi2c->se, BITS_PER_BYTE,
 				       PACKING_BYTES_PW, true, true, true);
 
-		dev_info(dev, "i2c fifo/se-dma mode. fifo depth:%d\n", tx_depth); /* hang breadcrumb (CY) */
 	}
 
 	clk_disable_unprepare(gi2c->core_clk);
@@ -994,7 +987,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		goto err_dma;
 	}
 
-	dev_info(dev, "Geni-I2C adaptor successfully added\n"); /* hang breadcrumb (CY) */
 
 	return ret;
 
@@ -1072,28 +1064,12 @@ static int __maybe_unused geni_i2c_runtime_resume(struct device *dev)
 		goto out_clk_disable;
 
 	if (gi2c->gpi_mode) {
-		/* ponytail: F-next falsifier (GENI2 lane, not for upstream as-is).
-		 * Downstream selects GSI_DMA in runtime_resume after clocks-on
-		 * (se_mode==UNINITIALIZED, down_geni_i2c.c:1158-1172); mainline
-		 * selects GENI_GPI_DMA only at probe (setup_gpi_dma:794, plus
-		 * fw-load geni_configure_xfer_mode) and probe then powers the
-		 * SE off. If SE_GSI_EVENT_EN/DMA_MODE_EN do not survive that
-		 * power cycle, the GPI engine never gets events -> -110.
-		 * Readback prints are the discriminator: pre-select 0x0/0x0
-		 * proves register loss; pre-select 0xf/0x1 falsifies this.
-		 * Single variable vs HEAD (dma_map via GPI chan dev already
-		 * applied): re-select only, probe select kept. */
-		dev_info(dev, "geni2 resume pre-select gsi_event_en=0x%x dma_mode_en=0x%x se_irq_en=0x%x m_irq_en=0x%x\n",
-			 readl_relaxed(gi2c->se.base + SE_GSI_EVENT_EN),
-			 readl_relaxed(gi2c->se.base + SE_GENI_DMA_MODE_EN),
-			 readl_relaxed(gi2c->se.base + SE_IRQ_EN),
-			 readl_relaxed(gi2c->se.base + SE_GENI_M_IRQ_EN));
+		/* Re-select GSI_DMA on runtime resume. Downstream does this
+		 * after clocks-on (se_mode == UNINITIALIZED); mainline only
+		 * selects GENI_GPI_DMA at probe and then powers the SE off,
+		 * so without the re-select the GPI engine gets no events
+		 * and transfers time out (-110). */
 		geni_se_select_mode(&gi2c->se, GENI_GPI_DMA);
-		dev_info(dev, "geni2 resume post-select gsi_event_en=0x%x dma_mode_en=0x%x se_irq_en=0x%x m_irq_en=0x%x\n",
-			 readl_relaxed(gi2c->se.base + SE_GSI_EVENT_EN),
-			 readl_relaxed(gi2c->se.base + SE_GENI_DMA_MODE_EN),
-			 readl_relaxed(gi2c->se.base + SE_IRQ_EN),
-			 readl_relaxed(gi2c->se.base + SE_GENI_M_IRQ_EN));
 	}
 
 	enable_irq(gi2c->irq);

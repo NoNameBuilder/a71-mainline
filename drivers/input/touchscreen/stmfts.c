@@ -660,7 +660,6 @@ static int stmfts_probe(struct i2c_client *client)
 	int err;
 	struct stmfts_data *sdata;
 
-	dev_info(&client->dev, "stmfts probe entry\n"); /* hang breadcrumb (CD) */
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C |
 						I2C_FUNC_SMBUS_BYTE_DATA |
 						I2C_FUNC_SMBUS_I2C_BLOCK))
@@ -755,7 +754,6 @@ static int stmfts_probe(struct i2c_client *client)
 	if (err)
 		return err;
 
-	dev_info(&client->dev, "stmfts pre-power-on\n"); /* hang breadcrumb (CD) */
 	err = stmfts_power_on(sdata);
 	if (err)
 		return dev_err_probe(&client->dev, err,
@@ -782,7 +780,6 @@ static int stmfts_probe(struct i2c_client *client)
 	pm_runtime_enable(&client->dev);
 	device_enable_async_suspend(&client->dev);
 
-	dev_info(&client->dev, "stmfts probe done\n"); /* hang breadcrumb (GE) */
 	return 0;
 }
 

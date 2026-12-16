@@ -197,7 +197,6 @@ static int sm8250_platform_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	dev_info(dev, "soundcard parsed, register begin\n"); /* hang breadcrumb (EO) */
 	card->driver_name = of_device_get_match_data(dev);
 	sm8250_add_be_ops(card);
 	return devm_snd_soc_register_card(dev, card);

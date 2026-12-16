@@ -613,7 +613,6 @@ int gdsc_register(struct gdsc_desc *desc,
 			continue;
 		scs[i]->regmap = regmap;
 		scs[i]->rcdev = rcdev;
-		dev_info(dev, "gdsc init %s\n", scs[i]->pd.name); /* hang breadcrumb (ER) */
 		ret = gdsc_init(scs[i]);
 		if (ret)
 			return ret;

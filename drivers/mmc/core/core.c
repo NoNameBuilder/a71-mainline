@@ -1343,7 +1343,6 @@ void mmc_power_up(struct mmc_host *host, u32 ocr)
 	if (host->ios.power_mode == MMC_POWER_ON)
 		return;
 
-	pr_info("%s: mmc_power_up begin\n", mmc_hostname(host)); /* hang breadcrumb (GC) */
 	mmc_pwrseq_pre_power_on(host);
 
 	host->ios.vdd = fls(ocr) - 1;

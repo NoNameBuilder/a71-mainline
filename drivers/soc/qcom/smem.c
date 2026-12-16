@@ -1231,8 +1231,6 @@ static int qcom_smem_probe(struct platform_device *pdev)
 		return ret;
 
 	__smem = smem;
-	dev_info(&pdev->dev, "smem probe done version=%#x item_count=%u\n",
-		 version, smem->item_count); /* hang breadcrumb (EU) */
 
 	smem->socinfo = platform_device_register_data(&pdev->dev, "qcom-socinfo",
 						      PLATFORM_DEVID_NONE, NULL,

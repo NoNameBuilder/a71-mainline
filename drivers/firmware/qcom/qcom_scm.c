@@ -2667,7 +2667,6 @@ static int qcom_scm_probe(struct platform_device *pdev)
 		goto err_rmem;
 	}
 
-	dev_info(scm->dev, "scm: query waitq count\n"); /* hang breadcrumb (DA) */
 	ret = qcom_scm_query_waitq_count(scm);
 	scm->wq_cnt = ret < 0 ? QCOM_SCM_DEFAULT_WAITQ_COUNT : ret;
 	scm->waitq_ctxs = devm_kcalloc(&pdev->dev, scm->wq_cnt, sizeof(*scm->waitq_ctxs),
@@ -2679,7 +2678,6 @@ static int qcom_scm_probe(struct platform_device *pdev)
 	for (i = 0; i < scm->wq_cnt; i++)
 		init_waitqueue_head(&scm->waitq_ctxs[i].wq);
 
-	dev_info(scm->dev, "scm: get waitq irq\n"); /* hang breadcrumb (DA) */
 	irq = qcom_scm_get_waitq_irq(scm);
 	if (irq < 0)
 		irq = platform_get_irq_optional(pdev, 0);
@@ -2706,7 +2704,6 @@ static int qcom_scm_probe(struct platform_device *pdev)
 
 	__get_convention();
 
-	dev_info(scm->dev, "scm: set download mode %u\n", download_mode); /* hang breadcrumb (DA) */
 	/*
 	 * If "download mode" is requested, from this point on warmboot
 	 * will cause the boot stages to enter download mode, unless
@@ -2714,7 +2711,6 @@ static int qcom_scm_probe(struct platform_device *pdev)
 	 */
 	qcom_scm_set_download_mode(download_mode);
 
-	dev_info(scm->dev, "scm: disable sdi\n"); /* hang breadcrumb (DA) */
 	/*
 	 * Disable SDI if indicated by DT that it is enabled by default.
 	 */
@@ -2731,11 +2727,9 @@ static int qcom_scm_probe(struct platform_device *pdev)
 	 * This means that there is no need to bring down the whole SCM driver.
 	 * Just log the error instead and let SCM live.
 	 */
-	dev_info(scm->dev, "scm: qseecom init\n"); /* hang breadcrumb (DA) */
 	ret = qcom_scm_qseecom_init(scm);
 	WARN(ret < 0, "failed to initialize qseecom: %d\n", ret);
 
-	dev_info(scm->dev, "scm: qtee init\n"); /* hang breadcrumb (DA) */
 	/* Initialize the QTEE object interface. */
 	qcom_scm_qtee_init(scm);
 

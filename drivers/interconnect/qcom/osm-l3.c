@@ -156,7 +156,6 @@ static int qcom_osm_l3_probe(struct platform_device *pdev)
 	struct clk *clk;
 	int ret;
 
-	dev_info(&pdev->dev, "osm-l3 probe: clocks phase\n"); /* hang breadcrumb */
 
 	clk = clk_get(&pdev->dev, "xo");
 	if (IS_ERR(clk))
@@ -179,9 +178,6 @@ static int qcom_osm_l3_probe(struct platform_device *pdev)
 	qp->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(qp->base))
 		return PTR_ERR(qp->base);
-
-	dev_info(&pdev->dev, "osm-l3 probe: enable read (xo=%lu hw=%lu)\n",
-		 xo_rate, hw_rate); /* hang breadcrumb */
 
 	/* HW should be in enabled state to proceed */
 	if (!(readl_relaxed(qp->base + REG_ENABLE) & 0x1)) {
@@ -215,7 +211,6 @@ static int qcom_osm_l3_probe(struct platform_device *pdev)
 		prev_freq = freq;
 	}
 	qp->max_state = i;
-	dev_info(&pdev->dev, "osm-l3 probe: LUT done max_state=%u\n", i); /* hang breadcrumb */
 
 	qnodes = desc->nodes;
 	num_nodes = desc->num_nodes;

@@ -1028,7 +1028,7 @@ static struct clk_branch gcc_aggre_ufs_phy_axi_hw_ctl_clk = {
 			},
 			.num_parents = 1,
 			.flags = CLK_SET_RATE_PARENT,
-			.ops = &clk_branch2_hw_ctl_ops,
+			.ops = &clk_branch_simple_ops,
 		},
 	},
 };
@@ -2299,7 +2299,7 @@ static struct clk_branch gcc_ufs_phy_axi_hw_ctl_clk = {
 			},
 			.num_parents = 1,
 			.flags = CLK_SET_RATE_PARENT,
-			.ops = &clk_branch2_hw_ctl_ops,
+			.ops = &clk_branch_simple_ops,
 		},
 	},
 };
@@ -2339,7 +2339,7 @@ static struct clk_branch gcc_ufs_phy_ice_core_hw_ctl_clk = {
 			},
 			.num_parents = 1,
 			.flags = CLK_SET_RATE_PARENT,
-			.ops = &clk_branch2_hw_ctl_ops,
+			.ops = &clk_branch_simple_ops,
 		},
 	},
 };
@@ -2379,7 +2379,7 @@ static struct clk_branch gcc_ufs_phy_phy_aux_hw_ctl_clk = {
 			},
 			.num_parents = 1,
 			.flags = CLK_SET_RATE_PARENT,
-			.ops = &clk_branch2_hw_ctl_ops,
+			.ops = &clk_branch_simple_ops,
 		},
 	},
 };
@@ -2445,7 +2445,7 @@ static struct clk_branch gcc_ufs_phy_unipro_core_hw_ctl_clk = {
 			},
 			.num_parents = 1,
 			.flags = CLK_SET_RATE_PARENT,
-			.ops = &clk_branch2_hw_ctl_ops,
+			.ops = &clk_branch_simple_ops,
 		},
 	},
 };
@@ -3006,7 +3006,6 @@ static int gcc_sm7150_probe(struct platform_device *pdev)
 	struct regmap *regmap;
 	int ret;
 
-	dev_info(&pdev->dev, "probe start\n"); /* hang breadcrumb (CZ) */
 	regmap = qcom_cc_map(pdev, &gcc_sm7150_desc);
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);

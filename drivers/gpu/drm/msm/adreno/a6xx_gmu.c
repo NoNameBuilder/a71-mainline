@@ -2237,7 +2237,6 @@ int a6xx_gmu_init(struct a6xx_gpu *a6xx_gpu, struct device_node *node)
 	/* Set up the HFI queues */
 	a6xx_hfi_init(gmu);
 
-	dev_info(gmu->dev, "gmu init: enter rpmh_init\n"); /* hang breadcrumb (CS) */
 	/* Initialize RPMh */
 	a6xx_gmu_rpmh_init(gmu);
 

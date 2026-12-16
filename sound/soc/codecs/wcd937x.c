@@ -2483,7 +2483,6 @@ static int wcd937x_soc_codec_probe(struct snd_soc_component *component)
 	int i, ret;
 	u32 chipid;
 
-	dev_info(dev, "waiting for SDW slave init (5s bound)\n"); /* hang breadcrumb (DZ) */
 	time_left = wait_for_completion_timeout(&tx_sdw_dev->initialization_complete,
 						msecs_to_jiffies(5000));
 	if (!time_left) {

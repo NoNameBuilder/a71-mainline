@@ -199,7 +199,6 @@ static int qce_crypto_probe(struct platform_device *pdev)
 
 	qce->dev = dev;
 	platform_set_drvdata(pdev, qce);
-	dev_info(dev, "qce: probe start\n"); /* hang breadcrumb (DO) */
 
 	qce->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(qce->base))
@@ -233,11 +232,9 @@ static int qce_crypto_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	dev_info(dev, "qce: dma ok, version readl\n"); /* hang breadcrumb (DO) */
 	ret = qce_check_version(qce);
 	if (ret)
 		return ret;
-	dev_info(dev, "qce: version ok\n"); /* hang breadcrumb (DO) */
 
 	ret = devm_mutex_init(qce->dev, &qce->lock);
 	if (ret)

@@ -457,7 +457,6 @@ static int ssr_notify_prepare(struct rproc_subdev *subdev)
 		.crashed = false,
 	};
 
-	pr_info("qcom ssr %s BEFORE_POWERUP\n", ssr->info->name); /* hang breadcrumb (FC) */
 	srcu_notifier_call_chain(&ssr->info->notifier_list,
 				 QCOM_SSR_BEFORE_POWERUP, &data);
 	return 0;
@@ -471,7 +470,6 @@ static int ssr_notify_start(struct rproc_subdev *subdev)
 		.crashed = false,
 	};
 
-	pr_info("qcom ssr %s AFTER_POWERUP\n", ssr->info->name); /* hang breadcrumb (FC) */
 	srcu_notifier_call_chain(&ssr->info->notifier_list,
 				 QCOM_SSR_AFTER_POWERUP, &data);
 	return 0;

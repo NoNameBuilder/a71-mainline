@@ -1152,7 +1152,6 @@ static void genpd_power_off_work_fn(struct work_struct *work)
 
 	genpd = container_of(work, struct generic_pm_domain, power_off_work);
 
-	pr_info("genpd: power_off %s\n", genpd->name); /* hang breadcrumb (DW) */
 	genpd_lock(genpd);
 	genpd_power_off(genpd, false, 0);
 	genpd_unlock(genpd);
@@ -3228,7 +3227,6 @@ static int __genpd_dev_pm_attach(struct device *dev, struct device *base_dev,
 		goto err;
 
 	if (power_on) {
-		dev_info(dev, "genpd power_on %s\n", pd->name); /* hang breadcrumb (DK) */
 		genpd_lock(pd);
 		ret = genpd_power_on(pd, 0);
 		genpd_unlock(pd);

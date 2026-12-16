@@ -1015,7 +1015,6 @@ static int dispcc_sm7150_probe(struct platform_device *pdev)
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);
 
-	dev_info(&pdev->dev, "pre-pll-configure\n"); /* hang breadcrumb (CZ) */
 	clk_fabia_pll_configure(&dispcc_pll0, regmap, &dispcc_pll0_config);
 	/* Enable clock gating for DSI and MDP clocks */
 	regmap_update_bits(regmap, 0x8000, 0x7f0, 0x7f0);

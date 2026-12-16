@@ -331,6 +331,18 @@ static int s2mu107_probe_common(struct device *dev, struct i2c_client *client,
 	mutex_lock(&priv->lock);
 	ret = s2mu107_init_locked(priv);
 	mutex_unlock(&priv->lock);
+	if (ret == -ENXIO && !shared) {
+		/*
+		 * The bootloader overlay carries the stock container node
+		 * (i2c address 0x74) for the FLED block that actually
+		 * lives behind the S2MU106 MFD at 0x3D.  Nothing ACKs at
+		 * 0x74, so report the absent chip once and unbind instead
+		 * of leaving a probe error on the boot log.
+		 */
+		dev_info(dev, "no FLED at 0x%02x, treated as absent\n",
+			 client->addr);
+		return -ENODEV;
+	}
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to initialize FLED\n");
 
@@ -350,6 +362,15 @@ static int s2mu107_probe(struct i2c_client *client)
 static int s2mu107_platform_probe(struct platform_device *pdev)
 {
 	struct s2mu106_dev *s2mu106;
+
+	/* The ABL dtbo redirects the stock flash_led fragment onto an
+	 * inert /soc stub that carries the same compatible. Never probe
+	 * that stub: its parent is not the MFD core, and the fragment's
+	 * pinctrl/gpio payload has no hardware behind it.
+	 */
+	if (pdev->dev.of_node &&
+	    of_node_name_eq(pdev->dev.of_node, "flash-led-stub"))
+		return -ENODEV;
 
 	/* Platform child of the MFD core, mirroring s2mu106-charger:
 	 * parent drvdata is struct s2mu106_dev, its client is the

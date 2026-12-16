@@ -503,8 +503,6 @@ static int mdss_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	int ret;
 
-	/* hang breadcrumb (Lane CA): revert after diagnosis */
-	dev_info(dev, "mdss probe start\n");
 	mdss = msm_mdss_init(pdev, is_mdp5);
 	if (IS_ERR(mdss))
 		return PTR_ERR(mdss);
@@ -523,7 +521,6 @@ static int mdss_probe(struct platform_device *pdev)
 		msm_mdss_destroy(mdss);
 		return ret;
 	}
-	dev_info(dev, "mdss populate done\n"); /* hang breadcrumb (CA) */
 
 	return 0;
 }

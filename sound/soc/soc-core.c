@@ -2212,7 +2212,6 @@ static int snd_soc_bind_card(struct snd_soc_card *card)
 		goto probe_end;
 
 	/* probe all components used by DAI links on this card */
-	dev_info(card->dev, "ASoC: probe link components begin\n"); /* hang breadcrumb (EO) */
 	ret = soc_probe_link_components(card);
 	if (ret < 0) {
 		if (ret != -EPROBE_DEFER) {
@@ -2238,7 +2237,6 @@ static int snd_soc_bind_card(struct snd_soc_card *card)
 		goto probe_end;
 	}
 
-	dev_info(card->dev, "ASoC: init pcm runtimes begin\n"); /* hang breadcrumb (EO) */
 	for_each_card_rtds(card, rtd) {
 		ret = soc_init_pcm_runtime(card, rtd);
 		if (ret < 0)
@@ -2293,7 +2291,6 @@ static int snd_soc_bind_card(struct snd_soc_card *card)
 	snd_soc_dapm_new_widgets(card);
 	snd_soc_card_fixup_controls(card);
 
-	dev_info(card->dev, "ASoC: snd_card_register begin\n"); /* hang breadcrumb (EO) */
 	ret = snd_card_register(card->snd_card);
 	if (ret < 0) {
 		dev_err(card->dev, "ASoC: failed to register soundcard %d\n",

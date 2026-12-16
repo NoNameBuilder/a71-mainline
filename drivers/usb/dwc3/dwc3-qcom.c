@@ -117,33 +117,6 @@ static inline void dwc3_qcom_clrbits(void __iomem *base, u32 offset, u32 val)
 	readl(base + offset);
 }
 
-/*
- * Read-only register dump for dwc3fuzz falsifiers. On A71 (sm7150,
- * glue reg 0xa600000): QSCRATCH base is phys 0xa6f8800, so
- * GENERAL_CFG = 0xa6f8808 and CGCTL = 0xa6f8828. GCTL is the DWC3
- * global control register (DWC3_GCTL, phys 0xa60c110 on A71).
- * Reads only; no register is written here.
- */
-static void dwc3_qcom_dump_regs(struct dwc3_qcom *qcom, const char *where)
-{
-	u32 general_cfg, cgctl, gctl = 0;
-
-	if (!qcom->qscratch_base)
-		return;
-
-	general_cfg = readl(qcom->qscratch_base + QSCRATCH_GENERAL_CFG);
-	cgctl = readl(qcom->qscratch_base + QSCRATCH_CGCTL);
-	/* dwc.regs is mapped at all four call sites; 0 if not yet mapped. */
-	if (qcom->dwc.regs)
-		gctl = dwc3_readl(&qcom->dwc, DWC3_GCTL);
-
-	dev_info(qcom->dev,
-		 "dwc3fuzz dump %s: GENERAL_CFG(qscratch+0x08)=0x%08x "
-		 "CGCTL(qscratch+0x28)=0x%08x GCTL=0x%08x DSBLCLKGTNG=%u\n",
-		 where, general_cfg, cgctl, gctl,
-		 !!(gctl & DWC3_GCTL_DSBLCLKGTNG));
-}
-
 static void dwc3_qcom_vbus_override_enable(struct dwc3_qcom *qcom, bool enable)
 {
 	if (enable) {
@@ -640,7 +613,6 @@ static void dwc3_qcom_post_set_role(struct dwc3 *dwc, enum usb_role role)
 	qcom->current_role = role;
 	dwc3_qcom_vbus_override_enable(qcom, role == USB_ROLE_DEVICE);
 	dwc3_qcom_qscratch_restore(qcom);
-	dwc3_qcom_dump_regs(qcom, "post_set_role");
 }
 
 static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
@@ -705,7 +677,6 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	dev_info(&pdev->dev, "dwc3-qcom: reset assert->deassert gap\n"); /* hang breadcrumb */
 	udelay(1000); /* tick-independent (was usleep_range) */
 
 	ret = reset_control_deassert(qcom->resets);
@@ -773,7 +744,6 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	probe_data.dwc = &qcom->dwc;
 	probe_data.res = &res;
 	probe_data.ignore_clocks_and_resets = true;
-	dev_info(dev, "dwc3-qcom: clocks/reset/qscratch OK, core probe start\n"); /* hang breadcrumb (CQ) */
 	ret = dwc3_core_probe(&probe_data);
 	if (ret)  {
 		ret = dev_err_probe(dev, ret, "failed to register DWC3 Core\n");
@@ -786,14 +756,12 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	ret = dwc3_qcom_interconnect_init(qcom);
 	if (ret)
 		goto remove_core;
-	dev_info(dev, "dwc3-qcom: core+icc OK\n"); /* hang breadcrumb (CQ) */
 
 	wakeup_source = of_property_read_bool(dev->of_node, "wakeup-source");
 	device_init_wakeup(&pdev->dev, wakeup_source);
 
 	qcom->is_suspended = false;
 
-	dwc3_qcom_dump_regs(qcom, "probe");
 
 	return 0;
 
@@ -858,7 +826,6 @@ static int dwc3_qcom_pm_resume(struct device *dev)
 		return ret;
 
 	dwc3_qcom_qscratch_restore(qcom);
-	dwc3_qcom_dump_regs(qcom, "pm_resume");
 
 	return 0;
 }
@@ -905,7 +872,6 @@ static int dwc3_qcom_runtime_resume(struct device *dev)
 		return ret;
 
 	dwc3_qcom_qscratch_restore(qcom);
-	dwc3_qcom_dump_regs(qcom, "runtime_resume");
 
 	return 0;
 }

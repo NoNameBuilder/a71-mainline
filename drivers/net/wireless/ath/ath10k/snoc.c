@@ -1721,7 +1721,6 @@ static int ath10k_snoc_probe(struct platform_device *pdev)
 	u32 i;
 
 	dev = &pdev->dev;
-	dev_info(dev, "ath10k_snoc probe begin\n"); /* hang breadcrumb (GC) */
 	drv_data = device_get_match_data(dev);
 	if (!drv_data) {
 		dev_err(dev, "failed to find matching device tree id\n");
@@ -1805,26 +1804,22 @@ static int ath10k_snoc_probe(struct platform_device *pdev)
 		goto err_free_irq;
 	}
 
-	dev_info(dev, "ath10k_snoc resources+msa ok, fw_init next\n"); /* hang breadcrumb (GC) */
 	ret = ath10k_fw_init(ar);
 	if (ret) {
 		ath10k_err(ar, "failed to initialize firmware: %d\n", ret);
 		goto err_free_irq;
 	}
 
-	dev_info(dev, "ath10k_snoc fw_init ok, qmi_init next\n"); /* hang breadcrumb (GC) */
 	ret = ath10k_qmi_init(ar, msa_size);
 	if (ret) {
 		ath10k_warn(ar, "failed to register wlfw qmi client: %d\n", ret);
 		goto err_fw_deinit;
 	}
 
-	dev_info(dev, "ath10k_snoc qmi_init ok, modem_init next\n"); /* hang breadcrumb (GC) */
 	ret = ath10k_modem_init(ar);
 	if (ret)
 		goto err_qmi_deinit;
 
-	dev_info(dev, "ath10k_snoc probe ok, bound inert awaiting WLFW QMI\n"); /* hang breadcrumb (CN) */
 	ath10k_dbg(ar, ATH10K_DBG_SNOC, "snoc probe\n");
 
 	return 0;

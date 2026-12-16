@@ -1037,7 +1037,8 @@ static int adc_tm5_probe(struct platform_device *pdev)
 	ret = devm_request_threaded_irq(dev, irq, NULL, adc_tm->data->isr,
 			IRQF_ONESHOT, adc_tm->data->irq_name, adc_tm);
 	if (!ret)
-		dev_info(dev, "registered %u channels\n", adc_tm->nchannels); /* hang breadcrumb (EG) */
+		dev_info(dev, "adc-tm registered\n");
+
 	return ret;
 }
 

@@ -1418,7 +1418,10 @@
 		pm6150_l4: ldo4 {
 			regulator-min-microvolt = <824000>;
 			regulator-max-microvolt = <920000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_HPM>;
 		};
 
 		pm6150_l11: ldo11 {
@@ -1432,7 +1435,10 @@
 		pm6150_l12: ldo12 {
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1800000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_HPM>;
 		};
 
 		pm6150_l17: ldo17 {
@@ -1444,7 +1450,10 @@
 		pm6150_l19: ldo19 {
 			regulator-min-microvolt = <2950000>;
 			regulator-max-microvolt = <2960000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_HPM>;
 		};
 
 		L10A: pm6150_l10: ldo10 {
@@ -1552,7 +1561,10 @@
 			 * single-value like other proven rails. */
 			regulator-min-microvolt = <1200000>;
 			regulator-max-microvolt = <1200000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_HPM>;
 		};
 
 		pm6150l_l6: ldo6 {
@@ -1653,10 +1665,11 @@
 	 * pending the 0x3a vs 0x74 bus scan) and grip i2c@17 set
 	 * (25/26: A96T356 grip SDA/SCL; lane_ssc proven - driver
 	 * side south groups fine, mask exclusion caused -517 loop).
-	 * Trailing duplicates keep the u16 count odd (119 is pinctrl-only
-	 * UFS_RESET, ngpios=119): an even
-	 * count makes the byte length a multiple of 4 and dtbs_check
-	 * then misreads this mask as a gpio-specifier phandle list.
+	 * Trailing duplicates keep the u16 count odd: an even count makes
+	 * the byte length a multiple of 4 and dtbs_check then misreads
+	 * this mask as a gpio-specifier phandle list. Pin 119 (UFS reset,
+	 * ngpios=120) is listed so the gpiod reset can reach the
+	 * dedicated UFS_RESET pad.
 	 */
 	/* gpio0-3 excluded: stock masks ESE-secure south pins; applying
 	 * qup01 pinmux there stalls (pstore 3ce15b78). Bootloader mux kept. */
@@ -1668,7 +1681,7 @@
 		 78 79 80 81 82 83 84 85 86 87 88 89
 		 90 91 92 93 94 95 96 97 98 99 100 101 102
 		 103 104 105 106 107 110 111 112 113 114 115 116
-		 117 118 118 118 118 118>;
+		 117 118 118 118 118 119>;
 
 	qup_uart0_default: qup-uart0-default-state {
 		tx-pins {
@@ -2215,21 +2228,6 @@
 		bias-disable;
 	};
 
-	/* Stock ufs_reset dedicated pad states (sdmmagpie-pinctrl.dtsi):
-	 * no function= (pad has no mux funcs), pull-down, HDRV3. */
-	ufs_dev_reset_assert: ufs-dev-reset-assert-state {
-		pins = "ufs_reset";
-		bias-pull-down;
-		drive-strength = <8>;
-		output-low;
-	};
-
-	ufs_dev_reset_deassert: ufs-dev-reset-deassert-state {
-		pins = "ufs_reset";
-		bias-pull-down;
-		drive-strength = <8>;
-		output-high;
-	};
 };
 
 &ufs_mem_hc {
@@ -2238,12 +2236,14 @@
 	/* Stock overlay values; silences ufshcd_populate_vreg warnings. */
 	vcc-max-microamp = <0x927c0>;
 	vccq2-max-microamp = <0x927c0>;
-	/* Stock dev-reset-assert/deassert pinctrl states (dedicated
-	 * ufs_reset pad, pull-down/HDRV3) drive RST_n; no gpio fallback
-	 * unless states missing (driver-side). */
-	pinctrl-names = "dev-reset-assert", "dev-reset-deassert";
-	pinctrl-0 = <&ufs_dev_reset_assert>;
-	pinctrl-1 = <&ufs_dev_reset_deassert>;
+	/* UFS ref-clock buffer rail (stock fragment@30). */
+	qcom,vddp-ref-clk-supply = <&pm6150l_l3>;
+	qcom,vddp-ref-clk-max-microamp = <100>;
+	/* Same mechanism as upstream sm7150-google-sunfish: RST_n is
+	 * TLMM pin 119 through gpiolib. The pad has no OE bit, so
+	 * pinctrl-msm writes the level straight to the pad's io
+	 * register (dedicated-pad path). */
+	reset-gpios = <&tlmm 119 GPIO_ACTIVE_LOW>;
 	status = "okay";
 };
 

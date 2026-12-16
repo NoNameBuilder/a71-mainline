@@ -13,7 +13,6 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/phy/phy.h>
-#include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 #include <linux/reset-controller.h>
 #include <linux/time.h>
@@ -503,16 +502,16 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 
 	mode = host_params->hs_rate == PA_HS_MODE_B ? PHY_MODE_UFS_HS_B : PHY_MODE_UFS_HS_A;
 
-	/* Reset UFS host controller and PHY before re-initialising. */
+	/* Reset UFS Host Controller and PHY */
 	ret = ufs_qcom_host_reset(hba);
 	if (ret)
 		return ret;
 
-	if (phy->power_count) {
+	if (phy->power_count)
 		phy_power_off(phy);
-		host->is_phy_pwr_on = false;
-	}
 
+
+	/* phy initialization - calibrate the phy */
 	ret = phy_init(phy);
 	if (ret) {
 		dev_err(hba->dev, "%s: phy init failed, ret = %d\n",
@@ -531,7 +530,6 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 			__func__, ret);
 		goto out_disable_phy;
 	}
-	host->is_phy_pwr_on = true;
 
 	ret = phy_calibrate(phy);
 	if (ret) {
@@ -544,10 +542,6 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 	return 0;
 
 out_disable_phy:
-	if (host->is_phy_pwr_on) {
-		phy_power_off(phy);
-		host->is_phy_pwr_on = false;
-	}
 	phy_exit(phy);
 
 	return ret;
@@ -722,24 +716,15 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 	return err;
 }
 
-static int ufs_qcom_device_reset_ctrl(struct ufs_hba *hba, bool asserted)
+static void ufs_qcom_device_reset_ctrl(struct ufs_hba *hba, bool asserted)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	struct pinctrl_state *state;
-	int ret;
 
-	state = asserted ? host->dev_reset_assert : host->dev_reset_deassert;
-	dev_info(hba->dev, "device_reset set=%d\n", asserted); /* hang breadcrumb (CX) */
-	if (state) {
-		ret = pinctrl_select_state(host->pctrl, state);
-		if (ret)
-			dev_err(hba->dev, "device_reset pinctrl failed: %d\n", ret);
-		return ret;
-	}
+	/* reset gpio is optional */
 	if (!host->device_reset)
-		return -EOPNOTSUPP;
+		return;
+
 	gpiod_set_value_cansleep(host->device_reset, asserted);
-	return 0;
 }
 
 static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
@@ -755,8 +740,7 @@ static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 
 
 	/* reset the connected UFS device during power down */
-	if (ufs_qcom_is_link_off(hba) &&
-	    (host->device_reset || host->dev_reset_assert)) {
+	if (ufs_qcom_is_link_off(hba) && host->device_reset) {
 		ufs_qcom_device_reset_ctrl(hba, true);
 		/*
 		 * After sending the SSU command, asserting the rst_n
@@ -1234,25 +1218,19 @@ static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 				ufs_qcom_dev_ref_clk_ctrl(host, false);
 			}
 
-			if (host->is_phy_pwr_on) {
-				err = phy_power_off(phy);
-				if (err) {
-					dev_err(hba->dev, "phy power off failed, ret=%d\n", err);
-					return err;
-				}
-				host->is_phy_pwr_on = false;
+			err = phy_power_off(phy);
+			if (err) {
+				dev_err(hba->dev, "phy power off failed, ret=%d\n", err);
+				return err;
 			}
 		}
 		break;
 	case POST_CHANGE:
 		if (on) {
-			if (!host->is_phy_pwr_on) {
-				err = phy_power_on(phy);
-				if (err) {
-					dev_err(hba->dev, "phy power on failed, ret = %d\n", err);
-					return err;
-				}
-				host->is_phy_pwr_on = true;
+			err = phy_power_on(phy);
+			if (err) {
+				dev_err(hba->dev, "phy power on failed, ret = %d\n", err);
+				return err;
 			}
 
 			/* enable the device ref clock for HS mode*/
@@ -1322,7 +1300,6 @@ static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
 	 * device. Ideally, a minimal interconnect vote would suffice for the
 	 * initialization, but a max vote would allow faster initialization.
 	 */
-	dev_info(dev, "icc_init: MAX vote next\n"); /* hang breadcrumb (EQ) */
 	ret = ufs_qcom_icc_set_bw(host, ufs_qcom_bw_table[MODE_MAX][0][0].mem_bw,
 				  ufs_qcom_bw_table[MODE_MAX][0][0].cfg_bw);
 	if (ret < 0)
@@ -1386,37 +1363,8 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	if (err)
 		goto out_variant_clear;
 
-	/* Stock: dedicated ufs_reset pinctrl states drive RST_n;
-	 * gpio fallback only when states missing (non-fatal, stock
-	 * ufshcd_parse_pinctrl_info shape). */
-	host->pctrl = devm_pinctrl_get(dev);
-	if (!IS_ERR(host->pctrl)) {
-		host->dev_reset_assert = pinctrl_lookup_state(host->pctrl,
-							       "dev-reset-assert");
-		host->dev_reset_deassert = pinctrl_lookup_state(host->pctrl,
-								 "dev-reset-deassert");
-		if (IS_ERR(host->dev_reset_assert)) {
-			dev_warn(dev, "UFS dev-reset-assert state missing (%ld)\n",
-				 PTR_ERR(host->dev_reset_assert));
-			host->dev_reset_assert = NULL;
-		}
-		if (IS_ERR(host->dev_reset_deassert)) {
-			dev_warn(dev, "UFS dev-reset-deassert state missing (%ld)\n",
-				 PTR_ERR(host->dev_reset_deassert));
-			host->dev_reset_deassert = NULL;
-		}
-		if (host->dev_reset_assert && host->dev_reset_deassert) {
-			dev_info(dev, "device_reset pinctrl states acquired\n");
-		}
-	} else {
-		dev_warn(dev, "no pinctrl for UFSHC: %ld\n",
-			 PTR_ERR(host->pctrl));
-		host->pctrl = NULL;
-	}
-	if (!host->dev_reset_assert)
-		host->device_reset = devm_gpiod_get_optional(dev, "reset",
-							     GPIOD_OUT_HIGH);
-	dev_info(dev, "device_reset gpio get done\n"); /* hang breadcrumb (CX) */
+	host->device_reset = devm_gpiod_get_optional(dev, "reset",
+						     GPIOD_OUT_HIGH);
 	if (IS_ERR(host->device_reset)) {
 		err = dev_err_probe(dev, PTR_ERR(host->device_reset),
 				    "Failed to acquire device reset gpio\n");
@@ -1448,18 +1396,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	if (err)
 		goto out_variant_clear;
 
-	/* Stock: phy_init in variant init, before setup_clocks
-	 * POST_CHANGE powers the PHY on (phy_power_on-before-phy_init
-	 * warn + calibrate against unsequenced PHY on device). */
-	err = phy_init(host->generic_phy);
-	if (err)
-		goto out_variant_clear;
-
-	err = ufs_qcom_setup_clocks(hba, true, POST_CHANGE);
-	if (err) {
-		phy_exit(host->generic_phy);
-		goto out_variant_clear;
-	}
+	ufs_qcom_setup_clocks(hba, true, POST_CHANGE);
 
 	ufs_qcom_get_default_testbus_cfg(host);
 	err = ufs_qcom_testbus_config(host);
@@ -1484,10 +1421,7 @@ static void ufs_qcom_exit(struct ufs_hba *hba)
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 
 	ufs_qcom_disable_lane_clks(host);
-	if (host->is_phy_pwr_on) {
-		phy_power_off(host->generic_phy);
-		host->is_phy_pwr_on = false;
-	}
+	phy_power_off(host->generic_phy);
 	phy_exit(host->generic_phy);
 }
 
@@ -2004,25 +1938,22 @@ static void ufs_qcom_dump_dbg_regs(struct ufs_hba *hba)
 static int ufs_qcom_device_reset(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	int err;
 
-	/* reset line is optional */
-	if (!host->device_reset && !host->dev_reset_assert)
+	/* reset gpio is optional */
+	if (!host->device_reset)
 		return -EOPNOTSUPP;
 
 	/*
 	 * The UFS device shall detect reset pulses of 1us, sleep for 10us to
 	 * be on the safe side.
 	 */
-	err = ufs_qcom_device_reset_ctrl(hba, true);
-	if (err)
-		return err;
+	ufs_qcom_device_reset_ctrl(hba, true);
 	usleep_range(10, 15);
 
-	err = ufs_qcom_device_reset_ctrl(hba, false);
+	ufs_qcom_device_reset_ctrl(hba, false);
 	usleep_range(10, 15);
 
-	return err;
+	return 0;
 }
 
 static void ufs_qcom_config_scaling_param(struct ufs_hba *hba,
@@ -2254,7 +2185,9 @@ static u32 ufs_qcom_freq_to_gear_speed(struct ufs_hba *hba, unsigned long freq)
 	case 300000000:
 		gear = UFS_HS_G4;
 		break;
+	case 240000000:
 	case 201500000:
+	case 200000000:
 		gear = UFS_HS_G3;
 		break;
 	case 150000000:
@@ -2262,6 +2195,7 @@ static u32 ufs_qcom_freq_to_gear_speed(struct ufs_hba *hba, unsigned long freq)
 		gear = UFS_HS_G2;
 		break;
 	case 75000000:
+	case 50000000:
 	case 37500000:
 		gear = UFS_HS_G1;
 		break;
@@ -2296,7 +2230,6 @@ static const struct ufs_hba_variant_ops ufs_hba_qcom_vops = {
 	.resume			= ufs_qcom_resume,
 	.dbg_register_dump	= ufs_qcom_dump_dbg_regs,
 	.device_reset		= ufs_qcom_device_reset,
-	.full_reset		= ufs_qcom_host_reset,
 	.config_scaling_param = ufs_qcom_config_scaling_param,
 	.mcq_config_resource	= ufs_qcom_mcq_config_resource,
 	.get_hba_mac		= ufs_qcom_get_hba_mac,
@@ -2317,7 +2250,6 @@ static int ufs_qcom_probe(struct platform_device *pdev)
 	int err;
 	struct device *dev = &pdev->dev;
 
-	dev_info(dev, "probe start\n"); /* hang breadcrumb */
 	/* Perform generic probe */
 	err = ufshcd_pltfrm_init(pdev, &ufs_hba_qcom_vops);
 	if (err)

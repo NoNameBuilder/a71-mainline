@@ -321,8 +321,21 @@ static int msm_config_reg(struct msm_pinctrl *pctrl,
 		*mask = 7;
 		break;
 	case PIN_CONFIG_LEVEL:
-	case PIN_CONFIG_INPUT_ENABLE:
 	case PIN_CONFIG_OUTPUT_ENABLE:
+		/* Dedicated pads (UFS_RESET) have no OE bit; the level is
+		 * driven unconditionally, so bit 0 of the io register is
+		 * the only control. */
+		if (g->oe_bit < 0) {
+			if (g->out_bit < 0)
+				return -ENOTSUPP;
+			*bit = g->out_bit;
+			*mask = 1;
+			break;
+		}
+		*bit = g->oe_bit;
+		*mask = 1;
+		break;
+	case PIN_CONFIG_INPUT_ENABLE:
 		if (g->oe_bit < 0)
 			return -ENOTSUPP;
 		*bit = g->oe_bit;
@@ -506,7 +519,9 @@ static int msm_config_group_set(struct pinctrl_dev *pctldev,
 			msm_writel_io(val, pctrl, g);
 			raw_spin_unlock_irqrestore(&pctrl->lock, flags);
 
-			/* enable output */
+			/* enable output (dedicated pad is always enabled) */
+			if (g->oe_bit < 0)
+				continue;
 			arg = 1;
 			break;
 		case PIN_CONFIG_INPUT_ENABLE:
@@ -538,6 +553,8 @@ static int msm_config_group_set(struct pinctrl_dev *pctldev,
 			arg = 0;
 			break;
 		case PIN_CONFIG_OUTPUT_ENABLE:
+			if (g->oe_bit < 0)
+				continue;
 			arg = !!arg;
 			break;
 		default:
@@ -591,8 +608,10 @@ static int msm_gpio_direction_input(struct gpio_chip *chip, unsigned offset)
 	    !gpiochip_line_is_valid(chip, offset))
 		return -EINVAL;
 	g = &pctrl->soc->groups[offset];
+	/* Dedicated pads (UFS_RESET) have no OE bit: output is always
+	 * driven, level lives in io bit 0. Nothing to switch off. */
 	if (g->oe_bit < 0)
-		return -EINVAL;
+		return g->out_bit >= 0 ? 0 : -EINVAL;
 
 	raw_spin_lock_irqsave(&pctrl->lock, flags);
 
@@ -617,7 +636,22 @@ static int msm_gpio_direction_output(struct gpio_chip *chip, unsigned offset, in
 	    !gpiochip_line_is_valid(chip, offset))
 		return -EINVAL;
 	g = &pctrl->soc->groups[offset];
-	if (g->oe_bit < 0 || g->out_bit < 0)
+	if (g->oe_bit < 0) {
+		/* Dedicated pads (UFS_RESET): no OE, write level only. */
+		if (g->out_bit < 0)
+			return -EINVAL;
+		raw_spin_lock_irqsave(&pctrl->lock, flags);
+		val = msm_readl_io(pctrl, g);
+		if (value)
+			val |= BIT(g->out_bit);
+		else
+			val &= ~BIT(g->out_bit);
+		msm_writel_io(val, pctrl, g);
+		set_bit(offset, pctrl->gpio_is_output);
+		raw_spin_unlock_irqrestore(&pctrl->lock, flags);
+		return 0;
+	}
+	if (g->out_bit < 0)
 		return -EINVAL;
 
 	raw_spin_lock_irqsave(&pctrl->lock, flags);

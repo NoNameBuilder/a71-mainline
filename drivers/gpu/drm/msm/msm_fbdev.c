@@ -116,7 +116,6 @@ int msm_fbdev_driver_fbdev_probe(struct drm_fb_helper *helper,
 	}
 
 	bo = msm_framebuffer_bo(fb, 0);
-	dev_info(dev->dev, "fbdev bo alloc done, pin begin\n"); /* hang breadcrumb (EK) */
 
 	/*
 	 * NOTE: if we can be guaranteed to be able to map buffer
@@ -124,7 +123,6 @@ int msm_fbdev_driver_fbdev_probe(struct drm_fb_helper *helper,
 	 * buffer now:
 	 */
 	ret = msm_gem_get_and_pin_iova(bo, priv->kms->vm, &paddr);
-	dev_info(dev->dev, "fbdev pin done ret=%d\n", ret); /* hang breadcrumb (EK) */
 	if (ret) {
 		DRM_DEV_ERROR(dev->dev, "failed to get buffer obj iova: %d\n", ret);
 		goto fail;

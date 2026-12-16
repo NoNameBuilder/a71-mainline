@@ -132,7 +132,6 @@ static int qcom_apcs_ipc_probe(struct platform_device *pdev)
 	}
 
 	platform_set_drvdata(pdev, apcs);
-	dev_info(&pdev->dev, "APCS IPC mailbox registered\n"); /* hang breadcrumb (EZ) */
 
 	return 0;
 }

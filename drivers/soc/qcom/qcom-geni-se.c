@@ -1480,7 +1480,6 @@ static int geni_se_probe(struct platform_device *pdev)
 
 	dev_set_drvdata(dev, wrapper);
 	dev_dbg(dev, "GENI SE Driver probed\n");
-	dev_info(dev, "wrapper ok, populating children\n"); /* hang breadcrumb (DC) */
 	return devm_of_platform_populate(dev);
 }
 

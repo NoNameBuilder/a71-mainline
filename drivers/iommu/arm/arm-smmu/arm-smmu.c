@@ -2133,7 +2133,6 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	}
 	smmu->dev = dev;
-	dev_info(smmu->dev, "probe begin\n"); /* hang breadcrumb (DD) */
 
 	if (dev->of_node)
 		err = arm_smmu_device_dt_probe(smmu, &global_irqs, &pmu_irqs);
@@ -2230,10 +2229,8 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 	/* Check for RMRs and install bypass SMRs if any */
 	arm_smmu_rmr_install_bypass_smr(smmu);
 
-	dev_info(smmu->dev, "reset begin\n"); /* hang breadcrumb (DD) */
 	arm_smmu_device_reset(smmu);
 	arm_smmu_test_smr_masks(smmu);
-	dev_info(smmu->dev, "reset done\n"); /* hang breadcrumb (DD) */
 
 	err = iommu_device_sysfs_add(&smmu->iommu, smmu->dev, NULL,
 				     "smmu.%pa", &smmu->ioaddr);

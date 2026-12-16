@@ -73,7 +73,7 @@ static void qcom_smmu_tlb_sync(struct arm_smmu_device *smmu, int page,
 	}
 
 	dev_err_ratelimited(smmu->dev,
-			    "TLB sync timed out -- SMMU may be deadlocked\n"); /* hang breadcrumb (DD) */
+			    "TLB sync timed out -- SMMU may be deadlocked\n");
 	qcom_smmu_tlb_sync_debug(smmu);
 }
 
@@ -394,8 +394,8 @@ static const struct of_device_id qcom_smmu_client_of_match[] __maybe_unused = {
 	{ .compatible = "qcom,sm6115-mdss" },
 	{ .compatible = "qcom,sm6350-mdss" },
 	{ .compatible = "qcom,sm6375-mdss" },
-	{ .compatible = "qcom,sm7150-mdss" }, /* hang breadcrumb (EE) */
-	{ .compatible = "qcom,sm7150-dpu" }, /* hang breadcrumb (EE): mdss iommus moved to mdp child, keep IDENTITY */
+	{ .compatible = "qcom,sm7150-mdss" },
+	{ .compatible = "qcom,sm7150-dpu" },
 	{ .compatible = "qcom,sm8150-mdss" },
 	{ .compatible = "qcom,sm8250-mdss" },
 	{ .compatible = "qcom,sm8450-mdss" },
@@ -421,107 +421,6 @@ static int qcom_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 	return 0;
 }
 
-/*
- * Diagnostic only (read-only): dump bootloader-leftover stream mappings
- * that overlap the MDSS SID range before cfg_probe/reset overwrite them.
- * LOS (qsmmuv500) arm_smmu_handoff_cbs() consumes GR0_SMR/GR0_S2CR TRANS
- * entries and skips init for qcom,skip-init apps_smmu; this dump captures
- * exactly that state plus the referenced CBs' ACTLR/TTBR0 so a pstore
- * log can prove or disprove a TRANS handoff. No register is written.
- */
-static bool qcom_smmua3_smr_matches_range(u32 id, u32 mask, u32 lo, u32 hi)
-{
-	u32 must = ~mask;
-	u32 cand;
-
-	/* SIDs in [lo,hi] are below 0x1000; fixed bits above that cannot match. */
-	if (id & must & ~0xfffu)
-		return false;
-	cand = (id & must & 0xfffu) | (lo & ~must & 0xfffu);
-	return cand >= lo && cand <= hi &&
-	       (cand & must & 0xfffu) == (id & must & 0xfffu);
-}
-
-static void qcom_smmu_dump_a3_handoff(struct arm_smmu_device *smmu)
-{
-	u32 scr0, raw_smr, raw_s2cr, id, mask, type, privcfg, cbndx;
-	u32 valid = 0, relevant = 0, trans = 0;
-	u32 i, cb;
-	bool match800, referenced, trans_ref;
-
-	if (!of_device_is_compatible(smmu->dev->of_node,
-				     "qcom,sm7150-smmu-500"))
-		return;
-
-	scr0 = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sCR0);
-	dev_info(smmu->dev, "A3 dump begin groups=%u cbs=%u sCR0=%08x\n",
-		 smmu->num_mapping_groups, smmu->num_context_banks, scr0); /* hang breadcrumb (A3) */
-
-	for (i = 0; i < smmu->num_mapping_groups; i++) {
-		raw_smr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_SMR(i));
-		if (!(raw_smr & ARM_SMMU_SMR_VALID))
-			continue;
-		valid++;
-		id = FIELD_GET(ARM_SMMU_SMR_ID, raw_smr & ~ARM_SMMU_SMR_VALID);
-		mask = FIELD_GET(ARM_SMMU_SMR_MASK, raw_smr & ~ARM_SMMU_SMR_VALID);
-		match800 = ((0x800u & ~mask) == (id & ~mask));
-		if (!match800 && !qcom_smmua3_smr_matches_range(id, mask, 0x800, 0xfff))
-			continue;
-		relevant++;
-		raw_s2cr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(i));
-		type = FIELD_GET(ARM_SMMU_S2CR_TYPE, raw_s2cr);
-		privcfg = FIELD_GET(ARM_SMMU_S2CR_PRIVCFG, raw_s2cr);
-		cbndx = FIELD_GET(ARM_SMMU_S2CR_CBNDX, raw_s2cr);
-		if (type == S2CR_TYPE_TRANS)
-			trans++;
-		dev_info(smmu->dev,
-			 "A3 SMR[%u] smr=%08x id=%03x mask=%03x match800=%u s2cr=%08x type=%u privcfg=%u cbndx=%u exidvalid=%u\n",
-			 i, raw_smr, id, mask, match800, raw_s2cr, type,
-			 privcfg, cbndx,
-			 !!(raw_s2cr & ARM_SMMU_S2CR_EXIDVALID)); /* hang breadcrumb (A3) */
-	}
-
-	/* Second read-only pass: CBs referenced by a relevant SMR above. */
-	for (cb = 0; cb < smmu->num_context_banks; cb++) {
-		referenced = false;
-		trans_ref = false;
-		for (i = 0; i < smmu->num_mapping_groups; i++) {
-			raw_smr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_SMR(i));
-			if (!(raw_smr & ARM_SMMU_SMR_VALID))
-				continue;
-			id = FIELD_GET(ARM_SMMU_SMR_ID,
-				       raw_smr & ~ARM_SMMU_SMR_VALID);
-			mask = FIELD_GET(ARM_SMMU_SMR_MASK,
-					 raw_smr & ~ARM_SMMU_SMR_VALID);
-			match800 = ((0x800u & ~mask) == (id & ~mask));
-			if (!match800 &&
-			    !qcom_smmua3_smr_matches_range(id, mask, 0x800, 0xfff))
-				continue;
-			raw_s2cr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(i));
-			if (FIELD_GET(ARM_SMMU_S2CR_CBNDX, raw_s2cr) != cb)
-				continue;
-			referenced = true;
-			if (FIELD_GET(ARM_SMMU_S2CR_TYPE, raw_s2cr) ==
-			    S2CR_TYPE_TRANS)
-				trans_ref = true;
-		}
-		if (!referenced)
-			continue;
-		dev_info(smmu->dev,
-			 "A3 CB[%u] trans_ref=%u actlr=%08x sctlr=%08x ttbr0=%016llx cbar=%08x fsr=%08x\n",
-			 cb, trans_ref,
-			 arm_smmu_cb_read(smmu, cb, ARM_SMMU_CB_ACTLR),
-			 arm_smmu_cb_read(smmu, cb, ARM_SMMU_CB_SCTLR),
-			 (unsigned long long)arm_smmu_cb_readq(smmu, cb,
-							       ARM_SMMU_CB_TTBR0),
-			 arm_smmu_gr1_read(smmu, ARM_SMMU_GR1_CBAR(cb)),
-			 arm_smmu_cb_read(smmu, cb, ARM_SMMU_CB_FSR)); /* hang breadcrumb (A3) */
-	}
-
-	dev_info(smmu->dev, "A3 dump end valid=%u relevant=%u trans_relevant=%u\n",
-		 valid, relevant, trans); /* hang breadcrumb (A3) */
-}
-
 static int qcom_smmu_cfg_probe(struct arm_smmu_device *smmu)
 {
 	struct qcom_smmu *qsmmu = to_qcom_smmu(smmu);
@@ -529,9 +428,6 @@ static int qcom_smmu_cfg_probe(struct arm_smmu_device *smmu)
 	u32 reg;
 	u32 smr;
 	int i;
-
-	/* Must precede the last-S2CR bypass-quirk write below. Read-only. */
-	qcom_smmu_dump_a3_handoff(smmu);
 
 	/*
 	 * MSM8998 LPASS SMMU reports 13 context banks, but accessing

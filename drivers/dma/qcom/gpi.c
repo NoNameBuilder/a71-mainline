@@ -680,9 +680,6 @@ static int gpi_send_cmd(struct gpii *gpii, struct gchan *gchan,
 	if (IS_CHAN_CMD(gpi_cmd))
 		chid = gchan->chid;
 
-	dev_info(gpii->gpi_dev->dev,
-		"sending cmd: %s:%u\n", TO_GPI_CMD_STR(gpi_cmd), chid); /* hang breadcrumb (DL) */
-
 	/* send opcode and wait for completion */
 	reinit_completion(&gpii->cmd_completion);
 	gpii->gpi_cmd = gpi_cmd;
@@ -1941,8 +1938,6 @@ static int gpi_ch_init(struct gchan *gchan)
 	write_lock_irq(&gpii->pm_lock);
 	gpii->pm_state = PREPARE_HARDWARE;
 	write_unlock_irq(&gpii->pm_lock);
-	dev_info(gpii->gpi_dev->dev, "gpi_ch_init: config_interrupts gpii=%u seid=%u\n",
-		 gpii->gpii_id, gpii->gchan[0].seid); /* hang breadcrumb (DL) */
 	ret = gpi_config_interrupts(gpii, DEFAULT_IRQ_SETTINGS, 0);
 	if (ret) {
 		dev_err(gpii->gpi_dev->dev, "error config. interrupts, ret:%d\n", ret);

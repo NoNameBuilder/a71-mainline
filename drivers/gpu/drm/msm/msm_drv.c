@@ -151,7 +151,6 @@ static int msm_drm_init(struct device *dev, const struct drm_driver *drv,
 
 	dma_set_max_seg_size(dev, UINT_MAX);
 
-	dev_info(dev, "component bind start\n"); /* hang breadcrumb (CA) */
 	/* Bind all our sub-components: */
 	if (gpu_ops)
 		ret = gpu_ops->bind(dev, dev, NULL);
@@ -159,7 +158,6 @@ static int msm_drm_init(struct device *dev, const struct drm_driver *drv,
 		ret = component_bind_all(dev, ddev);
 	if (ret)
 		goto err_put_dev;
-	dev_info(dev, "component bind done\n"); /* hang breadcrumb (CA) */
 
 	ret = msm_gem_shrinker_init(ddev);
 	if (ret)

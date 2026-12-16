@@ -371,7 +371,6 @@ int qcom_cc_really_probe(struct device *dev,
 	if (ret)
 		goto put_rpm;
 
-	dev_info(dev, "pre-register\n"); /* hang breadcrumb (DJ) */
 
 	if (desc->gdscs && desc->num_gdscs) {
 		scd = devm_kzalloc(dev, sizeof(*scd), GFP_KERNEL);
@@ -386,7 +385,6 @@ int qcom_cc_really_probe(struct device *dev,
 		ret = gdsc_register(scd, &reset->rcdev, regmap);
 		if (ret)
 			goto put_rpm;
-		dev_info(dev, "gdsc register done\n"); /* hang breadcrumb (ER) */
 		ret = devm_add_action_or_reset(dev, qcom_cc_gdsc_unregister,
 					       scd);
 		if (ret)
@@ -408,7 +406,6 @@ int qcom_cc_really_probe(struct device *dev,
 
 	qcom_cc_drop_protected(dev, cc);
 
-	dev_info(dev, "clk register begin\n"); /* hang breadcrumb (CZ) */
 	for (i = 0; i < num_clk_hws; i++) {
 		ret = devm_clk_hw_register(dev, clk_hws[i]);
 		if (ret)
@@ -424,7 +421,6 @@ int qcom_cc_really_probe(struct device *dev,
 			goto put_rpm;
 	}
 
-	dev_info(dev, "clk register done\n"); /* hang breadcrumb (CZ) */
 	ret = devm_of_clk_add_hw_provider(dev, qcom_cc_clk_hw_get, cc);
 	if (ret)
 		goto put_rpm;

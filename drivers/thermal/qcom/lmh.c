@@ -153,7 +153,6 @@ static int lmh_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
-	dev_info(dev, "lmh: dcvsh avail check\n"); /* hang breadcrumb (DA) */
 	if (!qcom_scm_lmh_dcvsh_available())
 		return -EINVAL;
 
@@ -189,7 +188,6 @@ static int lmh_probe(struct platform_device *pdev)
 		}
 	}
 
-	dev_info(dev, "lmh: set thermal thresholds\n"); /* hang breadcrumb (DA) */
 	/* Set default thermal trips */
 	ret = qcom_scm_lmh_dcvsh(LMH_SUB_FN_THERMAL, LMH_TH_ARM_THRESHOLD, temp_arm,
 				 LMH_NODE_DCVS, node_id, 0);

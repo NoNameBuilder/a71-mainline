@@ -269,7 +269,6 @@ static void qcom_ice_hwkm_init(struct qcom_ice *ice)
 
 int qcom_ice_enable(struct qcom_ice *ice)
 {
-	dev_dbg(ice->dev, "ice: enable start\n"); /* hang breadcrumb (DO) */
 	qcom_ice_low_power_mode_enable(ice);
 	qcom_ice_optimization_enable(ice);
 	qcom_ice_hwkm_init(ice);
@@ -534,12 +533,10 @@ static struct qcom_ice *qcom_ice_create(struct device *dev,
 	if (!qcom_scm_is_available())
 		return ERR_PTR(-EPROBE_DEFER);
 
-	dev_info(dev, "ice: scm avail check\n"); /* hang breadcrumb (DA) */
 	if (!qcom_scm_ice_available()) {
 		dev_warn(dev, "ICE SCM interface not found\n");
 		return NULL;
 	}
-	dev_info(dev, "ice: scm avail ok\n"); /* hang breadcrumb (DO) */
 
 	engine = devm_kzalloc(dev, sizeof(*engine), GFP_KERNEL);
 	if (!engine)
@@ -576,7 +573,6 @@ static struct qcom_ice *qcom_ice_create(struct device *dev,
 	engine->iface_clk = devm_clk_get_optional_enabled(dev, "iface");
 	if (IS_ERR(engine->iface_clk))
 		return ERR_CAST(engine->iface_clk);
-	dev_info(dev, "ice: clks ok, version+fuse readl\n"); /* hang breadcrumb (DO) */
 
 	if (!qcom_ice_check_supported(engine))
 		return ERR_PTR(-EOPNOTSUPP);

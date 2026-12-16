@@ -184,7 +184,6 @@ int q6dsp_clock_dev_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	dev_info(dev, "registered %zu q6dsp clocks\n", desc->num_clks); /* hang breadcrumb (EF) */
 
 	return 0;
 }

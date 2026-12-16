@@ -698,17 +698,14 @@ static __maybe_unused int venus_runtime_resume(struct device *dev)
 	const struct venus_pm_ops *pm_ops = core->pm_ops;
 	int ret;
 
-	dev_info(dev, "venus resume: icc video vote\n"); /* hang breadcrumb (CL) */
 	ret = icc_set_bw(core->video_path, kbps_to_icc(20000), 0);
 	if (ret)
 		return ret;
 
-	dev_info(dev, "venus resume: icc cpu-cfg vote\n"); /* hang breadcrumb (CL) */
 	ret = icc_set_bw(core->cpucfg_path, kbps_to_icc(1000), 0);
 	if (ret)
 		return ret;
 
-	dev_info(dev, "venus resume: icc done, core_power on\n"); /* hang breadcrumb (CL) */
 	if (pm_ops->core_power) {
 		ret = pm_ops->core_power(core, POWER_ON);
 		if (ret)

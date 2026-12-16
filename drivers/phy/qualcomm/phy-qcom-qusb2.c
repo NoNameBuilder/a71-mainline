@@ -856,13 +856,11 @@ static int qusb2_phy_init(struct phy *phy)
 	int ret;
 
 	dev_vdbg(&phy->dev, "%s(): Initializing QUSB2 phy\n", __func__);
-	dev_info(&phy->dev, "qusb2_phy_init start\n"); /* hang breadcrumb (CQ) */
 
 	/* turn on regulator supplies */
 	ret = regulator_bulk_enable(ARRAY_SIZE(qphy->vregs), qphy->vregs);
 	if (ret)
 		return ret;
-	dev_info(&phy->dev, "qusb2 regulators OK\n"); /* hang breadcrumb (EP) */
 
 	ret = clk_prepare_enable(qphy->iface_clk);
 	if (ret) {
@@ -892,7 +890,6 @@ static int qusb2_phy_init(struct phy *phy)
 		dev_err(&phy->dev, "failed to de-assert phy_reset, %d\n", ret);
 		goto disable_ahb_clk;
 	}
-	dev_info(&phy->dev, "qusb2 clk+reset OK\n"); /* hang breadcrumb (EP) */
 
 	/* Disable the PHY */
 	qusb2_setbits(qphy->base, cfg->regs[QUSB2PHY_PORT_POWERDOWN],
@@ -911,7 +908,6 @@ static int qusb2_phy_init(struct phy *phy)
 
 	/* Set efuse value for tuning the PHY */
 	qusb2_phy_set_tune2_param(qphy);
-	dev_info(&phy->dev, "qusb2 cfg+overrides+efuse OK\n"); /* hang breadcrumb (EP) */
 
 	/* Enable the PHY */
 	qusb2_clrbits(qphy->base, cfg->regs[QUSB2PHY_PORT_POWERDOWN],
@@ -976,7 +972,6 @@ static int qusb2_phy_init(struct phy *phy)
 	/* Required to get phy pll lock successfully */
 	usleep_range(100, 110);
 
-	dev_info(&phy->dev, "qusb2 pll check\n"); /* hang breadcrumb (EP) */
 	val = readb(qphy->base + cfg->regs[QUSB2PHY_PLL_STATUS]);
 	if (!(val & cfg->mask_core_ready)) {
 		dev_err(&phy->dev,
@@ -985,7 +980,6 @@ static int qusb2_phy_init(struct phy *phy)
 		goto disable_ref_clk;
 	}
 	qphy->phy_initialized = true;
-	dev_info(&phy->dev, "qusb2 init OK\n"); /* hang breadcrumb (EP) */
 
 	return 0;
 
@@ -1110,7 +1104,6 @@ static int qusb2_phy_probe(struct platform_device *pdev)
 	qphy = devm_kzalloc(dev, sizeof(*qphy), GFP_KERNEL);
 	if (!qphy)
 		return -ENOMEM;
-	dev_info(dev, "qusb2 probe start\n"); /* hang breadcrumb (EP) */
 	or = &qphy->overrides;
 
 	qphy->base = devm_platform_ioremap_resource(pdev, 0);
@@ -1241,8 +1234,6 @@ static int qusb2_phy_probe(struct platform_device *pdev)
 	phy_set_drvdata(generic_phy, qphy);
 
 	phy_provider = devm_of_phy_provider_register(dev, of_phy_simple_xlate);
-	if (!IS_ERR(phy_provider))
-		dev_info(dev, "qusb2 probe done\n"); /* hang breadcrumb (EP) */
 
 	return PTR_ERR_OR_ZERO(phy_provider);
 }
