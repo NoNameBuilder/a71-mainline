@@ -30,6 +30,8 @@
 #define AFE_PORT_CMD_DEVICE_STOP	0x000100E6
 #define AFE_PORT_CMD_SET_PARAM_V2	0x000100EF
 #define AFE_SVC_CMD_SET_PARAM		0x000100f3
+#define AFE_PORT_CMD_SET_PARAM_V3	0x000100FA
+#define AFE_SVC_CMD_SET_PARAM_V2	0x000100FC
 #define AFE_PARAM_ID_HDMI_CONFIG	0x00010210
 #define AFE_MODULE_AUDIO_DEV_INTERFACE	0x0001020C
 #define AFE_MODULE_TDM			0x0001028A
@@ -372,6 +374,7 @@ struct q6afe {
 	struct aprv2_ibasic_rsp_result_t result;
 	uint32_t vote_result;
 	bool txn_active;
+	bool iid_supported;
 	u32 expected_token;
 	wait_queue_head_t wait;
 	struct list_head port_list;
@@ -409,6 +412,30 @@ struct afe_port_cmd_set_param_v2 {
 	u32 payload_address_lsw;
 	u32 payload_address_msw;
 	u32 mem_map_handle;
+} __packed;
+
+struct afe_port_param_data_v3 {
+	u32 module_id;
+	u16 instance_id;
+	u16 reserved;
+	u32 param_id;
+	u32 param_size;
+} __packed;
+
+struct afe_svc_cmd_set_param_v2 {
+	u32 payload_address_lsw;
+	u32 payload_address_msw;
+	u32 mem_map_handle;
+	u32 payload_size;
+} __packed;
+
+struct afe_port_cmd_set_param_v3 {
+	u16 port_id;
+	u16 reserved;
+	u32 payload_address_lsw;
+	u32 payload_address_msw;
+	u32 mem_map_handle;
+	u32 payload_size;
 } __packed;
 
 struct afe_param_id_hdmi_multi_chan_audio_cfg {
@@ -977,9 +1004,11 @@ static int q6afe_callback(struct apr_device *adev, struct apr_resp_pkt *data)
 		}
 		switch (res->opcode) {
 		case AFE_PORT_CMD_SET_PARAM_V2:
+		case AFE_PORT_CMD_SET_PARAM_V3:
 		case AFE_PORT_CMD_DEVICE_STOP:
 		case AFE_PORT_CMD_DEVICE_START:
 		case AFE_SVC_CMD_SET_PARAM:
+		case AFE_SVC_CMD_SET_PARAM_V2:
 			port = q6afe_find_port(afe, hdr->token);
 			if (port) {
 				if (!port->txn_active) {
@@ -1020,6 +1049,9 @@ static int q6afe_callback(struct apr_device *adev, struct apr_resp_pkt *data)
 				afe->result.status = res->status;
 				wake_up(&afe->wait);
 			}
+			break;
+		case AFE_CMD_REMOTE_LPASS_CORE_HW_DEVOTE_REQUEST:
+			/* Fire-and-forget unvote; ignore its basic response. */
 			break;
 		default:
 			dev_err(afe->dev, "Unknown cmd 0x%x\n",	res->opcode);
@@ -1151,41 +1183,82 @@ static int q6afe_set_param(struct q6afe *afe, struct q6afe_port *port,
 			   void *data, int param_id, int module_id, int psize,
 			   int token)
 {
-	struct afe_svc_cmd_set_param *param;
-	struct afe_port_param_data_v2 *pdata;
 	struct apr_pkt *pkt;
-	int ret, pkt_size;
 	void *p, *pl;
+	int ret, pkt_size, hdr_size;
+	u32 opcode;
 
-	pkt_size = APR_HDR_SIZE + sizeof(*param) + sizeof(*pdata) + psize;
-	p = kzalloc(pkt_size, GFP_KERNEL);
-	if (!p)
-		return -ENOMEM;
+	if (afe->iid_supported) {
+		struct afe_svc_cmd_set_param_v2 *param;
+		struct afe_port_param_data_v3 *pdata;
 
-	pkt = p;
-	param = p + APR_HDR_SIZE;
-	pdata = p + APR_HDR_SIZE + sizeof(*param);
-	pl = p + APR_HDR_SIZE + sizeof(*param) + sizeof(*pdata);
-	memcpy(pl, data, psize);
+		hdr_size = sizeof(*param) + sizeof(*pdata);
+		pkt_size = APR_HDR_SIZE + hdr_size + psize;
+		p = kzalloc(pkt_size, GFP_KERNEL);
+		if (!p)
+			return -ENOMEM;
 
-	pkt->hdr.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,
-					   APR_HDR_LEN(APR_HDR_SIZE),
-					   APR_PKT_VER);
-	pkt->hdr.pkt_size = pkt_size;
-	pkt->hdr.src_port = 0;
-	pkt->hdr.dest_port = 0;
-	pkt->hdr.token = token;
-	pkt->hdr.opcode = AFE_SVC_CMD_SET_PARAM;
+		pkt = p;
+		param = p + APR_HDR_SIZE;
+		pdata = p + APR_HDR_SIZE + sizeof(*param);
+		pl = p + APR_HDR_SIZE + hdr_size;
+		memcpy(pl, data, psize);
 
-	param->payload_size = sizeof(*pdata) + psize;
-	param->payload_address_lsw = 0x00;
-	param->payload_address_msw = 0x00;
-	param->mem_map_handle = 0x00;
-	pdata->module_id = module_id;
-	pdata->param_id = param_id;
-	pdata->param_size = psize;
+		pkt->hdr.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,
+						   APR_HDR_LEN(APR_HDR_SIZE),
+						   APR_PKT_VER);
+		pkt->hdr.pkt_size = pkt_size;
+		pkt->hdr.src_port = 0;
+		pkt->hdr.dest_port = 0;
+		pkt->hdr.token = token;
+		pkt->hdr.opcode = AFE_SVC_CMD_SET_PARAM_V2;
 
-	ret = afe_apr_send_pkt(afe, pkt, port, AFE_SVC_CMD_SET_PARAM);
+		param->payload_address_lsw = 0x00;
+		param->payload_address_msw = 0x00;
+		param->mem_map_handle = 0x00;
+		param->payload_size = sizeof(*pdata) + psize;
+		pdata->module_id = module_id;
+		pdata->instance_id = 0;
+		pdata->reserved = 0;
+		pdata->param_id = param_id;
+		pdata->param_size = psize;
+		opcode = AFE_SVC_CMD_SET_PARAM_V2;
+	} else {
+		struct afe_svc_cmd_set_param *param;
+		struct afe_port_param_data_v2 *pdata;
+
+		hdr_size = sizeof(*param) + sizeof(*pdata);
+		pkt_size = APR_HDR_SIZE + hdr_size + psize;
+		p = kzalloc(pkt_size, GFP_KERNEL);
+		if (!p)
+			return -ENOMEM;
+
+		pkt = p;
+		param = p + APR_HDR_SIZE;
+		pdata = p + APR_HDR_SIZE + sizeof(*param);
+		pl = p + APR_HDR_SIZE + hdr_size;
+		memcpy(pl, data, psize);
+
+		pkt->hdr.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,
+						   APR_HDR_LEN(APR_HDR_SIZE),
+						   APR_PKT_VER);
+		pkt->hdr.pkt_size = pkt_size;
+		pkt->hdr.src_port = 0;
+		pkt->hdr.dest_port = 0;
+		pkt->hdr.token = token;
+		pkt->hdr.opcode = AFE_SVC_CMD_SET_PARAM;
+
+		param->payload_size = sizeof(*pdata) + psize;
+		param->payload_address_lsw = 0x00;
+		param->payload_address_msw = 0x00;
+		param->mem_map_handle = 0x00;
+		pdata->module_id = module_id;
+		pdata->param_id = param_id;
+		pdata->param_size = psize;
+		opcode = AFE_SVC_CMD_SET_PARAM;
+	}
+
+	ret = afe_apr_send_pkt(afe, pkt, port, opcode);
 	if (ret)
 		dev_err(afe->dev, "AFE set params failed %d\n", ret);
 
@@ -1203,44 +1276,87 @@ static int q6afe_port_set_param(struct q6afe_port *port, void *data,
 static int q6afe_port_set_param_v2(struct q6afe_port *port, void *data,
 				   int param_id, int module_id, int psize)
 {
-	struct afe_port_cmd_set_param_v2 *param;
-	struct afe_port_param_data_v2 *pdata;
 	struct q6afe *afe = port->afe;
 	struct apr_pkt *pkt;
 	u16 port_id = port->id;
-	int ret, pkt_size;
 	void *p, *pl;
+	int ret, pkt_size, hdr_size;
+	u32 opcode;
 
-	pkt_size = APR_HDR_SIZE + sizeof(*param) + sizeof(*pdata) + psize;
-	p = kzalloc(pkt_size, GFP_KERNEL);
-	if (!p)
-		return -ENOMEM;
+	if (afe->iid_supported) {
+		struct afe_port_cmd_set_param_v3 *param;
+		struct afe_port_param_data_v3 *pdata;
 
-	pkt = p;
-	param = p + APR_HDR_SIZE;
-	pdata = p + APR_HDR_SIZE + sizeof(*param);
-	pl = p + APR_HDR_SIZE + sizeof(*param) + sizeof(*pdata);
-	memcpy(pl, data, psize);
+		hdr_size = sizeof(*param) + sizeof(*pdata);
+		pkt_size = APR_HDR_SIZE + hdr_size + psize;
+		p = kzalloc(pkt_size, GFP_KERNEL);
+		if (!p)
+			return -ENOMEM;
 
-	pkt->hdr.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,
-					   APR_HDR_LEN(APR_HDR_SIZE),
-					   APR_PKT_VER);
-	pkt->hdr.pkt_size = pkt_size;
-	pkt->hdr.src_port = 0;
-	pkt->hdr.dest_port = 0;
-	pkt->hdr.token = port->token;
-	pkt->hdr.opcode = AFE_PORT_CMD_SET_PARAM_V2;
+		pkt = p;
+		param = p + APR_HDR_SIZE;
+		pdata = p + APR_HDR_SIZE + sizeof(*param);
+		pl = p + APR_HDR_SIZE + hdr_size;
+		memcpy(pl, data, psize);
 
-	param->port_id = port_id;
-	param->payload_size = sizeof(*pdata) + psize;
-	param->payload_address_lsw = 0x00;
-	param->payload_address_msw = 0x00;
-	param->mem_map_handle = 0x00;
-	pdata->module_id = module_id;
-	pdata->param_id = param_id;
-	pdata->param_size = psize;
+		pkt->hdr.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,
+						   APR_HDR_LEN(APR_HDR_SIZE),
+						   APR_PKT_VER);
+		pkt->hdr.pkt_size = pkt_size;
+		pkt->hdr.src_port = 0;
+		pkt->hdr.dest_port = 0;
+		pkt->hdr.token = port->token;
+		pkt->hdr.opcode = AFE_PORT_CMD_SET_PARAM_V3;
 
-	ret = afe_apr_send_pkt(afe, pkt, port, AFE_PORT_CMD_SET_PARAM_V2);
+		param->port_id = port_id;
+		param->reserved = 0;
+		param->payload_address_lsw = 0x00;
+		param->payload_address_msw = 0x00;
+		param->mem_map_handle = 0x00;
+		param->payload_size = sizeof(*pdata) + psize;
+		pdata->module_id = module_id;
+		pdata->instance_id = 0;
+		pdata->reserved = 0;
+		pdata->param_id = param_id;
+		pdata->param_size = psize;
+		opcode = AFE_PORT_CMD_SET_PARAM_V3;
+	} else {
+		struct afe_port_cmd_set_param_v2 *param;
+		struct afe_port_param_data_v2 *pdata;
+
+		hdr_size = sizeof(*param) + sizeof(*pdata);
+		pkt_size = APR_HDR_SIZE + hdr_size + psize;
+		p = kzalloc(pkt_size, GFP_KERNEL);
+		if (!p)
+			return -ENOMEM;
+
+		pkt = p;
+		param = p + APR_HDR_SIZE;
+		pdata = p + APR_HDR_SIZE + sizeof(*param);
+		pl = p + APR_HDR_SIZE + hdr_size;
+		memcpy(pl, data, psize);
+
+		pkt->hdr.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,
+						   APR_HDR_LEN(APR_HDR_SIZE),
+						   APR_PKT_VER);
+		pkt->hdr.pkt_size = pkt_size;
+		pkt->hdr.src_port = 0;
+		pkt->hdr.dest_port = 0;
+		pkt->hdr.token = port->token;
+		pkt->hdr.opcode = AFE_PORT_CMD_SET_PARAM_V2;
+
+		param->port_id = port_id;
+		param->payload_size = sizeof(*pdata) + psize;
+		param->payload_address_lsw = 0x00;
+		param->payload_address_msw = 0x00;
+		param->mem_map_handle = 0x00;
+		pdata->module_id = module_id;
+		pdata->param_id = param_id;
+		pdata->param_size = psize;
+		opcode = AFE_PORT_CMD_SET_PARAM_V2;
+	}
+
+	ret = afe_apr_send_pkt(afe, pkt, port, opcode);
 	if (ret)
 		dev_err(afe->dev, "AFE enable for port 0x%x failed %d\n",
 		       port_id, ret);
@@ -2013,6 +2129,8 @@ static int q6afe_probe(struct apr_device *adev)
 		return -ENOMEM;
 
 	q6core_get_svc_api_info(adev->svc_id, &afe->ainfo);
+	afe->iid_supported = of_property_read_bool(dev->of_node,
+						   "qcom,instance-id-support");
 	afe->apr = adev;
 	sema_init(&afe->lock, 1);
 	init_waitqueue_head(&afe->wait);

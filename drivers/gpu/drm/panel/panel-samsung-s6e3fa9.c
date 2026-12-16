@@ -121,9 +121,10 @@ static int s6e3fa9_panel_on(struct mipi_dsi_device *dsi, bool is_uk01)
 		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
 	}
 
-	/* FFC and display-on (0x29) are sent from .enable, after the
-	 * brightness packet, matching downstream ss_panel_on_post
-	 * order (brightness -> FFC -> deferred display-on).
+	/* Self-mask image/on, brightness, FFC and display-on (0x29) are
+	 * sent from .enable in downstream order: panel_on_post self-mask
+	 * image -> self_mask_on (0x7a) -> brightness gamma -> FFC ->
+	 * deferred display-on after the first post-commit frame update.
 	 */
 
 	return dsi_ctx.accum_err;
@@ -1252,10 +1253,29 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 	if (ctx->aod)
 		ctx->aod_exit_pending = true;
 
-	/* Stock order: brightness packet, then FFC, then display-on.
-	 * drm_panel_enable replays the backlight update afterwards;
-	 * the duplicate packet is idempotent.
+	/* Stock panel_on_post order (S6E3FA9 UM06): self-mask image and
+	 * self-mask on (0x7a) first, then brightness gamma, then FFC,
+	 * then deferred display-on (0x29) on the first frame update.
+	 * drm_panel_enable replays the backlight update afterwards; the
+	 * duplicate packet is idempotent. UK01 has no self-mask state.
 	 */
+	if (!ctx->is_uk01) {
+		struct mipi_dsi_multi_context mask_ctx = { .dsi = ctx->dsi };
+
+		s6e3fa9_self_mask_img_write_multi(&mask_ctx);
+		if (mask_ctx.accum_err) {
+			dev_warn(&ctx->dsi->dev,
+				 "self-mask img failed: %d (mask left off)\n",
+				 mask_ctx.accum_err);
+		} else {
+			s6e3fa9_self_mask_on_multi(&mask_ctx);
+			if (mask_ctx.accum_err)
+				dev_warn(&ctx->dsi->dev,
+					 "self-mask on failed: %d (continuing)\n",
+					 mask_ctx.accum_err);
+		}
+	}
+
 	if (ctx->panel.backlight) {
 		int attempt;
 
@@ -1342,31 +1362,6 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 	if (ret < 0) {
 		dev_err(&ctx->dsi->dev, "display-on failed: %d\n", ret);
 		return ret;
-	}
-
-	/* Stock panel_on_post order: display-on first, self-mask image and
-	 * 0x7a after it.  Sending the 5296-byte image before 0x29 races the
-	 * panel's own start-up scan; a partially landed image leaves the
-	 * mask window black over the top and bottom rows, and whether it
-	 * lands is boot-random.  Enable the mask only after every image
-	 * chunk was ACKed: a partial image must stay masked off instead of
-	 * showing black bands.  UK01 never takes either command.
-	 */
-	if (!ctx->is_uk01) {
-		struct mipi_dsi_multi_context mask_ctx = { .dsi = ctx->dsi };
-
-		s6e3fa9_self_mask_img_write_multi(&mask_ctx);
-		if (mask_ctx.accum_err) {
-			dev_warn(&ctx->dsi->dev,
-				 "self-mask img failed: %d (mask left off)\n",
-				 mask_ctx.accum_err);
-		} else {
-			s6e3fa9_self_mask_on_multi(&mask_ctx);
-			if (mask_ctx.accum_err)
-				dev_warn(&ctx->dsi->dev,
-					 "self-mask on failed: %d (continuing)\n",
-					 mask_ctx.accum_err);
-		}
 	}
 
 	/* Brightness preserved in props across unprepare (LOS

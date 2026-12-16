@@ -511,6 +511,8 @@ static int rpmh_regulator_init_vreg(struct rpmh_vreg *vreg, struct device *dev,
 			if (lo < target && hi <= linear_range_get_max_value(r)) {
 				init_data->constraints.min_uV = lo;
 				init_data->constraints.max_uV = hi;
+				init_data->constraints.valid_ops_mask |=
+					REGULATOR_CHANGE_VOLTAGE;
 			}
 			break;
 		}

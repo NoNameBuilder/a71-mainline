@@ -141,18 +141,26 @@
 		soc {
 			polling-delay = <1000>;
 			thermal-sensors = <&pm6150_bcl_soc>;
+
+			trips {
+				pm6150_bcl_soc_trip: soc-trip {
+					temperature = <10>;
+					hysteresis = <0>;
+					type = "passive";
+				};
+			};
 		};
 	};
 };
 
 &spmi_bus {
-	pm6150_lsid0: pmic@0 {
+	pm6150_lsid0: qcom,pm6150@0 {
 		compatible = "qcom,pm6150", "qcom,spmi-pmic";
 		reg = <0x0 SPMI_USID>;
 		#address-cells = <1>;
 		#size-cells = <0>;
 
-		pm6150_pon: pon@800 {
+		pm6150_pon: qcom,power-on@800 {
 			compatible = "qcom,pm8998-pon";
 			reg = <0x800>;
 			mode-bootloader = <0x2>;

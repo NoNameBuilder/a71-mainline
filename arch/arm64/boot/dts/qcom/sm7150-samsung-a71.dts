@@ -1007,6 +1007,10 @@
 		gpio = <&tlmm 56 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
 		regulator-boot-on;
+		/* tsp_ldo_avdd owns TLMM56; sharing the pad only triggers
+		 * nonexclusive-access and a late disable. Only disabled
+		 * touch variants reference this regulator. */
+		status = "disabled";
 	};
 
 	/* Stock r07 fragment@133/@146: S2MU106 FG + USB-PD on an
@@ -1097,7 +1101,7 @@
 		 * status okay = gated-enable representation; main
 		 * thread decides disabled-vs-okay at apply time.
 		 */
-		s2mu106: s2mu106@3d {
+		s2mu106: s2mu106@3D {
 			compatible = "samsung,s2mu106mfd";
 			reg = <0x3d>;
 			s2mu106,irq-gpios = <&tlmm 68 GPIO_ACTIVE_LOW>;
@@ -1211,7 +1215,7 @@
 			 * play-time pinctrl arbitration does not exist yet. */
 			status = "disabled";
 			/* Stock IRQ is pm6150l gpio6 (frag94/99), not TLMM6:
-			 * TLMM6 is SE7 SCL (qup11, &i2c7). */
+			 * TLMM6 is SE7 SDA (qup11, &i2c7). */
 			interrupt-parent = <&pm6150l_gpios>;
 			interrupts = <6 IRQ_TYPE_LEVEL_LOW>;
 			wakeup-source;
@@ -1219,6 +1223,19 @@
 
 			pinctrl-names = "default";
 			pinctrl-0 = <&grip_sub_int_default>;
+		};
+
+		/* Absorb the ABL-applied stock overlay nodes at the same
+		 * addresses. Stay disabled so i2c-core does not reject them
+		 * with -EBUSY or bind a second client. */
+		a96t3x6@21 {
+			reg = <0x21>;
+			status = "disabled";
+		};
+
+		a96t3x6_sub@20 {
+			reg = <0x20>;
+			status = "disabled";
 		};
 	};
 
@@ -1665,15 +1682,12 @@
 	 * pending the 0x3a vs 0x74 bus scan) and grip i2c@17 set
 	 * (25/26: A96T356 grip SDA/SCL; lane_ssc proven - driver
 	 * side south groups fine, mask exclusion caused -517 loop).
-	 * Trailing duplicates keep the u16 count odd: an even count makes
-	 * the byte length a multiple of 4 and dtbs_check then misreads
-	 * this mask as a gpio-specifier phandle list. Pin 119 (UFS reset,
-	 * ngpios=120) is listed so the gpiod reset can reach the
-	 * dedicated UFS_RESET pad.
+	 * Pin 119 (UFS reset, ngpios=120) is listed so the gpiod reset can
+	 * reach the dedicated UFS_RESET pad.
 	 */
 	/* gpio0-3 excluded: stock masks ESE-secure south pins; applying
 	 * qup01 pinmux there stalls (pstore 3ce15b78). Bootloader mux kept. */
-	gpios = /bits/ 16 <4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32
+	qcom,valid-pins = /bits/ 16 <4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32
 		 33 34
 		 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53
 		 54 55 56 57 58 59 60 61 62 63 64 65
@@ -1681,7 +1695,7 @@
 		 78 79 80 81 82 83 84 85 86 87 88 89
 		 90 91 92 93 94 95 96 97 98 99 100 101 102
 		 103 104 105 106 107 110 111 112 113 114 115 116
-		 117 118 118 118 118 119>;
+		 117 118 119>;
 
 	qup_uart0_default: qup-uart0-default-state {
 		tx-pins {
@@ -2449,6 +2463,7 @@
 	led-0 {
 		function = LED_FUNCTION_FLASH;
 		color = <LED_COLOR_ID_WHITE>;
+		function-enumerator = <0>;
 		led-sources = <1>;
 		led-max-microamp = <300000>;
 		flash-max-microamp = <1500000>;
@@ -2458,6 +2473,7 @@
 	led-1 {
 		function = LED_FUNCTION_FLASH;
 		color = <LED_COLOR_ID_WHITE>;
+		function-enumerator = <1>;
 		led-sources = <2>;
 		led-max-microamp = <300000>;
 		flash-max-microamp = <1500000>;
@@ -2702,10 +2718,10 @@
 	 * GENI SE7/GPI engine. Mainline GPI I2C faults in SMMU CB9
 	 * (PF WNR) on every transfer and wedges a CPU in the event path,
 	 * so switch to the i2c-gpio path that already works on this board
-	 * (grip/charger/fuelgauge buses). GPIO6 is SE7 SCL, GPIO7 SDA. */
+	 * (grip/charger/fuelgauge buses). GPIO6 is SE7 SDA, GPIO7 SCL. */
 	compatible = "i2c-gpio";
-	sda-gpios = <&tlmm 7 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
-	scl-gpios = <&tlmm 6 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+	sda-gpios = <&tlmm 6 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+	scl-gpios = <&tlmm 7 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
 	i2c-gpio,delay-us = <5>;
 	/delete-property/dmas;
 	/delete-property/dma-names;

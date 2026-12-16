@@ -835,7 +835,7 @@ static int msm_gpio_init_valid_mask(struct gpio_chip *gc,
 	}
 
 	/* The number of GPIOs in the ACPI tables */
-	len = ret = device_property_count_u16(pctrl->dev, "gpios");
+	len = ret = device_property_count_u16(pctrl->dev, "qcom,valid-pins");
 	if (ret < 0)
 		return 0;
 
@@ -846,7 +846,7 @@ static int msm_gpio_init_valid_mask(struct gpio_chip *gc,
 	if (!tmp)
 		return -ENOMEM;
 
-	ret = device_property_read_u16_array(pctrl->dev, "gpios", tmp, len);
+	ret = device_property_read_u16_array(pctrl->dev, "qcom,valid-pins", tmp, len);
 	if (ret < 0) {
 		dev_err(pctrl->dev, "could not read list of GPIOs\n");
 		goto out;
@@ -1475,7 +1475,7 @@ static bool msm_gpio_needs_valid_mask(struct msm_pinctrl *pctrl)
 	if (pctrl->soc->reserved_gpios)
 		return true;
 
-	return device_property_count_u16(pctrl->dev, "gpios") > 0;
+	return device_property_count_u16(pctrl->dev, "qcom,valid-pins") > 0;
 }
 
 static const struct irq_chip msm_gpio_irq_chip = {

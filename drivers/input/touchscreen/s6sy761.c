@@ -566,11 +566,23 @@ static int s6sy761_power_on_raw(struct s6sy761_data *sdata)
 	u64 deadline, now, remain_us;
 	int ret;
 
+	/* Force a real power cycle even if bootloader/DT left the rails
+	 * on: the IC only exits reset cleanly from dvdd then avdd.
+	 * Power-down order and delays follow downstream sec_ts_power
+	 * (avdd off, 4 ms, dvdd off; dvdd on, 1 ms, avdd on).
+	 */
+	regulator_force_disable(sdata->regulators[S6SY761_REGULATOR_AVDD].consumer);
+	s6sy761_ktime_msleep(4);
+	if (sdata->vdd)
+		regulator_force_disable(sdata->vdd);
+	s6sy761_ktime_msleep(10);
+
 	/* dvdd first (LOS sec_ts_power order), when DT provides it. */
 	if (sdata->vdd) {
 		ret = regulator_enable(sdata->vdd);
 		if (ret)
 			return ret;
+		s6sy761_ktime_msleep(1);
 	}
 
 	ret = regulator_bulk_enable(1,
@@ -887,17 +899,13 @@ static int s6sy761_fw_update(struct s6sy761_data *sdata, bool force)
 	if (ret == 0 && boot == S6SY761_BS_BOOT_LOADER) {
 		need = true;
 	} else if (!ret) {
-		u32 bin[4];
-		int j;
-
 		ret = s6sy761_read_reg(sdata, S6SY761_READ_IMG_VERSION, ic, 4);
 		if (ret) {
 			release_firmware(fw);
 			return ret;
 		}
-		for (j = 0; j < 4; j++)
-			bin[j] = fw->data[16 + j];
-		need = memcmp(ic, bin, 3) != 0 || ic[3] < bin[3];
+		need = memcmp(ic, fw->data + 16, 3) != 0 ||
+		       ic[3] < fw->data[19];
 	} else {
 		release_firmware(fw);
 		return ret;

@@ -3591,6 +3591,7 @@
 						compatible = "qcom,q6afe";
 						reg = <APR_SVC_AFE>;
 						qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+						qcom,instance-id-support;
 
 						dai_mi2s1: q6afedai: dais {
 							compatible = "qcom,q6afe-dais";
@@ -3832,6 +3833,10 @@
 			label = "modem";
 			qcom,remote-pid = <1>;
 			mboxes = <&apss_shared 12>;
+
+			qrtr_requests {
+				qcom,glink-channels = "IPCRTR";
+			};
 		};
 	};
 
@@ -3853,6 +3858,8 @@
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&dmic01_active &dmic23_active>;
 		pinctrl-1 = <&dmic01_sleep &dmic23_sleep>;
+
+		qcom,dmic-sample-rate = <4800000>;
 
 		#clock-cells = <0>;
 		clock-output-names = "fsgen";
