@@ -1127,7 +1127,7 @@ int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
 
 	/* Turn on the resources */
 	ret = pm_runtime_get_sync(gmu->dev);
-	if (ret) {
+	if (ret < 0) {
 		pm_runtime_put_noidle(gmu->dev);
 		return ret;
 	}
@@ -1140,7 +1140,7 @@ int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
 	if (!IS_ERR_OR_NULL(gmu->gxpd))
 	{
 		ret = pm_runtime_get_sync(gmu->gxpd);
-		if (ret) {
+		if (ret < 0) {
 			pm_runtime_put_noidle(gmu->gxpd);
 			pm_runtime_put(gmu->dev);
 			return ret;
