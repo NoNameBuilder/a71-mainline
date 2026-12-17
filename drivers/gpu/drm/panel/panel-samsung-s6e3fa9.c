@@ -39,6 +39,10 @@ struct s6e3fa9_panel {
 	bool aod;
 	bool aod_exit_pending;
 	bool wait_disp_on;
+	bool display_on_pending;
+	bool aod_delay;
+	bool self_disp_on;
+	bool skip_next_brightness;
 };
 
 static inline struct s6e3fa9_panel *to_s6e3fa9_panel(struct drm_panel *panel)
@@ -67,6 +71,226 @@ static void s6e3fa9_ktime_msleep(unsigned int ms)
 	}
 }
 
+/*
+ * Raw downstream command descriptor.  The field order matches the
+ * Samsung DT command format (type, last flag, channel, flags,
+ * post_wait_ms, tx_len, payload), but the sender computes LASTCOMMAND
+ * from batching exactly like dsi_panel_tx_cmd_set().
+ */
+struct s6e3fa9_cmd {
+	u8 type;
+	u8 wait_ms;
+	u8 len;
+	u8 data[28];
+};
+
+#define S6E3FA9_CMD(type_, wait_, ...) \
+	{ \
+		.type = (type_), \
+		.wait_ms = (wait_), \
+		.len = sizeof((const u8[]){ __VA_ARGS__ }), \
+		.data = { __VA_ARGS__ }, \
+	}
+
+#define S6E3FA9_CMD_FET_MEMORY_SIZE	200
+#define S6E3FA9_CMD_RETRY		5
+
+static size_t s6e3fa9_cmd_fet_len(size_t len)
+{
+	return (len + 4 + 3) & ~(size_t)3;
+}
+
+/*
+ * Downstream dsi_panel_tx_cmd_set() (Samsung branch):
+ * - ALIGN(tx_len + 4, 4) batching with lookahead to the next command;
+ * - LASTCOMMAND on >200 bytes, final command, or any post_wait_ms;
+ * - one shared retry counter (retry = 5, six attempts) across the whole
+ *   command set, reset on success, left negative after exhaustion so
+ *   later commands skip transfers while post-waits still run;
+ * - rc keeps the last transfer error even if a later retry succeeded;
+ * - LP state sets MIPI_DSI_MSG_USE_LPM, HS leaves it clear.
+ * Mainline also marks every partial CHAINED so the MSM host accumulates
+ * until the computed LASTCOMMAND.
+ */
+static int s6e3fa9_tx_cmd_set(struct s6e3fa9_panel *ctx,
+			      const struct s6e3fa9_cmd *cmds, size_t count,
+			      bool lpm, bool *all_sent)
+{
+	const struct mipi_dsi_host_ops *ops = ctx->dsi->host->ops;
+	size_t tot_tx_len = 0;
+	int retry = S6E3FA9_CMD_RETRY;
+	int rc = 0;
+	bool ok = true;
+	size_t i;
+
+	if (all_sent)
+		*all_sent = true;
+
+	if (!ops || !ops->transfer) {
+		if (all_sent)
+			*all_sent = false;
+		return -ENOSYS;
+	}
+
+	if (!cmds || !count)
+		return 0;
+
+	for (i = 0; i < count; i++) {
+		struct mipi_dsi_msg msg = {
+			.channel = ctx->dsi->channel,
+			.type = cmds[i].type,
+			.tx_len = cmds[i].len,
+			.tx_buf = cmds[i].data,
+		};
+		bool last;
+		ssize_t len;
+
+		if (tot_tx_len == 0)
+			tot_tx_len = s6e3fa9_cmd_fet_len(cmds[i].len);
+		if (i < count - 1)
+			tot_tx_len += s6e3fa9_cmd_fet_len(cmds[i + 1].len);
+
+		last = (tot_tx_len > S6E3FA9_CMD_FET_MEMORY_SIZE) ||
+		       (i == count - 1) || cmds[i].wait_ms;
+		if (last)
+			tot_tx_len = 0;
+
+		msg.flags = MIPI_DSI_MSG_CHAINED;
+		if (last)
+			msg.flags |= MIPI_DSI_MSG_LASTCOMMAND;
+		if (lpm)
+			msg.flags |= MIPI_DSI_MSG_USE_LPM;
+
+		while (retry-- >= 0) {
+			len = ops->transfer(ctx->dsi->host, &msg);
+			if (len < 0) {
+				rc = len;
+				continue;
+			}
+			retry = S6E3FA9_CMD_RETRY;
+			break;
+		}
+		if (retry < 0)
+			ok = false;
+
+		if (cmds[i].wait_ms)
+			usleep_range(cmds[i].wait_ms * 1000,
+				     cmds[i].wait_ms * 1000 + 10);
+	}
+
+	if (all_sent)
+		*all_sent = ok;
+	return rc;
+}
+
+/* UM06 qcom,mdss-dsi-on-command, exact descriptor types and order. */
+static const struct s6e3fa9_cmd s6e3fa9_um06_on_cmds[] = {
+	S6E3FA9_CMD(0x05, 10, 0x11, 0x00),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 0, 0x35, 0x00),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+	S6E3FA9_CMD(0x29, 0, 0x2a, 0x00, 0x00, 0x04, 0x37),
+	S6E3FA9_CMD(0x29, 0, 0x2b, 0x00, 0x00, 0x09, 0x5f),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 0, 0xfc, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 0, 0xe5, 0x13),
+	S6E3FA9_CMD(0x29, 0, 0xed, 0x00, 0x4c),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+	S6E3FA9_CMD(0x29, 0, 0xfc, 0xa5, 0xa5),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 0, 0xb9, 0x00, 0x80, 0xe8, 0x09, 0x00, 0x00,
+		    0x00, 0x11, 0x03),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+};
+
+/* UK01 qcom,mdss-dsi-on-command, including the inline gamma descriptors. */
+static const struct s6e3fa9_cmd s6e3fa9_uk01_on_cmds[] = {
+	S6E3FA9_CMD(0x05, 10, 0x11, 0x00),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 0, 0x35, 0x00),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+	S6E3FA9_CMD(0x29, 0, 0x2a, 0x00, 0x00, 0x04, 0x37),
+	S6E3FA9_CMD(0x29, 0, 0x2b, 0x00, 0x00, 0x09, 0x5f),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 0, 0xb9, 0x00, 0x00, 0x14, 0x18, 0x00, 0x00,
+		    0x00, 0x10),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 0, 0x53, 0x20),
+	S6E3FA9_CMD(0x39, 0, 0xb5, 0x19, 0x89, 0x10),
+	S6E3FA9_CMD(0x29, 0, 0x51, 0x03, 0xff),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+};
+
+/* qcom,mdss-dsi-off-command (both variants; UM06 state is LP, UK01 HS). */
+static const struct s6e3fa9_cmd s6e3fa9_off_cmds[] = {
+	S6E3FA9_CMD(0x05, 20, 0x28, 0x00),
+	S6E3FA9_CMD(0x05, 120, 0x10, 0x00),
+};
+
+static const struct s6e3fa9_cmd s6e3fa9_display_on_cmds[] = {
+	S6E3FA9_CMD(0x05, 0, 0x29, 0x00),
+};
+
+static const struct s6e3fa9_cmd s6e3fa9_ffc_cmds[] = {
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 0, 0xfc, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 0, 0xc5, 0x0d, 0x10, 0x64, 0x1e, 0xaf, 0x05,
+		    0x00, 0x26, 0xb0),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+	S6E3FA9_CMD(0x29, 0, 0xfc, 0xa5, 0xa5),
+};
+
+static const struct s6e3fa9_cmd s6e3fa9_level1_enable_cmds[] = {
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+};
+
+static const struct s6e3fa9_cmd s6e3fa9_level1_disable_cmds[] = {
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+};
+
+static const struct s6e3fa9_cmd s6e3fa9_mask_pre_cmds[] = {
+	S6E3FA9_CMD(0x29, 0, 0x75, 0x10),
+};
+
+static const struct s6e3fa9_cmd s6e3fa9_mask_post_cmds[] = {
+	S6E3FA9_CMD(0x29, 0, 0x75, 0x00),
+};
+
+static const struct s6e3fa9_cmd s6e3fa9_self_mask_on_cmds[] = {
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 0, 0x7a, 0x23, 0x00, 0x00, 0x00, 0x95, 0x07,
+		    0x9e, 0x09, 0x5f, 0x01, 0x00, 0x07, 0x9e, 0x03, 0x00,
+		    0x08, 0xca, 0x0a, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
+		    0x0f, 0xfc, 0x00),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+};
+
+static const struct s6e3fa9_cmd s6e3fa9_self_mask_off_cmds[] = {
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 0, 0x7a, 0x00),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+};
+
+static const struct s6e3fa9_cmd s6e3fa9_selfdisp_on_cmds[] = {
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 0, 0x75, 0x00, 0x01),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+};
+
+static const struct s6e3fa9_cmd s6e3fa9_selfdisp_off_cmds[] = {
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 0, 0x75, 0x00, 0x00),
+	S6E3FA9_CMD(0x29, 0, 0x85, 0x00),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+};
+
+static const struct s6e3fa9_cmd s6e3fa9_lpm_off_cmds[] = {
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 1, 0x53, 0x20),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+};
+
 static void s6e3fa9_panel_reset(struct s6e3fa9_panel *ctx)
 {
 	/* Stock reset sequence: low 10 ms, high, wait 10 ms. */
@@ -76,76 +300,28 @@ static void s6e3fa9_panel_reset(struct s6e3fa9_panel *ctx)
 	s6e3fa9_ktime_msleep(10);
 }
 
-static int s6e3fa9_panel_on(struct mipi_dsi_device *dsi, bool is_uk01)
+static int s6e3fa9_panel_on(struct s6e3fa9_panel *ctx)
 {
-	struct mipi_dsi_multi_context dsi_ctx = { .dsi = dsi };
+	const struct s6e3fa9_cmd *cmds;
+	size_t count;
+	bool ok;
+	int ret;
 
-	/* Init sequence in HS mode: stock timing-node on-command-state
-	 * is dsi_hs_mode (the off sequence stays LP, see disable).
-	 * disable() leaves LPM set; stock re-decides per command set,
-	 * so clear it here or resume would run the whole init in LP.
-	 */
-	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
-
-	/* Sleep out, wait 10 ms (on-blob delay 0x0A). */
-	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
-	if (!dsi_ctx.accum_err)
-		s6e3fa9_ktime_msleep(10);
-	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
-	mipi_dsi_dcs_set_tear_on_multi(&dsi_ctx, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
-	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
-
-	/* Stock sends CASET/PASET unlocked (no LEVEL1 wrap). */
-	mipi_dsi_dcs_set_column_address_multi(&dsi_ctx, 0, 0x0437);
-	mipi_dsi_dcs_set_page_address_multi(&dsi_ctx, 0, 0x095f);
-	/* UK01 has no ERR_FG (E5/ED) block and a shorter B9 payload;
-	 * UM06 sends E5/ED then its long B9. Both relock with F0 A5 A5.
-	 * UK01's inline brightness in its on-blob is not sent here:
-	 * the .enable brightness packet supersedes it (Lane H order).
-	 */
-	if (is_uk01) {
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb9, 0x00, 0x00, 0x14,
-					     0x18, 0x00, 0x00, 0x00, 0x10);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
+	if (ctx->is_uk01) {
+		cmds = s6e3fa9_uk01_on_cmds;
+		count = ARRAY_SIZE(s6e3fa9_uk01_on_cmds);
 	} else {
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xfc, 0x5a, 0x5a);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xe5, 0x13);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xed, 0x00, 0x4c);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xfc, 0xa5, 0xa5);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb9, 0x00, 0x80, 0xe8, 0x09,
-					     0x00, 0x00, 0x00, 0x11, 0x03);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
+		cmds = s6e3fa9_um06_on_cmds;
+		count = ARRAY_SIZE(s6e3fa9_um06_on_cmds);
 	}
 
-	/* Self-mask image/on, brightness, FFC and display-on (0x29) are
-	 * sent from .enable: panel_on_post self-mask image -> self_mask_on
-	 * (0x7a) -> brightness gamma -> FFC -> display-on. The image write
-	 * is batched into <=200-byte MSM DSI command DMA chains with
-	 * bounded per-chain retries, matching downstream tx_cmd_set.
-	 */
-
-	return dsi_ctx.accum_err;
+	ret = s6e3fa9_tx_cmd_set(ctx, cmds, count, false, &ok);
+	if (!ok)
+		dev_warn(&ctx->dsi->dev, "panel on command set failed: %d\n",
+			 ret);
+	return ret;
 }
 
-/*
- * HLPM (Samsung ALPM/HLPM low-brightness mode; downstream
- * "panel LPM"). Per-nit BB payloads are the DTSI
- * lpm_ctrl_hlpm_*_tx_cmds templates (UM06
- * dsi_panel_S6E3FA9_AMB667UM06_fhd_octa_cmd.dtsi:1169-1172,
- * UK01 ..._AMS667UK01...dtsi:851-854), indexed by
- * aod_candela_map_table (both variants: bl 0-39/40-70/71-93/
- * 94-255 -> 2/10/30/60 nit). The 53 payload is 0x23 (ALPM)
- * at 2 nit, 0x22 (HLPM) otherwise (lpm_*nit_tx_cmds).
- * Downstream ss_update_panel_lpm_ctrl_cmd() only patches
- * these values into the TX_LPM_ON template in memory; the
- * wire sequence is self-display enter (UM06 only), then the
- * patched TX_LPM_ON (ss_panel_lpm_ctrl() in
- * ss_dsi_panel_common.c). One BB packet is sent, not two.
- */
 static const u8 s6e3fa9_hlpm_bb_um06[][2] = {
 	{0x89, 0x07}, {0x89, 0x07}, {0x59, 0x0c}, {0x09, 0x18},
 };
@@ -154,8 +330,6 @@ static const u8 s6e3fa9_hlpm_bb_uk01[][4] = {
 	{0x09, 0x0c, 0x89, 0xd8}, {0x09, 0x0c, 0x89, 0xd8},
 	{0x09, 0x0c, 0x59, 0x84}, {0x09, 0x0c, 0x09, 0x18},
 };
-
-static const u16 s6e3fa9_aod_nit[] = { 2, 10, 30, 60 };
 
 static unsigned int s6e3fa9_aod_idx(unsigned int brightness)
 {
@@ -170,214 +344,167 @@ static unsigned int s6e3fa9_aod_idx(unsigned int brightness)
 	return 3;
 }
 
-/* UM06 self-mask on (0x7a long payload), factored out of .enable. */
-static void
-s6e3fa9_self_mask_on_multi(struct mipi_dsi_multi_context *dsi_ctx)
-{
-	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xf0, 0x5a, 0x5a);
-	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x7a, 0x23, 0x00, 0x00, 0x00,
-				     0x95, 0x07, 0x9e, 0x09, 0x5f, 0x01, 0x00,
-				     0x07, 0x9e, 0x03, 0x00, 0x08, 0xca, 0x0a,
-				     0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
-				     0x0f, 0xfc, 0x00);
-	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xf0, 0xa5, 0xa5);
-}
+static int s6e3fa9_send_brightness_packet(struct s6e3fa9_panel *ctx,
+					  unsigned int brightness);
 
-/* TX_LPM_ON / TX_LPM_BL_CMD packet with per-nit BB/53 (no
- * self-display block: that is enter-only, UM06).
- */
-static void s6e3fa9_hlpm_tx_bb_multi(struct mipi_dsi_multi_context *dsi_ctx,
-				     struct s6e3fa9_panel *ctx, unsigned int idx)
+static int s6e3fa9_send_lpm_on(struct s6e3fa9_panel *ctx, unsigned int idx)
 {
-	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xf0, 0x5a, 0x5a);
+	bool ok;
+
 	if (ctx->is_uk01) {
-		const u8 *bb = s6e3fa9_hlpm_bb_uk01[idx];
-		u8 buf[] = { 0xbb, bb[0], bb[1], bb[2], bb[3] };
+		struct s6e3fa9_cmd cmds[4] = {
+			S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+			S6E3FA9_CMD(0x29, 0, 0xbb, 0x09, 0x0c, 0x09, 0x18),
+			S6E3FA9_CMD(0x29, 1, 0x53, 0x22),
+			S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+		};
 
-		mipi_dsi_dcs_write_buffer_multi(dsi_ctx, buf, sizeof(buf));
+		memcpy(&cmds[1].data[1], s6e3fa9_hlpm_bb_uk01[idx], 4);
+		cmds[2].data[1] = idx == 0 ? 0x23 : 0x22;
+		return s6e3fa9_tx_cmd_set(ctx, cmds, ARRAY_SIZE(cmds),
+					  false, &ok);
 	} else {
-		const u8 *bb = s6e3fa9_hlpm_bb_um06[idx];
-		u8 buf[] = { 0xbb, bb[0], bb[1] };
+		struct s6e3fa9_cmd cmds[5] = {
+			S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+			S6E3FA9_CMD(0x29, 0, 0xb0, 0x02, 0xbb),
+			S6E3FA9_CMD(0x29, 0, 0xbb, 0x09, 0x18),
+			S6E3FA9_CMD(0x29, 1, 0x53, 0x22),
+			S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+		};
 
-		mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xb0, 0x02, 0xbb);
-		mipi_dsi_dcs_write_buffer_multi(dsi_ctx, buf, sizeof(buf));
+		memcpy(&cmds[2].data[1], s6e3fa9_hlpm_bb_um06[idx], 2);
+		cmds[3].data[1] = idx == 0 ? 0x23 : 0x22;
+		return s6e3fa9_tx_cmd_set(ctx, cmds, ARRAY_SIZE(cmds),
+					  false, &ok);
 	}
 }
 
-static void s6e3fa9_hlpm_tx_53_multi(struct mipi_dsi_multi_context *dsi_ctx,
-				     unsigned int idx)
+static int s6e3fa9_send_lpm_bl(struct s6e3fa9_panel *ctx, unsigned int idx)
 {
-	u8 buf[] = { 0x53, idx == 0 ? 0x23 : 0x22 };
+	bool ok;
 
-	mipi_dsi_dcs_write_buffer_multi(dsi_ctx, buf, sizeof(buf));
+	if (ctx->is_uk01) {
+		struct s6e3fa9_cmd cmds[4] = {
+			S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+			S6E3FA9_CMD(0x29, 1, 0x53, 0x22),
+			S6E3FA9_CMD(0x29, 0, 0xbb, 0x09, 0x0c, 0x09, 0x18),
+			S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+		};
+
+		memcpy(&cmds[2].data[1], s6e3fa9_hlpm_bb_uk01[idx], 4);
+		cmds[1].data[1] = idx == 0 ? 0x23 : 0x22;
+		return s6e3fa9_tx_cmd_set(ctx, cmds, ARRAY_SIZE(cmds),
+					  false, &ok);
+	} else {
+		struct s6e3fa9_cmd cmds[5] = {
+			S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+			S6E3FA9_CMD(0x29, 1, 0x53, 0x22),
+			S6E3FA9_CMD(0x29, 0, 0xb0, 0x02, 0xbb),
+			S6E3FA9_CMD(0x29, 0, 0xbb, 0x09, 0x18),
+			S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+		};
+
+		memcpy(&cmds[3].data[1], s6e3fa9_hlpm_bb_um06[idx], 2);
+		cmds[1].data[1] = idx == 0 ? 0x23 : 0x22;
+		return s6e3fa9_tx_cmd_set(ctx, cmds, ARRAY_SIZE(cmds),
+					  false, &ok);
+	}
 }
 
-static void s6e3fa9_hlpm_tx_lock_multi(struct mipi_dsi_multi_context *dsi_ctx)
+static void s6e3fa9_self_mask_on(struct s6e3fa9_panel *ctx, bool enable)
 {
-	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xf0, 0xa5, 0xa5);
-}
+	bool ok;
 
-static void s6e3fa9_hlpm_tx_multi(struct mipi_dsi_multi_context *dsi_ctx,
-				  struct s6e3fa9_panel *ctx, unsigned int idx)
-{
-	s6e3fa9_hlpm_tx_bb_multi(dsi_ctx, ctx, idx);
-	s6e3fa9_hlpm_tx_53_multi(dsi_ctx, idx);
-	s6e3fa9_hlpm_tx_lock_multi(dsi_ctx);
+	if (enable)
+		s6e3fa9_tx_cmd_set(ctx, s6e3fa9_self_mask_on_cmds,
+				   ARRAY_SIZE(s6e3fa9_self_mask_on_cmds),
+				   false, &ok);
+	else
+		s6e3fa9_tx_cmd_set(ctx, s6e3fa9_self_mask_off_cmds,
+				   ARRAY_SIZE(s6e3fa9_self_mask_off_cmds),
+				   false, &ok);
 }
 
 static int s6e3fa9_panel_aod_exit(struct s6e3fa9_panel *ctx);
 
 static int s6e3fa9_panel_aod_enter(struct s6e3fa9_panel *ctx)
 {
-	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
 	unsigned int idx = s6e3fa9_aod_idx(ctx->brightness);
-	bool lpm53;
+	bool ok;
+	int ret;
 
-	/* Self-display enter (UM06 only): 75 00 01, mask off 7a 00. */
-	if (!ctx->is_uk01) {
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x75, 0x00, 0x01);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x7a, 0x00);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
+	if (ctx->aod_delay) {
+		ctx->aod_delay = false;
+		s6e3fa9_ktime_msleep(124);
 	}
 
-	/* TX_LPM_ON with per-nit BB/53. The 124 ms lpm-init-delay
-	 * is downstream's panel-off error path only (aod_delay);
-	 * entry here requires an enabled panel.
-	 */
-	s6e3fa9_hlpm_tx_bb_multi(&dsi_ctx, ctx, idx);
-	s6e3fa9_hlpm_tx_53_multi(&dsi_ctx, idx);
-	/* Snapshot before the lock write: accum_err still clear here
-	 * iff BB and the LPM-on 53 both landed on the panel.
-	 */
-	lpm53 = !dsi_ctx.accum_err;
-	s6e3fa9_hlpm_tx_lock_multi(&dsi_ctx);
-
-	if (dsi_ctx.accum_err) {
-		int ret = dsi_ctx.accum_err;
-
-		if (lpm53) {
-			/* 53 landed, so the panel is in HLPM even though
-			 * the lock write NACKed. Say so: with aod left
-			 * false every exit path (.disable, wake latch,
-			 * adjust) gates off, and HW-B panels (gamma 53
-			 * does not exit HLPM) can never leave HLPM.
-			 * pending untouched, as on other failures.
-			 */
-			ctx->aod = true;
-			dev_warn(&ctx->dsi->dev,
-				 "aod enter failed after LPM-on landed: %d (ctx->aod set)\n",
-				 ret);
-		} else if (s6e3fa9_panel_aod_exit(ctx) < 0) {
-			/* Pre-53 failure: nothing entered HLPM via 53.
-			 * Rollback above only undoes a partial UM06
-			 * self-display enter. On rollback success
-			 * aod stays false, so a later 0-write retries
-			 * the enter. On rollback failure the panel may
-			 * still be in self-display (75 00 01 landed,
-			 * 75 00 00 never did) while aod is false, and
-			 * the normal gamma packet never exits
-			 * self-display: mark aod + the exit latch so
-			 * the wake path (nonzero write), the
-			 * brightness-0 exit retry, and .disable all
-			 * run aod_exit and clean it. UM06 only: UK01
-			 * has no self-display state to strand.
-			 * Tradeoff: aod=true while HLPM was never
-			 * entered (53 never landed), so aod != HLPM
-			 * until the next event runs the exit.
-			 */
-			if (!ctx->is_uk01) {
-				ctx->aod = true;
-				ctx->aod_exit_pending = true;
-			}
-			dev_warn(&ctx->dsi->dev,
-				 "aod enter failed: %d (rollback exit failed)\n",
-				 ret);
-		}
-		return ret;
+	if (!ctx->is_uk01 && !ctx->self_disp_on) {
+		s6e3fa9_tx_cmd_set(ctx, s6e3fa9_selfdisp_on_cmds,
+				   ARRAY_SIZE(s6e3fa9_selfdisp_on_cmds),
+				   false, &ok);
+		s6e3fa9_self_mask_on(ctx, false);
+		ctx->self_disp_on = true;
 	}
+
+	ret = s6e3fa9_send_lpm_on(ctx, idx);
+	if (ret < 0)
+		dev_warn(&ctx->dsi->dev, "LPM on command set failed: %d\n",
+			 ret);
 
 	ctx->aod = true;
 	ctx->aod_exit_pending = false;
-	dev_info(&ctx->dsi->dev, "aod enter variant=%s nit=%u bl=%u\n",
-		 ctx->is_uk01 ? "uk01" : "um06", s6e3fa9_aod_nit[idx],
-		 ctx->brightness);
+	ctx->display_on_pending = true;
 	return 0;
 }
 
 static int s6e3fa9_panel_aod_exit(struct s6e3fa9_panel *ctx)
 {
-	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
-	bool lpm53off;
+	bool ok;
+	int ret;
 
-	/* No !ctx->aod gate here: .disable and the latched-wake path
-	 * gate on ctx->aod at their call sites, and aod_enter calls
-	 * this as a forced rollback after a pre-53 failure (aod is
-	 * still false; the exit packet is harmless when not in HLPM).
-	 */
-
-	/* Self-display exit (UM06 only): 75 00 00 + 85 00, mask on. */
 	if (!ctx->is_uk01) {
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x75, 0x00, 0x00);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x85, 0x00);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
-		s6e3fa9_self_mask_on_multi(&dsi_ctx);
+		s6e3fa9_tx_cmd_set(ctx, s6e3fa9_selfdisp_off_cmds,
+				   ARRAY_SIZE(s6e3fa9_selfdisp_off_cmds),
+				   false, &ok);
+		s6e3fa9_self_mask_on(ctx, true);
+		ctx->self_disp_on = false;
 	}
 
-	/* TX_LPM_OFF. Brightness restore is the caller's normal
-	 * gamma packet (bl path) or unnecessary (disable path).
-	 */
-	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
-	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x53, 0x20);
-	/* Snapshot before the lock write: accum_err still clear here
-	 * iff the LPM-off 53 landed on the panel (any earlier UM06
-	 * self-display failure also sets it, skipping this stage).
-	 */
-	lpm53off = !dsi_ctx.accum_err;
-	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
-	if (!dsi_ctx.accum_err)
-		s6e3fa9_ktime_msleep(34);
+	ret = s6e3fa9_tx_cmd_set(ctx, s6e3fa9_lpm_off_cmds,
+				 ARRAY_SIZE(s6e3fa9_lpm_off_cmds),
+				 false, &ok);
+	if (ret < 0)
+		dev_warn(&ctx->dsi->dev, "LPM off command set failed: %d\n",
+			 ret);
 
-	if (dsi_ctx.accum_err) {
-		if (lpm53off)
-			ctx->aod = false;
-		return dsi_ctx.accum_err;
-	}
+	ret = s6e3fa9_send_brightness_packet(ctx, ctx->brightness);
+	if (ret < 0)
+		dev_warn(&ctx->dsi->dev, "brightness restore failed: %d\n",
+			 ret);
 
+	ctx->display_on_pending = true;
+	usleep_range(34 * 1000, 34 * 1000);
 	ctx->aod = false;
 	ctx->aod_exit_pending = false;
-	dev_info(&ctx->dsi->dev, "aod exit variant=%s\n",
-		 ctx->is_uk01 ? "uk01" : "um06");
 	return 0;
 }
 
-/* In-HLPM brightness adjust: LOS VER1 TX_LPM_BL_CMD redirect
- * (ss_brightness_dcs: level stored first, quantized nit BB/53
- * packet, normal gamma skipped, HLPM not exited). The stored
- * level is restored verbatim by the normal gamma on wake.
- */
 static int s6e3fa9_panel_aod_adjust(struct s6e3fa9_panel *ctx,
 				    unsigned int brightness)
 {
-	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
 	unsigned int idx;
+	int ret;
 
 	if (brightness > (ctx->is_uk01 ? 365 : 425))
 		brightness = ctx->is_uk01 ? 365 : 425;
 
 	ctx->brightness = brightness;
 	idx = s6e3fa9_aod_idx(brightness);
-	s6e3fa9_hlpm_tx_multi(&dsi_ctx, ctx, idx);
-	if (dsi_ctx.accum_err)
-		return dsi_ctx.accum_err;
-
-	dev_info(&ctx->dsi->dev, "aod adjust variant=%s nit=%u bl=%u\n",
-		 ctx->is_uk01 ? "uk01" : "um06", s6e3fa9_aod_nit[idx],
-		 brightness);
-	return 0;
+	ret = s6e3fa9_send_lpm_bl(ctx, idx);
+	if (ret < 0)
+		dev_warn(&ctx->dsi->dev, "LPM brightness command set failed: %d\n",
+			 ret);
+	return ret;
 }
 
 static int s6e3fa9_panel_prepare(struct drm_panel *panel)
@@ -385,7 +512,6 @@ static int s6e3fa9_panel_prepare(struct drm_panel *panel)
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
 	int ret;
 
-	dev_info(&ctx->dsi->dev, "panel prepare start\n");
 	ret = regulator_bulk_enable(ARRAY_SIZE(ctx->supplies), ctx->supplies);
 	if (ret < 0) {
 		dev_err(&ctx->dsi->dev, "panel regulators failed: %d\n", ret);
@@ -394,20 +520,13 @@ static int s6e3fa9_panel_prepare(struct drm_panel *panel)
 
 	s6e3fa9_panel_reset(ctx);
 
-	ret = s6e3fa9_panel_on(ctx->dsi, ctx->is_uk01);
-	if (ret < 0) {
-		/* One bounded retry: covers OCTA rail ramp > reset window. */
-		s6e3fa9_panel_reset(ctx);
-		ret = s6e3fa9_panel_on(ctx->dsi, ctx->is_uk01);
-	}
-	if (ret < 0) {
-		dev_err(&ctx->dsi->dev, "panel init sequence failed: %d\n", ret);
-		usleep_range(1000, 1100);
-		gpiod_set_value_cansleep(ctx->reset_gpio, 0);
-		regulator_bulk_disable(ARRAY_SIZE(ctx->supplies), ctx->supplies);
-	}
+	/* Active A71 panel nodes lack qcom,mdss-dsi-lp11-init: downstream
+	 * sleeps 5 ms between reset/LP11 and DSI_CMD_SET_PRE_ON.
+	 * DSI_CMD_SET_PRE_ON is empty for the active A71 panel nodes.
+	 */
+	s6e3fa9_ktime_msleep(5);
 
-	return ret;
+	return 0;
 }
 
 static int s6e3fa9_panel_unprepare(struct drm_panel *panel)
@@ -417,18 +536,16 @@ static int s6e3fa9_panel_unprepare(struct drm_panel *panel)
 	ctx->aod = false;
 	ctx->aod_exit_pending = false;
 	ctx->wait_disp_on = false;
-	/* Preserve props.brightness across the cycle (LOS shape:
-	 * ss_panel_on_post syncs the level from bd->props.brightness
-	 * and the LOS off path never zeroes it). Zeroing here made
-	 * the resume .enable replay gamma 0, dark until userspace
-	 * rewrote a nonzero level. Nothing needs saving: the props
-	 * value itself persists, and ctx->brightness (the last
-	 * normal level, HLPM nit source) is re-synced by
-	 * update_status on the resume replay.
-	 */
+	ctx->display_on_pending = false;
+	ctx->aod_delay = false;
+	ctx->self_disp_on = false;
+	ctx->skip_next_brightness = false;
 
-	/* Stock off-reset delay (usleep 1000) before reset-low. */
-	usleep_range(1000, 1100);
+	/* DSI_CMD_SET_POST_OFF is empty for the active A71 panel nodes.
+	 * Downstream power-off applies samsung,mdss-dsi-off-reset-delay-us
+	 * (1000 us) before pulling reset low and disabling regulators.
+	 */
+	usleep_range(1000, 1000);
 	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
 	regulator_bulk_disable(ARRAY_SIZE(ctx->supplies), ctx->supplies);
 
@@ -438,35 +555,29 @@ static int s6e3fa9_panel_unprepare(struct drm_panel *panel)
 static int s6e3fa9_panel_disable(struct drm_panel *panel)
 {
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
-	struct mipi_dsi_device *dsi = ctx->dsi;
-	struct mipi_dsi_multi_context dsi_ctx = { .dsi = dsi };
+	bool ok;
+	int ret;
 
-	/* A still-armed keep-flag display-on dies with this cycle. */
 	ctx->wait_disp_on = false;
-
-	/* Leave HLPM before display-off (warn-only, as below). */
-	if (ctx->aod && s6e3fa9_panel_aod_exit(ctx) < 0)
-		dev_warn(&dsi->dev, "aod exit on disable failed\n");
+	ctx->display_on_pending = false;
+	ctx->skip_next_brightness = false;
 
 	/* UM06 off-command-state is dsi_lp_mode; UK01 is dsi_hs_mode. */
-	if (!ctx->is_uk01)
-		dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+	ret = s6e3fa9_tx_cmd_set(ctx, s6e3fa9_off_cmds,
+				 ARRAY_SIZE(s6e3fa9_off_cmds),
+				 !ctx->is_uk01, &ok);
+	if (!ok)
+		dev_warn(&ctx->dsi->dev,
+			 "display-off sequence failed: %d\n", ret);
 
-	mipi_dsi_dcs_set_display_off_multi(&dsi_ctx);
-	if (!dsi_ctx.accum_err)
-		s6e3fa9_ktime_msleep(20);
-	mipi_dsi_dcs_enter_sleep_mode_multi(&dsi_ctx);
-	if (!dsi_ctx.accum_err)
-		s6e3fa9_ktime_msleep(120);
+	/* Downstream off_post clears self-display state. */
+	ctx->aod = false;
+	ctx->aod_exit_pending = false;
+	ctx->self_disp_on = false;
 
-	/* Stock swallows display-off errors and always marks off;
-	 * returning the error here would poison panel->enabled and
-	 * the panel would never relight.
+	/* Downstream swallows display-off errors and marks the panel off;
+	 * returning the error here would poison panel->enabled.
 	 */
-	if (dsi_ctx.accum_err)
-		dev_warn(&dsi->dev, "display-off sequence failed: %d\n",
-			 dsi_ctx.accum_err);
-
 	return 0;
 }
 
@@ -1216,254 +1327,168 @@ static const u8 s6e3fa9_self_mask_img[] = {
 static_assert(ARRAY_SIZE(s6e3fa9_self_mask_img) % 16 == 0);
 
 #define S6E3FA9_SELF_MASK_PKT_LEN	17
-#define S6E3FA9_SELF_MASK_PKT_DMA_LEN	24
-#define S6E3FA9_SELF_MASK_MAX_CHAIN	200
-#define S6E3FA9_SELF_MASK_TRIES	6
+#define S6E3FA9_SELF_MASK_PKT_COUNT	(ARRAY_SIZE(s6e3fa9_self_mask_img) / 16)
 
-static int s6e3fa9_dsi_generic_write_flags(struct mipi_dsi_device *dsi,
-					   const void *buf, size_t len,
-					   u16 flags)
+static void s6e3fa9_self_mask_img_write(struct s6e3fa9_panel *ctx)
 {
-	const struct mipi_dsi_host_ops *ops = dsi->host->ops;
-	struct mipi_dsi_msg msg = {
-		.channel = dsi->channel,
-		.type = MIPI_DSI_GENERIC_LONG_WRITE,
-		.flags = flags,
-		.tx_len = len,
-		.tx_buf = buf,
-	};
+	const struct mipi_dsi_host_ops *ops = ctx->dsi->host->ops;
+	size_t tot_tx_len = 0;
+	int retry = S6E3FA9_CMD_RETRY;
+	bool ok;
+	size_t i;
 
-	if (!ops || !ops->transfer)
-		return -ENOSYS;
+	/* Downstream self_mask_img_write(): five independent ss_send_cmd()
+	 * calls; every return value is ignored and all five always run.
+	 */
+	s6e3fa9_tx_cmd_set(ctx, s6e3fa9_level1_enable_cmds,
+			   ARRAY_SIZE(s6e3fa9_level1_enable_cmds),
+			   false, &ok);
+	s6e3fa9_tx_cmd_set(ctx, s6e3fa9_mask_pre_cmds,
+			   ARRAY_SIZE(s6e3fa9_mask_pre_cmds),
+			   false, &ok);
 
-	if (dsi->mode_flags & MIPI_DSI_MODE_LPM)
-		msg.flags |= MIPI_DSI_MSG_USE_LPM;
+	/* TX_SELF_MASK_IMAGE: one dsi_panel_tx_cmd_set() call over all 331
+	 * generic-long packets, so the retry counter is shared across the
+	 * whole stream and LASTCOMMAND comes from the same lookahead
+	 * batching as every other command set.
+	 */
+	for (i = 0; i < S6E3FA9_SELF_MASK_PKT_COUNT; i++) {
+		u8 buf[S6E3FA9_SELF_MASK_PKT_LEN];
+		struct mipi_dsi_msg msg = {
+			.channel = ctx->dsi->channel,
+			.type = MIPI_DSI_GENERIC_LONG_WRITE,
+			.tx_len = sizeof(buf),
+			.tx_buf = buf,
+		};
+		size_t fet = s6e3fa9_cmd_fet_len(sizeof(buf));
+		bool last;
 
-	return ops->transfer(dsi->host, &msg);
-}
+		buf[0] = i ? 0x5c : 0x4c;
+		memcpy(&buf[1], &s6e3fa9_self_mask_img[i * 16], 16);
 
-static void
-s6e3fa9_self_mask_img_write_multi(struct mipi_dsi_multi_context *dsi_ctx)
-{
-	struct mipi_dsi_device *dsi = dsi_ctx->dsi;
-	size_t i = 0;
+		if (tot_tx_len == 0)
+			tot_tx_len = fet;
+		if (i < S6E3FA9_SELF_MASK_PKT_COUNT - 1)
+			tot_tx_len += fet;
+		last = (tot_tx_len > S6E3FA9_CMD_FET_MEMORY_SIZE) ||
+		       (i == S6E3FA9_SELF_MASK_PKT_COUNT - 1);
+		if (last)
+			tot_tx_len = 0;
 
-	if (dsi_ctx->accum_err)
-		return;
+		msg.flags = MIPI_DSI_MSG_CHAINED;
+		if (last)
+			msg.flags |= MIPI_DSI_MSG_LASTCOMMAND;
 
-	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xf0, 0x5a, 0x5a);
-	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x75, 0x10);
-	if (dsi_ctx->accum_err)
-		return;
+		while (retry-- >= 0) {
+			ssize_t len;
 
-	while (i < ARRAY_SIZE(s6e3fa9_self_mask_img)) {
-		size_t count = 0;
-		size_t j;
-		int attempt;
-		int ret = -EIO;
-		bool sent = false;
-
-		while (i + count < ARRAY_SIZE(s6e3fa9_self_mask_img) &&
-		       (count + 1) * S6E3FA9_SELF_MASK_PKT_DMA_LEN <=
-			       S6E3FA9_SELF_MASK_MAX_CHAIN)
-			count++;
-
-		/* Downstream batches at most 200 DMA bytes per chain
-		 * and runs up to 6 attempts per command (retry = 5).
-		 * Retrying the whole chain is safe because non-last
-		 * commands only fill the host command buffer; hardware
-		 * starts only on the LASTCOMMAND transfer.
-		 */
-		for (attempt = 0; attempt < S6E3FA9_SELF_MASK_TRIES;
-		     attempt++) {
-			bool ok = true;
-			u8 buf[S6E3FA9_SELF_MASK_PKT_LEN];
-
-			for (j = 0; j < count; j++) {
-				u16 flags = MIPI_DSI_MSG_CHAINED;
-				size_t idx = (i + j) * 16;
-
-				buf[0] = (i + j) ? 0x5c : 0x4c;
-				memcpy(&buf[1],
-				       &s6e3fa9_self_mask_img[idx], 16);
-				if (j == count - 1)
-					flags |= MIPI_DSI_MSG_LASTCOMMAND;
-				ret = s6e3fa9_dsi_generic_write_flags(dsi, buf,
-								      sizeof(buf),
-								      flags);
-				if (ret < 0) {
-					ok = false;
-					break;
-				}
-			}
-
-			if (ok) {
-				sent = true;
+			if (!ops || !ops->transfer) {
+				retry = -1;
 				break;
 			}
+			len = ops->transfer(ctx->dsi->host, &msg);
+			if (len < 0)
+				continue;
+			retry = S6E3FA9_CMD_RETRY;
+			break;
 		}
-
-		if (!sent) {
-			dsi_ctx->accum_err = ret;
-			return;
-		}
-		i += count;
 	}
 
-	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x75, 0x00);
-	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xf0, 0xa5, 0xa5);
+	s6e3fa9_tx_cmd_set(ctx, s6e3fa9_mask_post_cmds,
+			   ARRAY_SIZE(s6e3fa9_mask_post_cmds),
+			   false, &ok);
+	s6e3fa9_tx_cmd_set(ctx, s6e3fa9_level1_disable_cmds,
+			   ARRAY_SIZE(s6e3fa9_level1_disable_cmds),
+			   false, &ok);
 }
 
 static int s6e3fa9_panel_enable(struct drm_panel *panel)
 {
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
-	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+	unsigned int brightness;
+	bool ok;
 	int ret;
 
-	/* A failed prepare leaves the link in LP; stock modes are HS. */
-	ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
-
-	/* Atomic-commit wake (LOS SS_EVENT_PANEL_ON analog): a
-	 * disable+enable cycle re-entering with HLPM still latched
-	 * (the .disable exit NACKed, ctx->aod retained) is a wake,
-	 * not an in-HLPM adjust. Latch it for the backlight replays
-	 * below and in drm_panel_enable: their nonzero update_status
-	 * exits HLPM + lands normal gamma as before; a plain
-	 * brightness write while HLPM (no cycle) stays an adjust.
-	 * drm_panel_enable skips already-enabled panels, and HLPM
-	 * keeps panel.enabled, so this only fires on a real cycle.
-	 */
 	if (ctx->aod)
 		ctx->aod_exit_pending = true;
 
-	/* Stock panel_on_post order (S6E3FA9 UM06): self-mask image and
-	 * self-mask on (0x7a) first, then brightness gamma, then FFC,
-	 * then display-on (0x29). Downstream defers 0x29 to the first
-	 * post-commit frame update; this path runs before the first
-	 * kickoff, so synchronous 0x29 cannot land inside frame DMA.
-	 * drm_panel_enable replays the backlight update afterwards; the
-	 * duplicate packet is idempotent. UK01 has no self-mask state.
+	/* Downstream dsi_panel_enable() sends DSI_CMD_SET_ON before
+	 * ss_panel_on_post(). */
+	s6e3fa9_panel_on(ctx);
+
+	/* Downstream ss_panel_on_post(): UM06 self-mask image write (five
+	 * independent command sets, errors ignored), then self_mask_on(true)
+	 * regardless of image-write failures. UK01 has no self-display.
 	 */
 	if (!ctx->is_uk01) {
-		struct mipi_dsi_multi_context mask_ctx = { .dsi = ctx->dsi };
-		int attempt;
-
-		s6e3fa9_self_mask_img_write_multi(&mask_ctx);
-		if (mask_ctx.accum_err) {
-			dev_warn(&ctx->dsi->dev,
-				 "self-mask img failed: %d (mask left off)\n",
-				 mask_ctx.accum_err);
-		} else {
-			for (attempt = 0;
-			     attempt < S6E3FA9_SELF_MASK_TRIES;
-			     attempt++) {
-				mask_ctx.accum_err = 0;
-				s6e3fa9_self_mask_on_multi(&mask_ctx);
-				if (!mask_ctx.accum_err)
-					break;
-			}
-			if (mask_ctx.accum_err)
-				dev_warn(&ctx->dsi->dev,
-					 "self-mask on failed: %d (continuing)\n",
-					 mask_ctx.accum_err);
-		}
+		s6e3fa9_self_mask_img_write(ctx);
+		s6e3fa9_self_mask_on(ctx, true);
 	}
 
-	if (ctx->panel.backlight) {
-		int attempt;
-
-		/* Bounded gamma retry (P3 residual): the sequential
-		 * packet aborts on its first NACK, consuming one burst
-		 * token per attempt, so a burst of 2+ kills both this
-		 * inner replay and the outer drm_panel_enable()
-		 * replay, leaving the panel enabled but dark until
-		 * the next brightness event. Three attempts here plus
-		 * the outer replay rescue bursts up to 3 tokens;
-		 * persistent failure stays non-fatal (P3). Safe here:
-		 * backlight update_lock is released between attempts,
-		 * and the brightness==0 inner path returns 0 without
-		 * sending, so the HLPM deferral is untouched.
-		 */
-		for (attempt = 0; attempt < 3; attempt++) {
-			ret = backlight_enable(ctx->panel.backlight);
-			if (ret >= 0)
-				break;
-		}
+	/* Downstream syncs bl_level from bd->props.brightness and calls
+	 * ss_brightness_dcs(USE_CURRENT_BL_LEVEL, BACKLIGHT_NORMAL).
+	 * A zero level is handled by the drm_panel_enable() backlight
+	 * replay as the AOD/LPM entry path, matching the previous
+	 * mainline adaptation.
+	 */
+	brightness = ctx->panel.backlight ?
+		     ctx->panel.backlight->props.brightness : ctx->brightness;
+	if (brightness > (ctx->is_uk01 ? 365 : 425))
+		brightness = ctx->is_uk01 ? 365 : 425;
+	if (brightness > 0) {
+		ret = s6e3fa9_send_brightness_packet(ctx, brightness);
 		if (ret < 0)
-			dev_warn(&ctx->dsi->dev, "brightness gamma failed: %d (continuing)\n",
-				 ret);
+			dev_warn(&ctx->dsi->dev,
+				 "brightness gamma failed: %d\n", ret);
+		ctx->skip_next_brightness = true;
+	} else {
+		ctx->skip_next_brightness = false;
 	}
 
-	/* Stock FFC for the dynamic MIPI clock (default 1176.5 Mbps).
-	 * UK01 has fixed 1.2 Gbps and stock never sends FFC for it.
+	ctx->display_on_pending = true;
+	ctx->wait_disp_on = false;
+	ctx->aod_delay = true;
+
+	/* Downstream sends TX_FFC only when dyn_mipi_clk.is_support is set
+	 * (UM06); UK01 has fixed 1.2 Gbps and no FFC.
 	 */
 	if (!ctx->is_uk01) {
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xfc, 0x5a, 0x5a);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xc5, 0x0d, 0x10, 0x64,
-					     0x1e, 0xaf, 0x05, 0x00, 0x26, 0xb0);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
-		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xfc, 0xa5, 0xa5);
-		if (dsi_ctx.accum_err)
-			dev_warn(&ctx->dsi->dev, "FFC failed: %d (continuing)\n",
-				 dsi_ctx.accum_err);
+		ret = s6e3fa9_tx_cmd_set(ctx, s6e3fa9_ffc_cmds,
+					 ARRAY_SIZE(s6e3fa9_ffc_cmds),
+					 false, &ok);
+		if (!ok)
+			dev_warn(&ctx->dsi->dev, "FFC failed: %d\n", ret);
 	}
 
-	/* Display-on (0x29) is sent synchronously here, still in HS
-	 * (LPM cleared above). Downstream defers it to the first
-	 * FRAME_UPDATE_POST after commit completion; in the DRM modeset
-	 * path .enable runs before the first kickoff, so no frame DMA can
-	 * be in flight yet and synchronous 0x29 cannot interleave with
-	 * pixel data. The removed 50 ms delayed-work timer could fire
-	 * mid-DMA.
-	 */
-	{
-		int attempt;
-		/* Bounded retry x3 (was x2): display-on is idempotent; a
-		 * NACK burst covering all attempts otherwise aborts
-		 * .enable (outer gamma replay never runs, panel->enabled
-		 * stays false; the commit still completes via the void
-		 * bridge .atomic_enable, DMAing to a dark panel). Mirrors
-		 * the gamma x3 retry above. Persistent failure arms the
-		 * keep-flag net below when a backlight exists.
-		 */
-		for (attempt = 0; attempt < 3; attempt++) {
-			ret = mipi_dsi_dcs_set_display_on(ctx->dsi);
-			if (ret >= 0)
-				break;
-		}
-	}
-	if (ret < 0 && ctx->panel.backlight) {
-		/* Keep-flag safety net (followup to retry-x3): every
-		 * .enable attempt failed, but a backlight event source
-		 * exists. Arm instead of failing .enable: retried (x3,
-		 * cleared only on success) from bl_update_status on the
-		 * outer replay and each later brightness event until
-		 * .disable/.unprepare. No backlight => no event can ever
-		 * fire it => fatal below, unchanged. Persistent failure
-		 * now leaves panel->enabled true with the panel still
-		 * dark (the fatal path likewise DMAed to a dark panel
-		 * via the void bridge); this warn keeps the mask visible.
-		 */
+	return 0;
+}
+
+static void s6e3fa9_panel_post_commit(struct drm_panel *panel)
+{
+	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
+	bool ok;
+	int ret;
+
+	if (!ctx->display_on_pending || !ctx->panel.enabled)
+		return;
+
+	ctx->display_on_pending = false;
+	ret = s6e3fa9_tx_cmd_set(ctx, s6e3fa9_display_on_cmds,
+				 ARRAY_SIZE(s6e3fa9_display_on_cmds),
+				 false, &ok);
+	if (!ok) {
 		dev_warn(&ctx->dsi->dev,
 			 "display-on failed: %d (keep-flag retry armed)\n", ret);
 		ctx->wait_disp_on = true;
-		ret = 0;
+	} else {
+		ctx->wait_disp_on = false;
 	}
-	if (ret < 0) {
-		dev_err(&ctx->dsi->dev, "display-on failed: %d\n", ret);
-		return ret;
-	}
-
-	/* Brightness preserved in props across unprepare (LOS
-	 * shape); the gamma packet above already sent it.
-	 */
-	return 0;
 }
 
 static const struct drm_panel_funcs s6e3fa9_panel_funcs = {
 	.prepare = s6e3fa9_panel_prepare,
 	.enable = s6e3fa9_panel_enable,
+	.post_commit = s6e3fa9_panel_post_commit,
 	.unprepare = s6e3fa9_panel_unprepare,
 	.disable = s6e3fa9_panel_disable,
 	.get_modes = s6e3fa9_panel_get_modes,
@@ -1600,150 +1625,16 @@ static u8 s6e3fa9_uk01_elvss(unsigned int cd)
 	return 0x16;
 }
 
-static int s6e3fa9_dcs_write(struct mipi_dsi_device *dsi, const u8 *data,
-			     size_t len)
+static int s6e3fa9_send_brightness_packet(struct s6e3fa9_panel *ctx,
+					  unsigned int brightness)
 {
-	ssize_t ret = mipi_dsi_dcs_write_buffer(dsi, data, len);
-
-	return ret < 0 ? ret : 0;
-}
-
-static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
-{
-	struct mipi_dsi_device *dsi = bl_get_data(bl);
-	struct s6e3fa9_panel *ctx = mipi_dsi_get_drvdata(dsi);
-	unsigned int brightness = backlight_get_brightness(bl);
+	struct s6e3fa9_cmd cmds[11];
+	size_t count = 0;
 	unsigned int cd;
-	u8 acl[2] = {0x55};
-	u8 p53[2] = {0x53};
-	u8 pb5[4] = {0xb5, 0x14, 0x8d};
-	u8 p51[3] = {0x51};
+	u8 acl, p53, elvss, b5_2, cd_hi, cd_lo;
+	bool ok;
 	int ret;
 
-	/* Stock sends no brightness packet on the off path. */
-	if (backlight_is_blank(bl))
-		return 0;
-
-	/*
-	 * Inner .enable replay (panel.enabled still false, display
-	 * not yet on): at brightness 0 send nothing. HLPM entry must
-	 * wait for the outer drm_panel_enable() replay, which runs
-	 * post display-on with panel.enabled == true, exactly like
-	 * an awake write to 0. Sending gamma 0 here would clobber
-	 * ctx->brightness -- the last normal level and HLPM nit
-	 * source, kept across HLPM/suspend (LOS bl_level analog) --
-	 * and neither replay could then re-enter HLPM.
-	 */
-	if (brightness == 0 && !ctx->panel.enabled)
-		return 0;
-
-	/*
-	 * Latched wake out of HLPM (atomic-commit .enable set
-	 * aod_exit_pending, LOS PANEL_ON analog): exit HLPM first
-	 * (LOS ss_panel_lpm_ctrl AOD-off order: TX_LPM_OFF, then
-	 * brightness, display-on deferred after), warn-only on
-	 * failure like the .disable path. A failed exit must not
-	 * return here: the keep-flag retry below and the gamma
-	 * packet would be starved for this event and the panel
-	 * would stay dark until the next brightness write (I2),
-	 * even when the burst token was spent on the exit itself
-	 * (a _multi group aborts on its first NACK). ctx->aod is
-	 * cleared by aod_exit only on success, so a later nonzero
-	 * write retries the exit. Brightness-0 paths are
-	 * untouched: the keep-flag below still precedes the
-	 * HLPM-enter return (749909ee0, I1).
-	 */
-	if (ctx->aod && brightness > 0 && ctx->aod_exit_pending) {
-		ret = s6e3fa9_panel_aod_exit(ctx);
-		if (ret < 0)
-			dev_warn(&dsi->dev, "aod exit failed: %d (fall-through)\n", ret);
-	}
-
-	/* Keep-flag display-on net: armed only when all .enable
-	 * attempts failed. Retried x3 here, cleared only on success
-	 * and retained on failure for the next brightness event;
-	 * dies at .disable/.unprepare. Placed before the HLPM
-	 * branches below: at brightness 0 the HLPM-enter return
-	 * would otherwise starve it forever (repeated 0-writes
-	 * never fire it, display stays off instead of dim). Synchronous in this update,
-	 * immediately before the gamma packet below -- same context
-	 * as routine brightness writes, no timer/workqueue (the
-	 * removed 50 ms work hazard).
-	 */
-	if (ctx->wait_disp_on && ctx->panel.enabled) {
-		int attempt;
-		int on_ret = -EIO;
-
-		for (attempt = 0; attempt < 3; attempt++) {
-			on_ret = mipi_dsi_dcs_set_display_on(dsi);
-			if (on_ret >= 0)
-				break;
-		}
-		if (on_ret >= 0)
-			ctx->wait_disp_on = false;
-		else
-			dev_warn(&dsi->dev, "keep-flag display-on retry failed: %d (retained)\n", on_ret);
-	}
-	/*
-	 * HLPM trigger: brightness 0 while enabled and not already
-	 * in HLPM enters HLPM at the nit mapped from the last
-	 * normal level (ctx->brightness, left unchanged); any
-	 * nonzero write exits HLPM and falls through to the normal
-	 * gamma packet. props.brightness == 0 persists across
-	 * suspend/DPMS (see unprepare), so the resume replay
-	 * re-enters HLPM here instead of landing on gamma 0; a
-	 * failed enter leaves ctx->brightness intact for a retry.
-	 * In-HLPM adjust (below): a plain nonzero write while
-	 * HLPM (no atomic-commit wake latch) stores the level and
-	 * sends only the quantized TX_LPM_BL_CMD packet, staying
-	 * in HLPM (LOS VER1). Wake is the .enable latch above.
-	 */
-	if (brightness == 0 && !ctx->aod && ctx->panel.enabled) {
-		ret = s6e3fa9_panel_aod_enter(ctx);
-		return ret;
-	}
-	if (ctx->aod && brightness == 0) {
-		/*
-		 * F2 trap: on panels where the normal gamma packet's
-		 * 53 exits HLPM in hardware (HW-A), a gamma that
-		 * landed after a failed latched-wake exit leaves
-		 * ctx->aod set while hardware is already out of
-		 * HLPM. Plain return 0 here then desyncs forever:
-		 * every 0-write hits this branch and neither exits
-		 * nor re-enters. No HLPM readback exists to tell
-		 * that apart from a still-HLPM panel (HW-B, gamma
-		 * 53 does not exit), so key on the wake latch
-		 * instead: steady HLPM has it clear (successful
-		 * enter clears it) and keeps the plain return 0,
-		 * while a latched wake retries the exit here. The
-		 * exit packet is harmless when already out of
-		 * HLPM (see aod_exit), and on success aod_exit has
-		 * cleared aod and the latch, so fall through to
-		 * aod_enter in the same event and restore HLPM at
-		 * the landed level -- on HW-B that is a redundant
-		 * exit+enter burst with the same settled state.
-		 * On exit failure retain aod and the latch and
-		 * return 0 (the pre-patch behaviour for this
-		 * branch): the next brightness event, 0 or
-		 * nonzero, retries. The keep-flag retry above has
-		 * already run for this event (749909ee0).
-		 */
-		if (!ctx->aod_exit_pending)
-			return 0;
-		ret = s6e3fa9_panel_aod_exit(ctx);
-		if (ret < 0) {
-			dev_warn(&dsi->dev, "aod exit retry at brightness 0 failed: %d (retained)\n",
-				 ret);
-			return 0;
-		}
-		return s6e3fa9_panel_aod_enter(ctx);
-	}
-	/* In-HLPM adjust: latched-wake events already exited (or
-	 * fell through on failure) above and must land gamma here;
-	 * only unlatched writes take the TX_LPM_BL_CMD redirect.
-	 */
-	if (ctx->aod && brightness > 0 && !ctx->aod_exit_pending)
-		return s6e3fa9_panel_aod_adjust(ctx, brightness);
 	if (ctx->is_uk01) {
 		if (brightness > 365)
 			brightness = 365;
@@ -1754,90 +1645,137 @@ static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
 		cd = s6e3fa9_cd_by_level[brightness];
 	}
 
-gamma_packet:
-	acl[1] = brightness <= 255 ? (ctx->is_uk01 ? 0x03 : 0x02) : 0x01;
-	p53[1] = brightness <= 255 ? 0x28 : 0xe8;
-	pb5[2] = ctx->is_uk01 ? 0x89 : 0x8d;
-	pb5[3] = brightness <= 255 ? 0x10 :
-		 (ctx->is_uk01 ? s6e3fa9_uk01_elvss(cd) : s6e3fa9_elvss(cd));
-	p51[1] = (cd >> 8) & 3;
-	p51[2] = cd & 0xff;
+	acl = brightness <= 255 ? (ctx->is_uk01 ? 0x03 : 0x02) : 0x01;
+	p53 = brightness <= 255 ? 0x28 : 0xe8;
+	b5_2 = ctx->is_uk01 ? 0x89 : 0x8d;
+	elvss = brightness <= 255 ? 0x10 :
+		(ctx->is_uk01 ? s6e3fa9_uk01_elvss(cd) :
+				s6e3fa9_elvss(cd));
+	cd_hi = (cd >> 8) & 3;
+	cd_lo = cd & 0xff;
 
-	/* Stock gamma-mode2 packet: ACL on, LEVEL1-wrapped 53/B5/51
-	 * (51 carries the candela-mapped cd value, not the raw level;
-	 * B5 byte 2 is the stock template byte, byte 1 the panel
-	 * temperature, default 20 C), then VINT (UM06 only).
+	/* Downstream ss_normal_brightness_packet_set() / TX_BRIGHT_CTRL:
+	 * LEVEL1-wrapped ACL, LEVEL1-wrapped gamma_mode2 (39 DCS-long
+	 * 53/B5/51), then UM06-only LEVEL1-wrapped VINT. One command set
+	 * with the shared downstream retry/batching sender.
 	 */
-	ret = s6e3fa9_dcs_write(dsi, (const u8[]){0xf0, 0x5a, 0x5a}, 3);
-	if (ret < 0)
-		return ret;
-	ret = s6e3fa9_dcs_write(dsi, acl, sizeof(acl));
-	if (ret < 0)
-		return ret;
-	ret = s6e3fa9_dcs_write(dsi, (const u8[]){0xf0, 0xa5, 0xa5}, 3);
-	if (ret < 0)
-		return ret;
-	ret = s6e3fa9_dcs_write(dsi, (const u8[]){0xf0, 0x5a, 0x5a}, 3);
-	if (ret < 0)
-		return ret;
-	ret = s6e3fa9_dcs_write(dsi, p53, sizeof(p53));
-	if (ret < 0)
-		return ret;
-	ret = s6e3fa9_dcs_write(dsi, pb5, sizeof(pb5));
-	if (ret < 0)
-		return ret;
-	ret = s6e3fa9_dcs_write(dsi, p51, sizeof(p51));
-	if (ret < 0)
-		return ret;
-	ret = s6e3fa9_dcs_write(dsi, (const u8[]){0xf0, 0xa5, 0xa5}, 3);
-	if (ret < 0)
-		return ret;
-
-	/* VINT (F4) exists only on UM06; UK01 vint func is NULL. */
+	cmds[count++] = (struct s6e3fa9_cmd)S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a);
+	cmds[count++] = (struct s6e3fa9_cmd)S6E3FA9_CMD(0x29, 0, 0x55, acl);
+	cmds[count++] = (struct s6e3fa9_cmd)S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5);
+	cmds[count++] = (struct s6e3fa9_cmd)S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a);
+	cmds[count++] = (struct s6e3fa9_cmd)S6E3FA9_CMD(0x39, 0, 0x53, p53);
+	cmds[count++] = (struct s6e3fa9_cmd)S6E3FA9_CMD(0x39, 0, 0xb5, 0x14,
+						       b5_2, elvss);
+	cmds[count++] = (struct s6e3fa9_cmd)S6E3FA9_CMD(0x39, 0, 0x51,
+						       cd_hi, cd_lo);
+	cmds[count++] = (struct s6e3fa9_cmd)S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5);
 	if (!ctx->is_uk01) {
-		ret = s6e3fa9_dcs_write(dsi, (const u8[]){0xf0, 0x5a, 0x5a}, 3);
-		if (ret < 0)
-			return ret;
-		ret = s6e3fa9_dcs_write(dsi, (const u8[]){0xf4, 0xcc}, 2);
-		if (ret < 0)
-			return ret;
-		ret = s6e3fa9_dcs_write(dsi, (const u8[]){0xf0, 0xa5, 0xa5}, 3);
-		if (ret < 0)
-			return ret;
+		cmds[count++] = (struct s6e3fa9_cmd)S6E3FA9_CMD(0x29, 0, 0xf0,
+							       0x5a, 0x5a);
+		cmds[count++] = (struct s6e3fa9_cmd)S6E3FA9_CMD(0x29, 0, 0xf4,
+							       0xcc);
+		cmds[count++] = (struct s6e3fa9_cmd)S6E3FA9_CMD(0x29, 0, 0xf0,
+							       0xa5, 0xa5);
 	}
 
+	ret = s6e3fa9_tx_cmd_set(ctx, cmds, count, false, &ok);
 	ctx->brightness = brightness;
-	/*
-	 * Gamma landed after a failed latched-wake exit (ctx->aod
-	 * still set): on HW-A panels the gamma 53 above already
-	 * exited HLPM in hardware, leaving sw=T/hw=F until the
-	 * next brightness event retries the exit (:1551, F2).
-	 * Retry the exit once here, in the same event. This is
-	 * safe on HW-B too: aod_exit clears aod only when its own
-	 * 53-off landed (lock-NACK snapshot included), and a
-	 * pre-53 retry failure retains aod+pending for the next
-	 * event, exactly as now. If the retry cleared aod, redo
-	 * the gamma packet so the settled wire order stays
-	 * exit-then-gamma. The redo cannot loop: it is entered
-	 * only with aod already clear, and gamma never sets it.
-	 */
-	if (ctx->aod) {
-		ret = s6e3fa9_panel_aod_exit(ctx);
-		if (!ctx->aod)
-			goto gamma_packet;
-		dev_warn(&dsi->dev, "aod exit retry after gamma failed: %d (retained)\n",
-			 ret);
+	if (!ok) {
+		dev_warn(&ctx->dsi->dev,
+			 "brightness command set failed: %d\n", ret);
+		return ret < 0 ? ret : -EIO;
 	}
-	/*
-	 * Clear a latched wake only once HLPM is actually exited.
-	 * A failed aod_exit above leaves ctx->aod set and falls
-	 * through to this gamma packet; clearing the latch here
-	 * would strand HLPM: the next nonzero write would take
-	 * the in-HLPM adjust redirect instead of retrying exit.
-	 */
-	if (!ctx->aod)
-		ctx->aod_exit_pending = false;
+	return 0;
+}
 
+static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
+{
+	struct mipi_dsi_device *dsi = bl_get_data(bl);
+	struct s6e3fa9_panel *ctx = mipi_dsi_get_drvdata(dsi);
+	unsigned int brightness = backlight_get_brightness(bl);
+	unsigned int max_brightness = ctx->is_uk01 ? 365 : 425;
+	bool ok;
+	int ret;
+
+	/* .enable() already sent the panel-on_post brightness packet; skip
+	 * the immediate drm_panel_enable() backlight_enable() replay.
+	 */
+	if (ctx->skip_next_brightness) {
+		ctx->skip_next_brightness = false;
+		return 0;
+	}
+
+	/* Stock sends no brightness packet on the off path. */
+	if (backlight_is_blank(bl))
+		return 0;
+
+	/* At brightness 0 before the panel is marked enabled, keep the
+	 * last normal level for the HLPM nit mapping; the outer
+	 * drm_panel_enable() backlight replay runs after panel.enabled is set.
+	 */
+	if (brightness == 0 && !ctx->panel.enabled)
+		return 0;
+
+	/* Latched wake out of HLPM: downstream ss_panel_lpm_ctrl(false)
+	 * exits self-display, turns LPM off, restores brightness, arms
+	 * display-on for the next commit, then waits 34 ms.
+	 */
+	if (ctx->aod && brightness > 0 && ctx->aod_exit_pending) {
+		if (brightness > max_brightness)
+			brightness = max_brightness;
+		ctx->brightness = brightness;
+		ret = s6e3fa9_panel_aod_exit(ctx);
+		if (ret < 0)
+			dev_warn(&dsi->dev, "aod exit failed: %d\n", ret);
+		return 0;
+	}
+
+	/* Keep-flag display-on net: armed when deferred post-commit
+	 * display-on failed. One downstream-style command set attempt
+	 * (shared retry inside the sender), retained on failure.
+	 */
+	if (ctx->wait_disp_on && ctx->panel.enabled) {
+		ret = s6e3fa9_tx_cmd_set(ctx, s6e3fa9_display_on_cmds,
+					 ARRAY_SIZE(s6e3fa9_display_on_cmds),
+					 false, &ok);
+		if (ok) {
+			ctx->wait_disp_on = false;
+		} else {
+			dev_warn(&dsi->dev,
+				 "keep-flag display-on retry failed: %d (retained)\n",
+				 ret);
+		}
+	}
+
+	/* HLPM trigger: brightness 0 while enabled and not already in HLPM
+	 * enters LPM at the nit mapped from the last normal level.
+	 */
+	if (brightness == 0 && !ctx->aod && ctx->panel.enabled) {
+		ret = s6e3fa9_panel_aod_enter(ctx);
+		if (ret < 0)
+			dev_warn(&dsi->dev, "aod enter failed: %d\n", ret);
+		return 0;
+	}
+	if (ctx->aod && brightness == 0) {
+		if (!ctx->aod_exit_pending)
+			return 0;
+		ret = s6e3fa9_panel_aod_exit(ctx);
+		if (ret < 0) {
+			dev_warn(&dsi->dev,
+				 "aod exit retry at brightness 0 failed: %d\n",
+				 ret);
+			return 0;
+		}
+		return s6e3fa9_panel_aod_enter(ctx);
+	}
+	/* In-HLPM adjust: unlatched nonzero writes send TX_LPM_BL_CMD. */
+	if (ctx->aod && brightness > 0 && !ctx->aod_exit_pending) {
+		s6e3fa9_panel_aod_adjust(ctx, brightness);
+		return 0;
+	}
+
+	s6e3fa9_send_brightness_packet(ctx, brightness);
+	ctx->aod_exit_pending = false;
 	return 0;
 }
 
@@ -1928,8 +1866,6 @@ static int s6e3fa9_panel_probe(struct mipi_dsi_device *dsi)
 		ctx->is_uk01 = true;
 	else if (saved_command_line && strstr(saved_command_line, "AMB667UM06"))
 		ctx->is_uk01 = false;
-	dev_info(dev, "panel variant is_uk01=%d\n", ctx->is_uk01);
-
 	ctx->brightness = 255;
 	ctx->panel.backlight = s6e3fa9_panel_create_backlight(ctx);
 	if (IS_ERR(ctx->panel.backlight))
