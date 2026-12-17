@@ -161,6 +161,9 @@ struct msm_dsi_host {
 
 	int tx_size;
 
+	u32 cmd_chain_len;
+	struct task_struct *cmd_chain_owner;
+
 	u8 *rx_buf;
 
 	struct regmap *sfpb;
@@ -1330,25 +1333,38 @@ void dsi_tx_buf_put_6g(struct msm_dsi_host *msm_host)
  * prepare cmd buffer to be txed
  */
 static int dsi_cmd_dma_add(struct msm_dsi_host *msm_host,
-			   const struct mipi_dsi_msg *msg)
+			   const struct mipi_dsi_msg *msg,
+			   u32 *dma_len)
 {
 	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
 	struct mipi_dsi_packet packet;
+	bool chained = msg->flags & (MIPI_DSI_MSG_CHAINED |
+				     MIPI_DSI_MSG_LASTCOMMAND);
+	bool last = !chained || (msg->flags & MIPI_DSI_MSG_LASTCOMMAND);
+	u32 offset = chained ? msm_host->cmd_chain_len : 0;
 	int len;
 	int ret;
 	u8 *data;
 
+	if (!chained && msm_host->cmd_chain_len) {
+		pr_warn("%s: dropping incomplete command chain (%u bytes)\n",
+			__func__, msm_host->cmd_chain_len);
+		msm_host->cmd_chain_len = 0;
+	}
+
 	ret = mipi_dsi_create_packet(&packet, msg);
 	if (ret) {
 		pr_err("%s: create packet failed, %d\n", __func__, ret);
+		msm_host->cmd_chain_len = 0;
 		return ret;
 	}
 	len = (packet.size + 3) & (~0x3);
 
-	if (len > msm_host->tx_size ||
+	if (offset + len > msm_host->tx_size ||
 	    (mipi_dsi_packet_format_is_long(msg->type) &&
-	     4 + packet.payload_length > msm_host->tx_size)) {
+	     offset + 4 + packet.payload_length > msm_host->tx_size)) {
 		pr_err("%s: packet size is too big\n", __func__);
+		msm_host->cmd_chain_len = 0;
 		return -EINVAL;
 	}
 
@@ -1356,14 +1372,17 @@ static int dsi_cmd_dma_add(struct msm_dsi_host *msm_host,
 	if (IS_ERR(data)) {
 		ret = PTR_ERR(data);
 		pr_err("%s: get vaddr failed, %d\n", __func__, ret);
+		msm_host->cmd_chain_len = 0;
 		return ret;
 	}
+
+	data += offset;
 
 	/* MSM specific command format in memory */
 	data[0] = packet.header[1];
 	data[1] = packet.header[2];
 	data[2] = packet.header[0];
-	data[3] = BIT(7); /* Last packet */
+	data[3] = last ? BIT(7) : 0; /* Last packet */
 	if (mipi_dsi_packet_format_is_long(msg->type))
 		data[3] |= BIT(6);
 	if (msg->rx_buf && msg->rx_len)
@@ -1379,6 +1398,13 @@ static int dsi_cmd_dma_add(struct msm_dsi_host *msm_host,
 
 	if (cfg_hnd->ops->tx_buf_put)
 		cfg_hnd->ops->tx_buf_put(msm_host);
+
+	*dma_len = chained ? offset + len : len;
+
+	if (chained && !last)
+		msm_host->cmd_chain_len = offset + len;
+	else
+		msm_host->cmd_chain_len = 0;
 
 	return len;
 }
@@ -1534,16 +1560,24 @@ static int dsi_cmd_dma_rx(struct msm_dsi_host *msm_host,
 static int dsi_cmds2buf_tx(struct msm_dsi_host *msm_host,
 				const struct mipi_dsi_msg *msg)
 {
+	bool chained = msg->flags & (MIPI_DSI_MSG_CHAINED |
+				     MIPI_DSI_MSG_LASTCOMMAND);
+	bool last = !chained || (msg->flags & MIPI_DSI_MSG_LASTCOMMAND);
 	int len, ret;
 	int bllp_len = msm_host->mode->hdisplay *
 			mipi_dsi_pixel_format_to_bpp(msm_host->format) / 8;
+	u32 chain_len;
 
-	len = dsi_cmd_dma_add(msm_host, msg);
+	len = dsi_cmd_dma_add(msm_host, msg, &chain_len);
 	if (len < 0) {
 		pr_err("%s: failed to add cmd type = 0x%x\n",
 			__func__,  msg->type);
+		msm_host->cmd_chain_len = 0;
 		return len;
 	}
+
+	if (!last)
+		return len;
 
 	/*
 	 * for video mode, do not send cmds more than
@@ -1555,20 +1589,24 @@ static int dsi_cmds2buf_tx(struct msm_dsi_host *msm_host,
 	 * actively streaming, we need to check more carefully if the
 	 * command can be fit into one BLLP.
 	 */
-	if ((msm_host->mode_flags & MIPI_DSI_MODE_VIDEO) && (len > bllp_len)) {
+	if ((msm_host->mode_flags & MIPI_DSI_MODE_VIDEO) &&
+	    (chain_len > bllp_len)) {
 		pr_err("%s: cmd cannot fit into BLLP period, len=%d\n",
-			__func__, len);
+			__func__, chain_len);
+		msm_host->cmd_chain_len = 0;
 		return -EINVAL;
 	}
 
-	ret = dsi_cmd_dma_tx(msm_host, len);
+	ret = dsi_cmd_dma_tx(msm_host, chain_len);
 	if (ret < 0) {
 		pr_err("%s: cmd dma tx failed, type=0x%x, data0=0x%x, len=%d, ret=%d\n",
-			__func__, msg->type, (*(u8 *)(msg->tx_buf)), len, ret);
+			__func__, msg->type, (*(u8 *)(msg->tx_buf)), chain_len, ret);
+		msm_host->cmd_chain_len = 0;
 		return ret;
-	} else if (ret < len) {
+	} else if (ret < chain_len) {
 		pr_err("%s: cmd dma tx failed, type=0x%x, data0=0x%x, ret=%d len=%d\n",
-			__func__, msg->type, (*(u8 *)(msg->tx_buf)), ret, len);
+			__func__, msg->type, (*(u8 *)(msg->tx_buf)), ret, chain_len);
+		msm_host->cmd_chain_len = 0;
 		return -EIO;
 	}
 
@@ -1759,14 +1797,39 @@ static ssize_t dsi_host_transfer(struct mipi_dsi_host *host,
 					const struct mipi_dsi_msg *msg)
 {
 	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
+	bool owns_chain, last;
+	bool locked = false;
 	int ret;
 
 	if (!msg || !msm_host->power_on)
 		return -EINVAL;
 
-	mutex_lock(&msm_host->cmd_mutex);
+	/*
+	 * A chained command keeps cmd_mutex across its partial
+	 * transfers until LASTCOMMAND, so no other DSI sender can
+	 * interleave with the accumulated command DMA chain.
+	 */
+	owns_chain = msm_host->cmd_chain_owner == current;
+	last = !(msg->flags & MIPI_DSI_MSG_CHAINED) ||
+	       (msg->flags & MIPI_DSI_MSG_LASTCOMMAND);
+
+	if (!owns_chain) {
+		mutex_lock(&msm_host->cmd_mutex);
+		locked = true;
+		msm_host->cmd_chain_len = 0;
+	}
+
 	ret = msm_dsi_manager_cmd_xfer(msm_host->id, msg);
-	mutex_unlock(&msm_host->cmd_mutex);
+
+	if (last || ret < 0) {
+		if (ret < 0)
+			msm_host->cmd_chain_len = 0;
+		msm_host->cmd_chain_owner = NULL;
+		if (locked || owns_chain)
+			mutex_unlock(&msm_host->cmd_mutex);
+	} else if (locked) {
+		msm_host->cmd_chain_owner = current;
+	}
 
 	return ret;
 }
@@ -2493,6 +2556,7 @@ int msm_dsi_host_disable(struct mipi_dsi_host *host)
 {
 	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
 
+	msm_host->cmd_chain_len = 0;
 	msm_host->enabled = false;
 	dsi_op_mode_config(msm_host,
 		!!(msm_host->mode_flags & MIPI_DSI_MODE_VIDEO), false);

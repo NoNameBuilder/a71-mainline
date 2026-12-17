@@ -20,6 +20,10 @@ struct drm_dsc_picture_parameter_set;
 #define MIPI_DSI_MSG_REQ_ACK	BIT(0)
 /* use Low Power Mode to transmit message */
 #define MIPI_DSI_MSG_USE_LPM	BIT(1)
+/* part of an accumulated MSM DSI command DMA chain */
+#define MIPI_DSI_MSG_CHAINED	BIT(2)
+/* final packet of an accumulated MSM DSI command DMA chain */
+#define MIPI_DSI_MSG_LASTCOMMAND	BIT(3)
 
 /**
  * struct mipi_dsi_msg - read/write DSI buffer

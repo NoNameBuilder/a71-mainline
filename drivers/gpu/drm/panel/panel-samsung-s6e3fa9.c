@@ -122,9 +122,10 @@ static int s6e3fa9_panel_on(struct mipi_dsi_device *dsi, bool is_uk01)
 	}
 
 	/* Self-mask image/on, brightness, FFC and display-on (0x29) are
-	 * sent from .enable in downstream order: panel_on_post self-mask
-	 * image -> self_mask_on (0x7a) -> brightness gamma -> FFC ->
-	 * deferred display-on after the first post-commit frame update.
+	 * sent from .enable: panel_on_post self-mask image -> self_mask_on
+	 * (0x7a) -> brightness gamma -> FFC -> display-on. The image write
+	 * is batched into <=200-byte MSM DSI command DMA chains with
+	 * bounded per-chain retries, matching downstream tx_cmd_set.
 	 */
 
 	return dsi_ctx.accum_err;
@@ -1214,19 +1215,101 @@ static const u8 s6e3fa9_self_mask_img[] = {
 
 static_assert(ARRAY_SIZE(s6e3fa9_self_mask_img) % 16 == 0);
 
+#define S6E3FA9_SELF_MASK_PKT_LEN	17
+#define S6E3FA9_SELF_MASK_PKT_DMA_LEN	24
+#define S6E3FA9_SELF_MASK_MAX_CHAIN	200
+#define S6E3FA9_SELF_MASK_TRIES	6
+
+static int s6e3fa9_dsi_generic_write_flags(struct mipi_dsi_device *dsi,
+					   const void *buf, size_t len,
+					   u16 flags)
+{
+	const struct mipi_dsi_host_ops *ops = dsi->host->ops;
+	struct mipi_dsi_msg msg = {
+		.channel = dsi->channel,
+		.type = MIPI_DSI_GENERIC_LONG_WRITE,
+		.flags = flags,
+		.tx_len = len,
+		.tx_buf = buf,
+	};
+
+	if (!ops || !ops->transfer)
+		return -ENOSYS;
+
+	if (dsi->mode_flags & MIPI_DSI_MODE_LPM)
+		msg.flags |= MIPI_DSI_MSG_USE_LPM;
+
+	return ops->transfer(dsi->host, &msg);
+}
+
 static void
 s6e3fa9_self_mask_img_write_multi(struct mipi_dsi_multi_context *dsi_ctx)
 {
-	u8 buf[17];
-	size_t i;
+	struct mipi_dsi_device *dsi = dsi_ctx->dsi;
+	size_t i = 0;
+
+	if (dsi_ctx->accum_err)
+		return;
 
 	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xf0, 0x5a, 0x5a);
 	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x75, 0x10);
-	for (i = 0; i < ARRAY_SIZE(s6e3fa9_self_mask_img); i += 16) {
-		buf[0] = i ? 0x5c : 0x4c;
-		memcpy(&buf[1], &s6e3fa9_self_mask_img[i], 16);
-		mipi_dsi_generic_write_multi(dsi_ctx, buf, sizeof(buf));
+	if (dsi_ctx->accum_err)
+		return;
+
+	while (i < ARRAY_SIZE(s6e3fa9_self_mask_img)) {
+		size_t count = 0;
+		size_t j;
+		int attempt;
+		int ret = -EIO;
+		bool sent = false;
+
+		while (i + count < ARRAY_SIZE(s6e3fa9_self_mask_img) &&
+		       (count + 1) * S6E3FA9_SELF_MASK_PKT_DMA_LEN <=
+			       S6E3FA9_SELF_MASK_MAX_CHAIN)
+			count++;
+
+		/* Downstream batches at most 200 DMA bytes per chain
+		 * and runs up to 6 attempts per command (retry = 5).
+		 * Retrying the whole chain is safe because non-last
+		 * commands only fill the host command buffer; hardware
+		 * starts only on the LASTCOMMAND transfer.
+		 */
+		for (attempt = 0; attempt < S6E3FA9_SELF_MASK_TRIES;
+		     attempt++) {
+			bool ok = true;
+			u8 buf[S6E3FA9_SELF_MASK_PKT_LEN];
+
+			for (j = 0; j < count; j++) {
+				u16 flags = MIPI_DSI_MSG_CHAINED;
+				size_t idx = (i + j) * 16;
+
+				buf[0] = (i + j) ? 0x5c : 0x4c;
+				memcpy(&buf[1],
+				       &s6e3fa9_self_mask_img[idx], 16);
+				if (j == count - 1)
+					flags |= MIPI_DSI_MSG_LASTCOMMAND;
+				ret = s6e3fa9_dsi_generic_write_flags(dsi, buf,
+								      sizeof(buf),
+								      flags);
+				if (ret < 0) {
+					ok = false;
+					break;
+				}
+			}
+
+			if (ok) {
+				sent = true;
+				break;
+			}
+		}
+
+		if (!sent) {
+			dsi_ctx->accum_err = ret;
+			return;
+		}
+		i += count;
 	}
+
 	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0x75, 0x00);
 	mipi_dsi_dcs_write_seq_multi(dsi_ctx, 0xf0, 0xa5, 0xa5);
 }
@@ -1255,12 +1338,15 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 
 	/* Stock panel_on_post order (S6E3FA9 UM06): self-mask image and
 	 * self-mask on (0x7a) first, then brightness gamma, then FFC,
-	 * then deferred display-on (0x29) on the first frame update.
+	 * then display-on (0x29). Downstream defers 0x29 to the first
+	 * post-commit frame update; this path runs before the first
+	 * kickoff, so synchronous 0x29 cannot land inside frame DMA.
 	 * drm_panel_enable replays the backlight update afterwards; the
 	 * duplicate packet is idempotent. UK01 has no self-mask state.
 	 */
 	if (!ctx->is_uk01) {
 		struct mipi_dsi_multi_context mask_ctx = { .dsi = ctx->dsi };
+		int attempt;
 
 		s6e3fa9_self_mask_img_write_multi(&mask_ctx);
 		if (mask_ctx.accum_err) {
@@ -1268,7 +1354,14 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 				 "self-mask img failed: %d (mask left off)\n",
 				 mask_ctx.accum_err);
 		} else {
-			s6e3fa9_self_mask_on_multi(&mask_ctx);
+			for (attempt = 0;
+			     attempt < S6E3FA9_SELF_MASK_TRIES;
+			     attempt++) {
+				mask_ctx.accum_err = 0;
+				s6e3fa9_self_mask_on_multi(&mask_ctx);
+				if (!mask_ctx.accum_err)
+					break;
+			}
 			if (mask_ctx.accum_err)
 				dev_warn(&ctx->dsi->dev,
 					 "self-mask on failed: %d (continuing)\n",
@@ -1316,15 +1409,13 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 				 dsi_ctx.accum_err);
 	}
 
-	/*
-	 * Display-on (0x29) is sent synchronously here, still in HS
-	 * (LPM cleared above). Stock defers 0x29 to the first
-	 * post-commit frame-update event so it cannot land inside a
-	 * frame DMA; in the DRM modeset path .enable likewise runs
-	 * before the first kickoff, so no frame DMA can be in flight
-	 * yet. The previous blind 50 ms delayed-work timer could fire
-	 * mid-DMA (cmd-mode host transfers do not wait for the MDP
-	 * frame engine), interleaving a DCS command with pixel data.
+	/* Display-on (0x29) is sent synchronously here, still in HS
+	 * (LPM cleared above). Downstream defers it to the first
+	 * FRAME_UPDATE_POST after commit completion; in the DRM modeset
+	 * path .enable runs before the first kickoff, so no frame DMA can
+	 * be in flight yet and synchronous 0x29 cannot interleave with
+	 * pixel data. The removed 50 ms delayed-work timer could fire
+	 * mid-DMA.
 	 */
 	{
 		int attempt;
