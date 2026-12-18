@@ -51,6 +51,15 @@
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
+
+		fb0: framebuffer {
+			compatible = "simple-framebuffer";
+			memory-region = <&cont_splash_mem>;
+			width = <1080>;
+			height = <2400>;
+			stride = <(1080 * 4)>;
+			format = "a8r8g8b8";
+		};
 	};
 
 	/* ABL ufdt overlay symbol (downstream vbmeta node); inert stub. */
