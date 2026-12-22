@@ -18,11 +18,13 @@ properties:
     maxItems: 1
 
   clocks:
+    minItems: 1
     items:
       - description: LPASS Core voting clock
       - description: LPASS Audio voting clock
 
   clock-names:
+    minItems: 1
     items:
       - const: core
       - const: audio

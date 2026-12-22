@@ -14,12 +14,10 @@
 #include <linux/input/touchscreen.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
-#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/pm_runtime.h>
 #include <linux/regulator/consumer.h>
-#include <linux/timekeeping.h>
 
 /* commands */
 #define S6SY761_SENSE_ON		0x10
@@ -48,13 +46,9 @@
 #define S6SY761_FW_CHUNK_SIGN		0x53434654 /* 'TFCS' */
 #define S6SY761_FW_PAGE_SIZE		512
 #define S6SY761_FW_VERIFY_CHUNK		1024
-#define S6SY761_FW_WRITE_CHUNK		256
 #define S6SY761_TS_MODE_FLASH		4
-/* P4 alternative: no retry attempt once the flash loop has run this long
- * and the IC is freshly valid+APP (see s6sy761_fw_update). */
-#define S6SY761_FW_RETRY_DEADLINE_MS	8000
 
-/* Stock/LOS select the fw bin by cmdline lcd_id byte (no panel coupling). */
+/* Select the firmware variant from the command-line LCD ID byte. */
 static int s6sy761_lcd_id = -EINVAL;
 static int s6sy761_parse_lcd_id(char *val)
 {
@@ -144,7 +138,6 @@ enum s6sy761_regulators {
 
 struct s6sy761_data {
 	struct i2c_client *client;
-	struct gpio_desc *reset_gpio;
 	struct gpio_desc *irq_gpio;
 	struct mutex lock;
 	struct regulator_bulk_data regulators[2];
@@ -153,7 +146,6 @@ struct s6sy761_data {
 	struct touchscreen_properties prop;
 	bool irq_requested;
 	bool powered; /* under lock */
-	u32 sense_gen; /* landed sense writes, under input->mutex */
 
 	u8 data[S6SY761_EVENT_SIZE * S6SY761_EVENT_COUNT];
 
@@ -163,9 +155,8 @@ struct s6sy761_data {
 	u8 boot_ver[3];
 };
 
-/* Single powered-gated attempt under sdata->lock (no retry sleep). */
-static int s6sy761_write_once(struct s6sy761_data *sdata,
-			      const u8 *buf, int len)
+static int s6sy761_write_burst(struct s6sy761_data *sdata,
+			       const u8 *buf, int len)
 {
 	int ret;
 
@@ -176,26 +167,10 @@ static int s6sy761_write_once(struct s6sy761_data *sdata,
 	}
 	ret = i2c_master_send(sdata->client, buf, len);
 	mutex_unlock(&sdata->lock);
-	return ret == len ? 0 : (ret < 0 ? ret : -EIO);
-}
 
-/* Bulk I2C helpers for the fw path (LOS retry x3/1ms shape). */
-static int s6sy761_write_burst(struct s6sy761_data *sdata,
-			       const u8 *buf, int len)
-{
-	int ret = -EIO, i;
-
-	for (i = 0; i < 3; i++) {
-		ret = s6sy761_write_once(sdata, buf, len);
-		if (!ret || i == 2)
-			return ret;
-		/* Drop lock across retry sleep: a freezable
-		 * task frozen here would otherwise block
-		 * resume's power_on forever (resume runs
-		 * before thaw; frozen holder cannot release). */
-		usleep_range(1000, 1000);
-	}
-	return ret;
+	if (ret < 0)
+		return ret;
+	return ret == len ? 0 : -EIO;
 }
 
 static int s6sy761_read_reg(struct s6sy761_data *sdata, u8 reg,
@@ -207,31 +182,19 @@ static int s6sy761_read_reg(struct s6sy761_data *sdata, u8 reg,
 		{ .addr = sdata->client->addr, .flags = I2C_M_RD,
 		  .len = len, .buf = buf },
 	};
-	int ret = -EIO, i;
+	int ret;
 
 	mutex_lock(&sdata->lock);
-	for (i = 0; i < 3; i++) {
-		if (!sdata->powered) {
-			mutex_unlock(&sdata->lock);
-			return -EIO;
-		}
-		ret = i2c_transfer(sdata->client->adapter, msgs, 2);
-		if (ret == 2) {
-			mutex_unlock(&sdata->lock);
-			return 0;
-		}
-		if (i < 2) {
-			/* Drop lock across retry sleep: a freezable
-			 * task frozen here would otherwise block
-			 * resume's power_on forever (resume runs
-			 * before thaw; frozen holder cannot release). */
-			mutex_unlock(&sdata->lock);
-			usleep_range(1000, 1000);
-			mutex_lock(&sdata->lock);
-		}
+	if (!sdata->powered) {
+		mutex_unlock(&sdata->lock);
+		return -EIO;
 	}
+	ret = i2c_transfer(sdata->client->adapter, msgs, ARRAY_SIZE(msgs));
 	mutex_unlock(&sdata->lock);
-	return ret < 0 ? ret : -EIO;
+
+	if (ret < 0)
+		return ret;
+	return ret == ARRAY_SIZE(msgs) ? 0 : -EIO;
 }
 
 /*
@@ -254,31 +217,19 @@ static int s6sy761_read_events(struct s6sy761_data *sdata, u16 n_events)
 			.buf	= sdata->data + S6SY761_EVENT_SIZE,
 		},
 	};
-	int ret = -EIO, i;
+	int ret;
 
 	mutex_lock(&sdata->lock);
-	for (i = 0; i < 3; i++) {
-		if (!sdata->powered) {
-			mutex_unlock(&sdata->lock);
-			return -EIO;
-		}
-		ret = i2c_transfer(sdata->client->adapter, msgs, ARRAY_SIZE(msgs));
-		if (ret == ARRAY_SIZE(msgs)) {
-			mutex_unlock(&sdata->lock);
-			return 0;
-		}
-		if (i < 2) {
-			/* Drop lock across retry sleep: a freezable
-			 * task frozen here would otherwise block
-			 * resume's power_on forever (resume runs
-			 * before thaw; frozen holder cannot release). */
-			mutex_unlock(&sdata->lock);
-			usleep_range(1000, 1000);
-			mutex_lock(&sdata->lock);
-		}
+	if (!sdata->powered) {
+		mutex_unlock(&sdata->lock);
+		return -EIO;
 	}
+	ret = i2c_transfer(sdata->client->adapter, msgs, ARRAY_SIZE(msgs));
 	mutex_unlock(&sdata->lock);
-	return ret < 0 ? ret : -EIO;
+
+	if (ret < 0)
+		return ret;
+	return ret == ARRAY_SIZE(msgs) ? 0 : -EIO;
 }
 
 static void s6sy761_report_coordinates(struct s6sy761_data *sdata,
@@ -403,19 +354,7 @@ static irqreturn_t s6sy761_irq_handler(int irq, void *dev)
 	int ret;
 	u8 n_events;
 
-	/* LOS sec_ts_irq_thread (sec_ts.c:1640): pin high on thread
-	 * entry means no event is latched in the IC (LEVEL_LOW holds
-	 * the pin until the stack is drained) -- spurious or already
-	 * drained IRQ. Return without touching the bus; a spurious
-	 * ONE read here costs retry x3 GENI-GPI transfers and a
-	 * "failed to read events" line. Skipped when irq_gpio is
-	 * NULL (no interrupt-gpios), keeping the unconditional path.
-	 * Genuine events arriving during processing re-trigger on
-	 * unmask: LEVEL_LOW + ONESHOT, line still low. == 1, not
-	 * truthy: gpiod_get_value_cansleep returns -errno on
-	 * failure, which must fail open to the read path below
-	 * rather than suppress a latched event.
-	 */
+	/* Level-low IRQ; a high line means no event is latched. */
 	if (sdata->irq_gpio &&
 	    gpiod_get_value_cansleep(sdata->irq_gpio) == 1)
 		return IRQ_HANDLED;
@@ -461,12 +400,8 @@ static int s6sy761_input_open(struct input_dev *dev)
 	struct s6sy761_data *sdata = input_get_drvdata(dev);
 
 	u8 cmd = S6SY761_SENSE_ON;
-	int ret;
 
-	ret = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
-	if (!ret)
-		sdata->sense_gen++;
-	return ret;
+	return s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
 }
 
 static void s6sy761_input_close(struct input_dev *dev)
@@ -479,8 +414,6 @@ static void s6sy761_input_close(struct input_dev *dev)
 	ret = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
 	if (ret)
 		dev_err(&sdata->client->dev, "failed to turn off sensing\n");
-	else
-		sdata->sense_gen++;
 }
 
 static ssize_t s6sy761_sysfs_devid(struct device *dev,
@@ -499,90 +432,38 @@ static struct attribute *s6sy761_sysfs_attrs[] = {
 };
 ATTRIBUTE_GROUPS(s6sy761_sysfs);
 
-static void s6sy761_ktime_msleep(unsigned int ms)
-{
-	u64 deadline, now, remain_us;
-
-	/*
-	 * Tick-independent replacement for msleep(ms): sleep in <=10ms
-	 * hrtimer (usleep_range) chunks against a monotonic ktime
-	 * deadline, so a stalled jiffies tick cannot park the caller
-	 * and the total sleep stays >= ms even if a chunk returns
-	 * early. Per-call deadline (not one overall deadline for
-	 * wait_boot_ready): preserves the >=20ms spacing between
-	 * polls irrespective of read latency.
-	 */
-	deadline = ktime_get_mono_fast_ns() + (u64)ms * NSEC_PER_MSEC;
-	now = ktime_get_mono_fast_ns();
-	while ((s64)(deadline - now) > 0) {
-		remain_us = DIV_ROUND_UP(deadline - now, NSEC_PER_USEC);
-		usleep_range(min_t(u64, remain_us, 10000),
-			     min_t(u64, remain_us, 10000));
-		now = ktime_get_mono_fast_ns();
-	}
-}
-
 static int s6sy761_wait_boot_ready(struct s6sy761_data *sdata)
 {
-	u8 buffer[S6SY761_EVENT_SIZE] = { 0 };
+	u8 buffer[S6SY761_EVENT_SIZE];
 	u8 event;
 	int retry;
-	int errors = 0;
 	int ret;
 
-	/* Samsung sec_ts_wait_for_ready: poll, hard-fail on timeout. */
 	for (retry = 0; retry <= 100; retry++) {
-		if (sdata->irq_gpio &&
-		    gpiod_get_value_cansleep(sdata->irq_gpio) == 1) {
-			s6sy761_ktime_msleep(20);
-			continue;
-		}
 		ret = s6sy761_read_reg(sdata, S6SY761_READ_ONE_EVENT,
 				       buffer, S6SY761_EVENT_SIZE);
-		if (ret < 0) {
-			/* GENI-GPI absent-slave reads hang ~1s each; bound error
-			 * retries instead of downstream's unbounded-on-error loop,
-			 * otherwise a loser probe on ST units takes ~100s.
-			 */
-			if (++errors >= 3)
-				return ret;
-			s6sy761_ktime_msleep(20);
-			continue;
-		}
-		errors = 0;
+		if (ret)
+			return ret;
 		event = (buffer[0] >> 2) & 0xf;
 		if ((event == S6SY761_EVENT_INFO ||
 		     event == S6SY761_EVENT_VENDOR_INFO) &&
 		    buffer[1] == S6SY761_INFO_BOOT_COMPLETE)
 			return 0;
-		s6sy761_ktime_msleep(20);
+		msleep(20);
 	}
 
 	return -ETIMEDOUT;
 }
 
-static int s6sy761_power_on_raw(struct s6sy761_data *sdata)
+static int s6sy761_power_enable(struct s6sy761_data *sdata)
 {
-	u64 deadline, now, remain_us;
 	int ret;
 
-	/* Force a real power cycle even if bootloader/DT left the rails
-	 * on: the IC only exits reset cleanly from dvdd then avdd.
-	 * Power-down order and delays follow downstream sec_ts_power
-	 * (avdd off, 4 ms, dvdd off; dvdd on, 1 ms, avdd on).
-	 */
-	regulator_force_disable(sdata->regulators[S6SY761_REGULATOR_AVDD].consumer);
-	s6sy761_ktime_msleep(4);
-	if (sdata->vdd)
-		regulator_force_disable(sdata->vdd);
-	s6sy761_ktime_msleep(10);
-
-	/* dvdd first (LOS sec_ts_power order), when DT provides it. */
 	if (sdata->vdd) {
 		ret = regulator_enable(sdata->vdd);
 		if (ret)
 			return ret;
-		s6sy761_ktime_msleep(1);
+		msleep(1);
 	}
 
 	ret = regulator_bulk_enable(1,
@@ -593,46 +474,24 @@ static int s6sy761_power_on_raw(struct s6sy761_data *sdata)
 		return ret;
 	}
 
-	/* Helpers gate on this; cleared under lock in power_off. */
+	mutex_lock(&sdata->lock);
 	sdata->powered = true;
+	mutex_unlock(&sdata->lock);
 
-	/* Stock powers the IC through a reset pulse on the shared
-	 * touch-reset net; pulse low then release before polling boot. */
-	if (sdata->reset_gpio) {
-		gpiod_set_value_cansleep(sdata->reset_gpio, 0);
-		s6sy761_ktime_msleep(10);
-		gpiod_set_value_cansleep(sdata->reset_gpio, 1);
-	}
-
-	/*
-	 * >=140ms reset settle before s6sy761_wait_boot_ready().
-	 * Tick-independent replacement for msleep(140): sleep in
-	 * <=10ms hrtimer (usleep_range) chunks against a monotonic
-	 * ktime deadline, so a stalled jiffies tick cannot park probe
-	 * here and a chunk returning early (signal) re-sleeps the
-	 * remainder instead of shortening the settle. No ready-pin
-	 * early exit: the pin is not meaningful until the settle
-	 * elapses, and wait_boot_ready owns pin polling. Busy udelay
-	 * chunks (dwc3 pattern) are unnecessary in this sleepable
-	 * path, which also runs on resume.
-	 */
-	deadline = ktime_get_mono_fast_ns() + 140ULL * NSEC_PER_MSEC;
-	now = ktime_get_mono_fast_ns();
-	while ((s64)(deadline - now) > 0) {
-		remain_us = DIV_ROUND_UP(deadline - now, NSEC_PER_USEC);
-		usleep_range(min_t(u64, remain_us, 10000),
-			     min_t(u64, remain_us, 10000));
-		now = ktime_get_mono_fast_ns();
-	}
+	msleep(140);
 
 	return 0;
 }
 
 static int s6sy761_power_on(struct s6sy761_data *sdata)
 {
+	u8 boot;
+	u8 buf[3] = { S6SY761_TOUCH_FUNCTION,
+		      S6SY761_MASK_TOUCH | S6SY761_MASK_PALM |
+		      S6SY761_MASK_WET, 0 };
 	int ret;
 
-	ret = s6sy761_power_on_raw(sdata);
+	ret = s6sy761_power_enable(sdata);
 	if (ret)
 		return ret;
 
@@ -640,10 +499,8 @@ static int s6sy761_power_on(struct s6sy761_data *sdata)
 	if (ret)
 		return ret;
 
-	u8 boot;
-
 	ret = s6sy761_read_reg(sdata, S6SY761_BOOT_STATUS, &boot, 1);
-	if (ret < 0)
+	if (ret)
 		return ret;
 
 	/* for some reasons the device might be stuck in the bootloader */
@@ -651,12 +508,7 @@ static int s6sy761_power_on(struct s6sy761_data *sdata)
 		return -ENODEV;
 
 	/* enable touch functionality */
-	u8 buf[3] = { S6SY761_TOUCH_FUNCTION, S6SY761_MASK_TOUCH | S6SY761_MASK_PALM | S6SY761_MASK_WET, 0 };
-	ret = s6sy761_write_burst(sdata, buf, sizeof(buf));
-	if (ret)
-		return ret;
-
-	return 0;
+	return s6sy761_write_burst(sdata, buf, sizeof(buf));
 }
 
 static int s6sy761_enter_fw_mode(struct s6sy761_data *sdata)
@@ -667,7 +519,7 @@ static int s6sy761_enter_fw_mode(struct s6sy761_data *sdata)
 	ret = s6sy761_write_burst(sdata, cmd, sizeof(cmd));
 	if (ret)
 		return ret;
-	s6sy761_ktime_msleep(20);
+	msleep(20);
 
 	u8 boot;
 
@@ -676,13 +528,13 @@ static int s6sy761_enter_fw_mode(struct s6sy761_data *sdata)
 		return ret;
 	if (boot != S6SY761_BS_BOOT_LOADER)
 		return -EIO;
-	s6sy761_ktime_msleep(10);
+	usleep_range(10000, 10000);
 
 	return s6sy761_read_reg(sdata, S6SY761_DEVICE_ID, sdata->boot_ver, 3);
 }
 
 static int s6sy761_flash_chunk(struct s6sy761_data *sdata,
-			       u32 addr, u32 size, const u8 *data, int retry)
+			       u32 addr, u32 size, const u8 *data)
 {
 	u8 page_buf[S6SY761_FW_PAGE_SIZE];
 	u8 burst[6];
@@ -691,109 +543,69 @@ static int s6sy761_flash_chunk(struct s6sy761_data *sdata,
 	u32 p;
 	int ret;
 
-	/* Erase */
 	burst[0] = S6SY761_FLASH_ERASE;
 	put_unaligned_be16(page_start, &burst[1]);
 	put_unaligned_be16(page_num, &burst[3]);
 	burst[5] = burst[1] + burst[2] + burst[3] + burst[4];
-	ret = s6sy761_write_burst(sdata, burst, 6);
+	ret = s6sy761_write_burst(sdata, burst, sizeof(burst));
 	if (ret)
 		return ret;
-	s6sy761_ktime_msleep(page_num + 10);
+	msleep(page_num + 10);
 
 	/* Pages descending; last (partial) page first. */
 	for (p = page_num; p > 0; p--) {
+		u8 frame[3 + S6SY761_FW_PAGE_SIZE + 1];
 		u32 idx = p - 1;
 		u32 copy = (idx == page_num - 1) ?
 			(size % S6SY761_FW_PAGE_SIZE ? :
 			 S6SY761_FW_PAGE_SIZE) : S6SY761_FW_PAGE_SIZE;
-		int attempt, pass;
+		u32 sum = 0;
+		int i;
 
 		memset(page_buf, 0, sizeof(page_buf));
 		memcpy(page_buf, data + idx * S6SY761_FW_PAGE_SIZE, copy);
 
-		for (pass = 0; pass < (retry ? 2 : 1); pass++) {
-			if (sdata->boot_ver[0] == 0xB2) {
-				u8 frame[2 + S6SY761_FW_PAGE_SIZE + 1];
-				u32 sum = 0;
-				int i;
-
-				frame[0] = S6SY761_FLASH_WRITE;
-				put_unaligned_be16(idx, &frame[1]);
-				memcpy(&frame[3], page_buf, S6SY761_FW_PAGE_SIZE);
-				for (i = 1; i < 3 + S6SY761_FW_PAGE_SIZE; i++)
-					sum += frame[i];
-				frame[3 + S6SY761_FW_PAGE_SIZE] = sum;
-				ret = s6sy761_write_burst(sdata, frame, sizeof(frame));
-				if (ret)
-					return ret;
-			} else {
-				u8 payload[2 + S6SY761_FW_PAGE_SIZE + 1];
-				u32 sum = 0;
-				int i, off = 0, first = 1;
-
-				put_unaligned_be16(idx, &payload[0]);
-				memcpy(&payload[2], page_buf, S6SY761_FW_PAGE_SIZE);
-				for (i = 0; i < 2 + S6SY761_FW_PAGE_SIZE; i++)
-					sum += payload[i];
-				payload[2 + S6SY761_FW_PAGE_SIZE] = sum;
-				while (off < (int)sizeof(payload)) {
-					u8 frame[1 + S6SY761_FW_WRITE_CHUNK];
-					int chunk = min_t(int,
-						S6SY761_FW_WRITE_CHUNK,
-						(int)sizeof(payload) - off);
-
-					frame[0] = first ? S6SY761_FLASH_WRITE :
-							   S6SY761_FLASH_PADDING;
-					memcpy(&frame[1], &payload[off], chunk);
-					ret = s6sy761_write_burst(sdata, frame,
-								  chunk + 1);
-					if (ret)
-						return ret;
-					first = 0;
-					off += chunk;
-				}
-			}
-			if (retry && pass == 0)
-				s6sy761_ktime_msleep(5);
-			(void)attempt;
-			usleep_range(5000, 5000);
-		}
+		frame[0] = S6SY761_FLASH_WRITE;
+		put_unaligned_be16(idx, &frame[1]);
+		memcpy(&frame[3], page_buf, S6SY761_FW_PAGE_SIZE);
+		for (i = 1; i < 3 + S6SY761_FW_PAGE_SIZE; i++)
+			sum += frame[i];
+		frame[3 + S6SY761_FW_PAGE_SIZE] = sum;
+		ret = s6sy761_write_burst(sdata, frame, sizeof(frame));
+		if (ret)
+			return ret;
+		usleep_range(5000, 5000);
 	}
 
 	/* Verify by readback, <=1024 B units. */
 	for (p = 0; p < size; p += S6SY761_FW_VERIFY_CHUNK) {
 		u8 rbuf[S6SY761_FW_VERIFY_CHUNK];
 		u32 len = min_t(u32, S6SY761_FW_VERIFY_CHUNK, size - p);
-		int try;
 
-		for (try = 0; try < 3; try++) {
-			burst[0] = S6SY761_FLASH_READ_ADDR;
-			put_unaligned_be32(addr + p, &burst[1]);
-			ret = s6sy761_write_burst(sdata, burst, 5);
-			if (ret)
-				continue; /* retry this unit (LOS memoryread shape) */
-			udelay(10);
-			burst[0] = S6SY761_FLASH_READ_SIZE;
-			put_unaligned_be16(len, &burst[1]);
-			ret = s6sy761_write_burst(sdata, burst, 3);
-			if (ret)
-				continue; /* retry this unit */
-			udelay(10);
-			ret = s6sy761_read_reg(sdata, S6SY761_FLASH_READ_DATA,
-					       rbuf, len);
-			if (!ret && !memcmp(rbuf, data + p, len))
-				break;
-		}
-		if (try == 3)
+		burst[0] = S6SY761_FLASH_READ_ADDR;
+		put_unaligned_be32(addr + p, &burst[1]);
+		ret = s6sy761_write_burst(sdata, burst, 5);
+		if (ret)
+			return ret;
+		udelay(10);
+		burst[0] = S6SY761_FLASH_READ_SIZE;
+		put_unaligned_be16(len, &burst[1]);
+		ret = s6sy761_write_burst(sdata, burst, 3);
+		if (ret)
+			return ret;
+		udelay(10);
+		ret = s6sy761_read_reg(sdata, S6SY761_FLASH_READ_DATA,
+				       rbuf, len);
+		if (ret)
+			return ret;
+		if (memcmp(rbuf, data + p, len))
 			return -EIO;
 	}
 
 	return 0;
 }
 
-static int s6sy761_firmware_flash(struct s6sy761_data *sdata,
-				  const u8 *fw, int fw_size, int retry)
+static int s6sy761_firmware_flash(struct s6sy761_data *sdata, const u8 *fw)
 {
 	u32 num_chunk, off;
 	int ret, i;
@@ -808,7 +620,7 @@ static int s6sy761_firmware_flash(struct s6sy761_data *sdata,
 		u32 addr = get_unaligned_le32(fw + off + 4);
 		u32 size = get_unaligned_le32(fw + off + 8);
 
-		ret = s6sy761_flash_chunk(sdata, addr, size, fw + off + 16, retry);
+		ret = s6sy761_flash_chunk(sdata, addr, size, fw + off + 16);
 		if (ret)
 			return ret;
 		off += 16 + size;
@@ -818,16 +630,15 @@ static int s6sy761_firmware_flash(struct s6sy761_data *sdata,
 	{
 		u8 cmd = S6SY761_SW_RESET;
 
-		ret = s6sy761_write_burst(sdata, &cmd, 1);
+		ret = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
 		if (ret)
 			return ret;
 	}
-	s6sy761_ktime_msleep(100);
+	msleep(100);
 
 	ret = s6sy761_wait_boot_ready(sdata);
 	if (ret)
-		dev_warn(&sdata->client->dev,
-			 "boot not ready after fw reset (%d), checking boot status\n", ret);
+		return ret;
 
 	u8 cmd = S6SY761_SENSE_ON;
 	u8 boot;
@@ -849,9 +660,10 @@ static int s6sy761_fw_update(struct s6sy761_data *sdata, bool force)
 {
 	const struct firmware *fw;
 	u32 total, num_chunk, off, i;
+	bool valid_header = false;
 	bool need = false;
-	int ret, attempt;
-	u8 ic[4];
+	u8 boot, ic[4];
+	int ret;
 
 	if (!sdata->fw_name)
 		return 0;
@@ -861,11 +673,8 @@ static int s6sy761_fw_update(struct s6sy761_data *sdata, bool force)
 	ret = request_firmware(&fw, sdata->fw_name, &sdata->client->dev);
 	if (ret)
 		return ret;
-	dev_info(&sdata->client->dev, "request firmware done! size = %d\n",
-		 (int)fw->size);
 
-	/* Strict header pre-validation (no I2C traffic on bad bins). */
-	num_chunk = 0;
+	/* Validate the complete firmware image before touching the IC. */
 	if (fw->size >= 64 &&
 	    get_unaligned_le32(fw->data) == S6SY761_FW_HEADER_SIGN) {
 		total = get_unaligned_le32(fw->data + 8);
@@ -880,25 +689,28 @@ static int s6sy761_fw_update(struct s6sy761_data *sdata, bool force)
 				    S6SY761_FW_CHUNK_SIGN)
 					break;
 				size = get_unaligned_le32(fw->data + off + 8);
+				if (size > fw->size - off - 16)
+					break;
 				off += 16 + size;
 			}
 			if (i == num_chunk && off == fw->size)
-				need = true;
+				valid_header = true;
 		}
 	}
-	if (!need) {
+	if (!valid_header) {
 		dev_err(&sdata->client->dev, "invalid fw header\n");
 		release_firmware(fw);
 		return -EINVAL;
 	}
 
-	/* Version check (bringup=3 policy: force on mismatch). */
-	u8 boot;
-
 	ret = s6sy761_read_reg(sdata, S6SY761_BOOT_STATUS, &boot, 1);
-	if (ret == 0 && boot == S6SY761_BS_BOOT_LOADER) {
+	if (ret) {
+		release_firmware(fw);
+		return ret;
+	}
+	if (boot == S6SY761_BS_BOOT_LOADER) {
 		need = true;
-	} else if (!ret) {
+	} else {
 		ret = s6sy761_read_reg(sdata, S6SY761_READ_IMG_VERSION, ic, 4);
 		if (ret) {
 			release_firmware(fw);
@@ -906,9 +718,6 @@ static int s6sy761_fw_update(struct s6sy761_data *sdata, bool force)
 		}
 		need = memcmp(ic, fw->data + 16, 3) != 0 ||
 		       ic[3] < fw->data[19];
-	} else {
-		release_firmware(fw);
-		return ret;
 	}
 
 	if (!need && !force) {
@@ -917,51 +726,10 @@ static int s6sy761_fw_update(struct s6sy761_data *sdata, bool force)
 		return 0;
 	}
 
-	{
-		ktime_t start = ktime_get();
-
-		for (attempt = 0; attempt < 3; attempt++) {
-			if (attempt) {
-				s64 elapsed_ms = ktime_to_ms(ktime_sub(ktime_get(),
-								      start));
-
-				/* Extend hw_init's valid+APP tolerance into
-				 * the retry loop: past the deadline, a
-				 * healthy APP IC makes another full flash
-				 * (retry attempts double-write every page)
-				 * pointless. Re-read fresh: a failed attempt
-				 * may have left the IC in the bootloader
-				 * with fw erased, where the pre-flash
-				 * snapshot no longer applies. Short-circuit
-				 * reads boot first, so a dead bus costs one
-				 * failed read here, not two. */
-				if (elapsed_ms > S6SY761_FW_RETRY_DEADLINE_MS &&
-				    !s6sy761_read_reg(sdata, S6SY761_BOOT_STATUS,
-						      &boot, 1) &&
-				    boot == S6SY761_BS_APPLICATION) {
-					u8 integrity;
-
-					if (!s6sy761_read_reg(sdata,
-							      S6SY761_FIRMWARE_INTEGRITY,
-							      &integrity, 1) &&
-					    (integrity & S6SY761_FW_OK)) {
-						dev_warn(&sdata->client->dev,
-							 "fw retry deadline (%lld ms) but IC valid+APP, skipping attempt %d\n",
-							 elapsed_ms, attempt);
-						release_firmware(fw);
-						return 0;
-					}
-				}
-			}
-			ret = s6sy761_firmware_flash(sdata, fw->data, fw->size,
-						     attempt);
-			if (!ret)
-				break;
-		}
-	}
+	ret = s6sy761_firmware_flash(sdata, fw->data);
 	release_firmware(fw);
-	if (attempt == 3)
-		return -EIO;
+	if (ret)
+		return ret;
 
 	dev_info(&sdata->client->dev, "fw update success\n");
 	return 0;
@@ -973,59 +741,59 @@ static int s6sy761_hw_init(struct s6sy761_data *sdata,
 	u8 buffer[S6SY761_PANEL_ID_SIZE]; /* larger read size */
 	u8 ts_status[4] = { 0 };
 	u8 integrity = 0, boot = 0;
-	bool valid = false, force;
+	u8 buf[3] = { S6SY761_TOUCH_FUNCTION,
+		      S6SY761_MASK_TOUCH | S6SY761_MASK_PALM |
+		      S6SY761_MASK_WET, 0 };
+	bool valid, force;
 	int ret;
 
-	ret = s6sy761_power_on_raw(sdata);
+	ret = s6sy761_power_enable(sdata);
 	if (ret)
 		return ret;
 
-	/* LOS ignores wait_boot_ready here: a wedged-boot IC is exactly
-	 * the recovery case fw_update handles. */
-	ret = s6sy761_wait_boot_ready(sdata);
+	ret = s6sy761_read_reg(sdata, S6SY761_BOOT_STATUS, &boot, 1);
 	if (ret)
-		dev_warn(&sdata->client->dev,
-			 "boot not ready (%d), continuing to fw check\n", ret);
+		return ret;
+	if (boot != S6SY761_BS_APPLICATION &&
+	    boot != S6SY761_BS_BOOT_LOADER)
+		return -ENODEV;
+
+	if (boot == S6SY761_BS_APPLICATION) {
+		ret = s6sy761_wait_boot_ready(sdata);
+		if (ret)
+			return ret;
+	}
 
 	ret = s6sy761_read_reg(sdata, S6SY761_DEVICE_ID, buffer,
 			       S6SY761_DEVID_SIZE);
-	if (ret < 0)
+	if (ret)
 		return ret;
 
 	sdata->devid = get_unaligned_be16(buffer + 1);
 
-	/* Health reads: errors log-and-continue (LOS), fw decision below
-	 * is the arbiter. */
 	ret = s6sy761_read_reg(sdata, S6SY761_FIRMWARE_INTEGRITY,
 			       &integrity, 1);
 	if (ret)
-		dev_warn(&sdata->client->dev, "integrity read err %d\n", ret);
-
-	ret = s6sy761_read_reg(sdata, S6SY761_BOOT_STATUS, &boot, 1);
-	if (ret)
-		dev_warn(&sdata->client->dev, "boot status read err %d\n", ret);
+		return ret;
 
 	if (boot == S6SY761_BS_APPLICATION) {
 		ret = s6sy761_read_reg(sdata, S6SY761_READ_TS_STATUS,
 				       ts_status, 4);
 		if (ret)
-			dev_warn(&sdata->client->dev, "ts status read err %d\n", ret);
+			return ret;
 	}
 
-	valid = (integrity & 0x80) != 0;
+	valid = (integrity & S6SY761_FW_OK) != 0;
 	force = !valid || (boot == S6SY761_BS_APPLICATION &&
 			   ts_status[1] == S6SY761_TS_MODE_FLASH);
 
 	ret = s6sy761_fw_update(sdata, force);
-	if (ret && (!valid || boot != S6SY761_BS_APPLICATION))
-		return ret;
 	if (ret)
-		dev_warn(&sdata->client->dev,
-			 "fw update failed (%d) but IC healthy, continuing\n", ret);
+		return ret;
 
 	ret = s6sy761_read_reg(sdata, S6SY761_PANEL_INFO, buffer,
 			       S6SY761_PANEL_ID_SIZE);
-	if (ret < 0)
+	if (ret)
 		return ret;
 
 	*max_x = get_unaligned_be16(buffer);
@@ -1039,32 +807,18 @@ static int s6sy761_hw_init(struct s6sy761_data *sdata,
 
 	ret = s6sy761_read_reg(sdata, S6SY761_FIRMWARE_INTEGRITY,
 			       &integrity, 1);
-	if (ret < 0)
-		return ret;
-	else if (!(integrity & S6SY761_FW_OK))
-		return -ENODEV;
-
-	/* enable touch functionality (after fw update, LOS order) */
-	u8 buf[3] = { S6SY761_TOUCH_FUNCTION, S6SY761_MASK_TOUCH | S6SY761_MASK_PALM | S6SY761_MASK_WET, 0 };
-	ret = s6sy761_write_burst(sdata, buf, sizeof(buf));
 	if (ret)
 		return ret;
+	if (!(integrity & S6SY761_FW_OK))
+		return -ENODEV;
 
-	return 0;
+	return s6sy761_write_burst(sdata, buf, sizeof(buf));
 }
 
 static void s6sy761_power_off(void *data)
 {
 	struct s6sy761_data *sdata = data;
 
-	/* disable_irq first: it synchronizes any running threaded
-	 * handler, which may itself wait on sdata->lock -- taking the
-	 * lock before disabling would deadlock against it. Once the
-	 * handler is quiesced, serialize regulator teardown against
-	 * a helper retrying in its unlocked window (LOS stop_device
-	 * powers off under device_mutex with power_status=OFF set
-	 * first; helpers then fail fast instead of hitting a dying
-	 * IC): mark unpowered under the lock, drop regulators. */
 	if (sdata->irq_requested)
 		disable_irq(sdata->client->irq);
 
@@ -1072,6 +826,7 @@ static void s6sy761_power_off(void *data)
 	sdata->powered = false;
 	regulator_bulk_disable(1,
 			       &sdata->regulators[S6SY761_REGULATOR_AVDD]);
+	msleep(4);
 	if (sdata->vdd)
 		regulator_disable(sdata->vdd);
 	mutex_unlock(&sdata->lock);
@@ -1109,24 +864,6 @@ static int s6sy761_probe(struct i2c_client *client)
 		if (PTR_ERR(sdata->vdd) != -ENODEV)
 			return PTR_ERR(sdata->vdd);
 		sdata->vdd = NULL;
-	}
-
-	sdata->reset_gpio = devm_gpiod_get_optional(&client->dev, "reset",
-						    GPIOD_OUT_HIGH);
-	if (IS_ERR(sdata->reset_gpio)) {
-		/* ponytail: A71 TLMM8 is a shared touch-reset/speaker-amp
-		 * (tas2562 sdz) net; ABL overlay lets tas2562 own it first
-		 * (-EBUSY/-EINVAL live in pstore_d2ec boot). Owner holds
-		 * net high and pulses it, so tolerate busy and skip our
-		 * pulse instead of failing probe. */
-		if (PTR_ERR(sdata->reset_gpio) == -EBUSY ||
-		    PTR_ERR(sdata->reset_gpio) == -EINVAL) {
-			dev_warn(&client->dev,
-				 "reset GPIO busy (shared net), continuing without pulse\n");
-			sdata->reset_gpio = NULL;
-		} else {
-			return PTR_ERR(sdata->reset_gpio);
-		}
 	}
 
 	sdata->irq_gpio = devm_gpiod_get_optional(&client->dev, "interrupt",
@@ -1177,8 +914,6 @@ static int s6sy761_probe(struct i2c_client *client)
 	input_set_abs_params(sdata->input, ABS_MT_POSITION_Y, 0, max_y, 0, 0);
 	input_set_abs_params(sdata->input, ABS_MT_TOUCH_MAJOR, 0, 255, 0, 0);
 	input_set_abs_params(sdata->input, ABS_MT_TOUCH_MINOR, 0, 255, 0, 0);
-	input_set_abs_params(sdata->input, ABS_MT_TOUCH_MAJOR, 0, 255, 0, 0);
-	input_set_abs_params(sdata->input, ABS_MT_TOUCH_MINOR, 0, 255, 0, 0);
 	input_set_abs_params(sdata->input, ABS_MT_PRESSURE, 0, 255, 0, 0);
 
 	touchscreen_parse_properties(sdata->input, true, &sdata->prop);
@@ -1219,75 +954,27 @@ static void s6sy761_remove(struct i2c_client *client)
 	pm_runtime_disable(&client->dev);
 }
 
-/* Sense writes must serialize against input open/close, which
- * hold input->mutex across their helper (incl. the unlocked
- * dead-bus retry window). Completing here in that window lets
- * the holder's stale retry overwrite this command last
- * (ORDER-SWAP). Trylock: never stall/block against a holder;
- * -EAGAIN defers to PM core, which re-invokes after it.
- *
- * Hold input->mutex only around a single attempt, never across
- * the 1ms retry sleep: a freezable runtime task frozen in that
- * sleep would otherwise hold input->mutex into suspend, and an
- * uninterruptible closer racing it on input->mutex cannot freeze
- * (20s freezer abort). A peer sense landing in the window bumps
- * sense_gen (open/close/resume under input->mutex); on reacquire
- * a changed generation defers with -EAGAIN exactly like an
- * initial trylock failure, so the peer's sense stands last and
- * no stale retry overwrites it. A peer whose write failed does
- * not bump, and this retry may still land. */
-static int s6sy761_runtime_sense(struct device *dev, u8 mode)
-{
-	struct s6sy761_data *sdata = dev_get_drvdata(dev);
-	u8 cmd[2] = { S6SY761_APPLICATION_MODE, mode };
-	int ret = -EIO, i;
-	u32 gen;
-
-	if (!sdata->input)
-		return s6sy761_write_burst(sdata, cmd, sizeof(cmd));
-
-	if (!mutex_trylock(&sdata->input->mutex))
-		return -EAGAIN;
-	gen = sdata->sense_gen;
-	for (i = 0; i < 3; i++) {
-		ret = s6sy761_write_once(sdata, cmd, sizeof(cmd));
-		if (!ret) {
-			sdata->sense_gen++;
-			mutex_unlock(&sdata->input->mutex);
-			return 0;
-		}
-		if (i == 2)
-			break;
-		mutex_unlock(&sdata->input->mutex);
-		usleep_range(1000, 1000);
-		if (!mutex_trylock(&sdata->input->mutex))
-			return -EAGAIN;
-		if (sdata->sense_gen != gen) {
-			mutex_unlock(&sdata->input->mutex);
-			return -EAGAIN;
-		}
-	}
-	mutex_unlock(&sdata->input->mutex);
-	return ret;
-}
-
 static int s6sy761_runtime_suspend(struct device *dev)
 {
-	return s6sy761_runtime_sense(dev, S6SY761_APP_SLEEP);
+	struct s6sy761_data *sdata = dev_get_drvdata(dev);
+	u8 cmd[2] = { S6SY761_APPLICATION_MODE, S6SY761_APP_SLEEP };
+
+	return s6sy761_write_burst(sdata, cmd, sizeof(cmd));
 }
 
 static int s6sy761_runtime_resume(struct device *dev)
 {
-	/* See runtime_sense: serialize vs open/close via trylock. */
-	return s6sy761_runtime_sense(dev, S6SY761_APP_NORMAL);
+	struct s6sy761_data *sdata = dev_get_drvdata(dev);
+	u8 cmd[2] = { S6SY761_APPLICATION_MODE, S6SY761_APP_NORMAL };
+
+	return s6sy761_write_burst(sdata, cmd, sizeof(cmd));
 }
 
 static int s6sy761_suspend(struct device *dev)
 {
 	struct s6sy761_data *sdata = dev_get_drvdata(dev);
 
-	/* Wake-capable: keep IC powered (IRQ line dead if powered off),
-	 * arm PDC wake instead (LOS sec_ts low-power entry). */
+	/* Keep the IC powered and arm wake when it is a wakeup source. */
 	if (device_may_wakeup(dev)) {
 		enable_irq_wake(sdata->client->irq);
 		disable_irq(sdata->client->irq);
@@ -1302,6 +989,7 @@ static int s6sy761_suspend(struct device *dev)
 static int s6sy761_resume(struct device *dev)
 {
 	struct s6sy761_data *sdata = dev_get_drvdata(dev);
+	u8 cmd = S6SY761_SENSE_ON;
 	int err;
 
 	if (device_may_wakeup(dev))
@@ -1309,61 +997,21 @@ static int s6sy761_resume(struct device *dev)
 
 	err = s6sy761_power_on(sdata);
 	if (err) {
-		/* power_on_raw may have reset the IC before failing:
-		 * releases lost while unpowered/reset are never replayed,
-		 * so synthesize them (input reporting only, no bus). */
 		s6sy761_release_all(sdata);
-		/*
-		 * Suspend masked this IRQ on both paths (wake:
-		 * disable_irq :1172; non-wake: power_off :997).
-		 * Re-enable before failing resume, or IRQs stay
-		 * masked until a later successful resume cycle
-		 * (LOS sec_ts_start_device err path enables too).
-		 */
 		enable_irq(sdata->client->irq);
 		return err;
 	}
 
-	/* Enable IRQ only after release_all (and SENSE_ON) below:
-	 * with the line enabled first, the handler can report a
-	 * slot down during the release loop, leaving it down after
-	 * release until a later event (same ordering LOS
-	 * sec_ts_start_device uses: release, power, sense, enable).
-	 * LEVEL_LOW latches meanwhile, so no event is lost. */
-
-	if (mutex_trylock(&sdata->input->mutex)) {
-		/* IC was reset by power_on: a touch released during
-		 * suspend/power-off is never reported. Release all
-		 * slots before re-sensing (a still-down finger
-		 * re-presses from the IC after SENSE_ON); LOS
-		 * start_device does the same. */
-		s6sy761_release_all(sdata);
-
-		if (!input_device_enabled(sdata->input)) {
-			enable_irq(sdata->client->irq);
-			mutex_unlock(&sdata->input->mutex);
-			return 0;
-		}
-
-		u8 cmd = S6SY761_SENSE_ON;
-
-		err = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
-		if (!err)
-			sdata->sense_gen++;
-		enable_irq(sdata->client->irq);
-		mutex_unlock(&sdata->input->mutex);
-		return err;
-	}
-
-	/* Held by a task frozen across suspend (it cannot release
-	 * until after resume thaws tasks). Its own open/close will
-	 * complete the sense transition on thaw, so skip SENSE_ON
-	 * here instead of deadlocking against the frozen holder;
-	 * still synthesize releases (input reporting only, no bus,
-	 * as on the power_on error path above). */
+	mutex_lock(&sdata->input->mutex);
 	s6sy761_release_all(sdata);
+
+	if (input_device_enabled(sdata->input))
+		err = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
+
 	enable_irq(sdata->client->irq);
-	return 0;
+	mutex_unlock(&sdata->input->mutex);
+
+	return err;
 }
 
 static const struct dev_pm_ops s6sy761_pm_ops = {

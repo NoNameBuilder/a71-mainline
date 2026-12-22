@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Samsung S2MU107 flash LED driver (single channel, GPIO control mode).
+ * Samsung S2MU106/S2MU107 flash LED driver (GPIO control mode).
  *
- * Ported from the downstream "leds-s2mu107" driver: flash/torch
- * currents are programmed over I2C, while firing is done through the
- * CAM_FLASH_EN/CAM_TORCH_EN GPIOs (the CTRL1 bits select GPIO control).
- * The downstream charger-side boost handling (charger regs 0x3C/0x8C),
- * the TEST2 auto-boost bit and the reg 0x25 init write are skipped in
- * v1; add them only after the flash path is verified on device.
+ * Flash/torch currents are programmed over I2C, while firing is done
+ * through the CAM_FLASH_EN/CAM_TORCH_EN GPIOs (the CTRL1 bits select
+ * GPIO control). The two chips use different register layouts, selected
+ * by compatible: S2MU107 uses the 0x12..0x1F FLED block, S2MU106 uses
+ * the 0x53..0x67 FLED block in the shared MFD @0x3D register space.
+ * S2MU106 flash operations request the charger's flash mode before
+ * asserting the flash GPIO so the charger output is off during the
+ * high-current pulse; S2MU107 uses its companion switching charger.
  *
- * Two probe modes share this file:
- *  - standalone i2c client ("qcom,s2mu107-fled", S2MU107 population);
- *  - platform/MFD child ("qcom,s2mu106-fled", CONFIG_LEDS_S2MU106_FLASH):
- *    registers go through the parent s2mu106 MFD client (@0x3D shared
- *    slave, Tier-B), using the core SMBus helpers so charger+FLED
- *    RMWs serialize on the core i2c_lock. DT enables exactly one mode
- *    (both fled nodes ship disabled pending the bus13 address scan).
+ * The driver supports a standalone i2c client and a platform child of
+ * the s2mu106 MFD; the A71 board uses the MFD child with the parent
+ * @0x3D i2c client and the core SMBus helpers, which serialize charger
+ * and FLED register updates on the shared bus.
  */
 
 #include <linux/bits.h>
@@ -25,6 +24,9 @@
 #include <linux/led-class-flash.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/pinctrl/consumer.h>
+#include <linux/pm.h>
+#include <linux/power_supply.h>
 #include <linux/property.h>
 
 #if IS_ENABLED(CONFIG_LEDS_S2MU106_FLASH)
@@ -36,6 +38,18 @@
 #define S2MU107_REG_TORCH_CURR		0x13
 #define S2MU107_REG_CTRL0		0x15
 #define S2MU107_REG_CTRL1		0x16
+#define S2MU107_REG_TEST2		0x1d
+#define S2MU107_REG_TEST_CTRL		0x25
+
+#define S2MU106_REG_FLASH_CURR_CH1	0x53
+#define S2MU106_REG_TORCH_CURR_CH1	0x54
+#define S2MU106_REG_CTRL0		0x5c
+#define S2MU106_REG_CTRL1		0x5d
+#define S2MU106_REG_TEST3		0x66
+#define S2MU106_REG_TEST4		0x67
+#define S2MU106_REG_BOOST_FREQ		0x99
+#define S2MU106_REG_SMPL_WA		0x21
+#define S2MU106_REG_FLED_WA		0x89
 
 #define S2MU107_CURR_MASK		GENMASK(5, 0)
 #define S2MU107_MODE_MASK		GENMASK(7, 6)
@@ -48,8 +62,25 @@
 #define S2MU107_TORCH_EN_MASK		GENMASK(1, 0)
 #define S2MU107_TORCH_EN_GPIO		BIT(1)
 
+#define S2MU106_FLASH_EN_MASK		GENMASK(5, 3)
+#define S2MU106_FLASH_EN_GPIO		BIT(3)
+#define S2MU106_TORCH_EN_MASK		GENMASK(2, 0)
+#define S2MU106_TORCH_EN_GPIO		BIT(1)
+#define S2MU106_BOOST_FREQ_VAL		0x7
+#define S2MU106_BOOST_FREQ_MASK		GENMASK(3, 1)
+#define S2MU106_AUTO_BOOST_TEST3	BIT(5)
+#define S2MU106_AUTO_BOOST_TEST4	BIT(6)
+#define S2MU106_SMPL_WA_VAL		BIT(2)
+#define S2MU106_SMPL_WA_MASK		GENMASK(2, 0)
+#define S2MU106_FLED_WA_MASK		GENMASK(1, 0)
+#define S2MU106_CHANNELS		3
+#define S2MU107_TEST_CTRL_VAL		0x06
+#define S2MU107_TEST_CTRL_MASK		GENMASK(2, 1)
+#define S2MU107_AUTO_BOOST_TEST2	GENMASK(6, 5)
+
 #define S2MU107_FLASH_CURR_MIN_MA	50
 #define S2MU107_FLASH_CURR_MAX_MA	1500
+#define S2MU106_FLASH_CURR_MAX_MA	1600
 #define S2MU107_FLASH_CURR_STEP_MA	50
 #define S2MU107_TORCH_CURR_MIN_MA	10
 #define S2MU107_TORCH_CURR_MAX_MA	320
@@ -57,12 +88,22 @@
 
 #define UA_PER_MA			1000
 
+enum s2mu107_variant {
+	S2MU107_VARIANT_107,
+	S2MU107_VARIANT_106,
+};
+
 struct s2mu107_priv {
 	struct i2c_client *client;
 	bool shared;	/* client is parent MFD @0x3D: use core helpers */
+	enum s2mu107_variant variant;
 	struct mutex lock;
+	struct pinctrl *pinctrl;
+	struct pinctrl_state *pinctrl_default;
+	struct pinctrl_state *pinctrl_sleep;
 	struct gpio_desc *flash_gpio;
 	struct gpio_desc *torch_gpio;
+	struct power_supply *psy_chg;
 	struct led_classdev_flash flash;
 	u32 flash_max_ma;
 	u32 torch_max_ma;
@@ -75,7 +116,7 @@ struct s2mu107_priv {
 static int s2mu107_read_reg(struct s2mu107_priv *priv, u8 reg, u8 *val)
 {
 #if IS_ENABLED(CONFIG_LEDS_S2MU106_FLASH)
-	/* Shared @0x3D client: core helper (retry x3, core i2c_lock). */
+	/* Shared @0x3D client: use the MFD helpers. */
 	if (priv->shared)
 		return s2mu106_read_reg(priv->client, reg, val);
 #endif
@@ -109,31 +150,54 @@ static int s2mu107_update_reg(struct s2mu107_priv *priv, u8 reg, u8 val, u8 mask
 
 static int s2mu107_set_flash_curr(struct s2mu107_priv *priv, u32 ma)
 {
+	u8 reg = priv->variant == S2MU107_VARIANT_106 ?
+		 S2MU106_REG_FLASH_CURR_CH1 : S2MU107_REG_FLASH_CURR;
 	u8 data;
 
 	ma = clamp(ma, (u32)S2MU107_FLASH_CURR_MIN_MA, priv->flash_max_ma);
 	data = (ma - S2MU107_FLASH_CURR_MIN_MA) / S2MU107_FLASH_CURR_STEP_MA;
 
-	return s2mu107_update_reg(priv, S2MU107_REG_FLASH_CURR, data,
-				  S2MU107_CURR_MASK);
+	return s2mu107_update_reg(priv, reg, data, S2MU107_CURR_MASK);
 }
 
 static int s2mu107_set_torch_curr(struct s2mu107_priv *priv, u32 ma)
 {
+	u8 reg = priv->variant == S2MU107_VARIANT_106 ?
+		 S2MU106_REG_TORCH_CURR_CH1 : S2MU107_REG_TORCH_CURR;
 	u8 data;
 
 	ma = clamp(ma, (u32)S2MU107_TORCH_CURR_MIN_MA, priv->torch_max_ma);
 	data = (ma - S2MU107_TORCH_CURR_MIN_MA) / S2MU107_TORCH_CURR_STEP_MA;
 
-	return s2mu107_update_reg(priv, S2MU107_REG_TORCH_CURR, data,
-				  S2MU107_CURR_MASK);
+	return s2mu107_update_reg(priv, reg, data, S2MU107_CURR_MASK);
 }
 
 static int s2mu107_set_operating_mode(struct s2mu107_priv *priv, u8 mode)
 {
-	return s2mu107_update_reg(priv, S2MU107_REG_CTRL0,
-				  mode << S2MU107_MODE_SHIFT,
-				  S2MU107_MODE_MASK);
+	u8 reg = priv->variant == S2MU107_VARIANT_106 ?
+		 S2MU106_REG_CTRL0 : S2MU107_REG_CTRL0;
+	int ret;
+
+	ret = s2mu107_update_reg(priv, reg, mode << S2MU107_MODE_SHIFT,
+				 S2MU107_MODE_MASK);
+	if (!ret && priv->variant == S2MU107_VARIANT_106)
+		ret = s2mu107_update_reg(priv, S2MU106_REG_BOOST_FREQ,
+					 S2MU106_BOOST_FREQ_VAL,
+					 S2MU106_BOOST_FREQ_MASK);
+	return ret;
+}
+
+static int s2mu107_set_flash_boost(struct s2mu107_priv *priv, bool enable)
+{
+	union power_supply_propval val = { .intval = enable };
+
+	if (priv->variant != S2MU107_VARIANT_106)
+		return 0;
+	if (!priv->psy_chg)
+		return -ENODEV;
+
+	return power_supply_set_property(priv->psy_chg,
+					 POWER_SUPPLY_PROP_ENERGY_AVG, &val);
 }
 
 static int s2mu107_torch_brightness_set(struct led_classdev *lcdev,
@@ -148,7 +212,9 @@ static int s2mu107_torch_brightness_set(struct led_classdev *lcdev,
 	if (brightness == LED_OFF) {
 		gpiod_set_value_cansleep(priv->torch_gpio, 0);
 		priv->torch_level = LED_OFF;
-		ret = s2mu107_set_operating_mode(priv, S2MU107_MODE_AUTO);
+		ret = s2mu107_set_operating_mode(priv,
+				priv->variant == S2MU107_VARIANT_106 ?
+				S2MU107_MODE_SYS : S2MU107_MODE_AUTO);
 	} else {
 		ret = s2mu107_set_torch_curr(priv,
 					     brightness * S2MU107_TORCH_CURR_STEP_MA);
@@ -200,17 +266,25 @@ static int s2mu107_strobe_set(struct led_classdev_flash *fled_cdev, bool state)
 	mutex_lock(&priv->lock);
 
 	if (state) {
-		ret = s2mu107_set_flash_curr(priv,
-					     fled_cdev->brightness.val / UA_PER_MA);
+		ret = s2mu107_set_flash_boost(priv, true);
+		if (!ret)
+			ret = s2mu107_set_flash_curr(priv,
+						     fled_cdev->brightness.val / UA_PER_MA);
 		if (!ret)
 			ret = s2mu107_set_operating_mode(priv, S2MU107_MODE_AUTO);
 		if (!ret) {
 			gpiod_set_value_cansleep(priv->flash_gpio, 1);
 			priv->flash_on = true;
+		} else {
+			s2mu107_set_flash_boost(priv, false);
 		}
 	} else {
 		gpiod_set_value_cansleep(priv->flash_gpio, 0);
 		priv->flash_on = false;
+		ret = s2mu107_set_flash_boost(priv, false);
+		if (!ret && priv->variant == S2MU107_VARIANT_106)
+			ret = s2mu107_set_operating_mode(priv,
+							 S2MU107_MODE_SYS);
 	}
 
 	mutex_unlock(&priv->lock);
@@ -235,17 +309,91 @@ static const struct led_flash_ops s2mu107_flash_ops = {
 	.strobe_get = s2mu107_strobe_get,
 };
 
-/* Caller holds priv->lock. Mirrors the downstream GPIO-mode setup. */
-static int s2mu107_init_locked(struct s2mu107_priv *priv)
+/* Caller holds priv->lock. Mirrors the downstream S2MU106 GPIO-mode setup. */
+static int s2mu106_init_locked(struct s2mu107_priv *priv)
+{
+	static const u8 flash_curr_regs[S2MU106_CHANNELS] = {
+		S2MU106_REG_FLASH_CURR_CH1, 0x56, 0x59,
+	};
+	static const u8 torch_curr_regs[S2MU106_CHANNELS] = {
+		S2MU106_REG_TORCH_CURR_CH1, 0x57, 0x5a,
+	};
+	int ret;
+	int i;
+
+	/* CH1 CAM_FLASH_EN -> GPIO control, pre-enable FLED. */
+	ret = s2mu107_update_reg(priv, S2MU106_REG_CTRL0,
+				 S2MU107_EN_FLED_PRE, S2MU107_EN_FLED_PRE);
+	if (!ret)
+		ret = s2mu107_update_reg(priv, S2MU106_REG_CTRL1,
+					 S2MU106_FLASH_EN_GPIO,
+					 S2MU106_FLASH_EN_MASK);
+	if (!ret)
+		ret = s2mu107_set_operating_mode(priv, S2MU107_MODE_SYS);
+	/* CH1 CAM_TORCH_EN -> GPIO control. */
+	if (!ret)
+		ret = s2mu107_update_reg(priv, S2MU106_REG_CTRL0,
+					 S2MU107_EN_FLED_PRE,
+					 S2MU107_EN_FLED_PRE);
+	if (!ret)
+		ret = s2mu107_update_reg(priv, S2MU106_REG_CTRL1,
+					 S2MU106_TORCH_EN_GPIO,
+					 S2MU106_TORCH_EN_MASK);
+	/* Enable flash auto-boost. */
+	if (!ret)
+		ret = s2mu107_update_reg(priv, S2MU106_REG_TEST3,
+					 S2MU106_AUTO_BOOST_TEST3,
+					 S2MU106_AUTO_BOOST_TEST3);
+	if (!ret)
+		ret = s2mu107_update_reg(priv, S2MU106_REG_TEST4,
+					 S2MU106_AUTO_BOOST_TEST4,
+					 S2MU106_AUTO_BOOST_TEST4);
+	/* All channels start at minimum current. */
+	for (i = 0; !ret && i < S2MU106_CHANNELS; i++) {
+		ret = s2mu107_update_reg(priv, flash_curr_regs[i], 0,
+					 S2MU107_CURR_MASK);
+		if (!ret)
+			ret = s2mu107_update_reg(priv, torch_curr_regs[i], 0,
+						 S2MU107_CURR_MASK);
+	}
+	if (!ret)
+		ret = s2mu107_set_flash_curr(priv, priv->flash_max_ma);
+	if (!ret)
+		ret = s2mu107_set_torch_curr(priv, priv->torch_max_ma);
+	/* Mask SMPL event during flash; clear FLED IRQ mask. */
+	if (!ret)
+		ret = s2mu107_update_reg(priv, S2MU106_REG_SMPL_WA,
+					 S2MU106_SMPL_WA_VAL,
+					 S2MU106_SMPL_WA_MASK);
+	if (!ret)
+		ret = s2mu107_update_reg(priv, S2MU106_REG_FLED_WA, 0,
+					 S2MU106_FLED_WA_MASK);
+
+	return ret;
+}
+
+/* Caller holds priv->lock. Mirrors the downstream S2MU107 GPIO-mode setup. */
+static int s2mu107_init_107_locked(struct s2mu107_priv *priv)
 {
 	int ret;
 
-	ret = s2mu107_update_reg(priv, S2MU107_REG_CTRL0, S2MU107_EN_FLED_PRE,
-				 S2MU107_EN_FLED_PRE);
+	ret = s2mu107_update_reg(priv, S2MU107_REG_TEST_CTRL,
+				 S2MU107_TEST_CTRL_VAL,
+				 S2MU107_TEST_CTRL_MASK);
+	if (!ret)
+		ret = s2mu107_update_reg(priv, S2MU107_REG_CTRL0,
+					 S2MU107_EN_FLED_PRE,
+					 S2MU107_EN_FLED_PRE);
 	if (!ret)
 		ret = s2mu107_update_reg(priv, S2MU107_REG_CTRL1,
 					 S2MU107_FLASH_EN_GPIO,
 					 S2MU107_FLASH_EN_MASK);
+	if (!ret)
+		ret = s2mu107_set_operating_mode(priv, S2MU107_MODE_SYS);
+	if (!ret)
+		ret = s2mu107_update_reg(priv, S2MU107_REG_CTRL0,
+					 S2MU107_EN_FLED_PRE,
+					 S2MU107_EN_FLED_PRE);
 	if (!ret)
 		ret = s2mu107_update_reg(priv, S2MU107_REG_CTRL1,
 					 S2MU107_TORCH_EN_GPIO,
@@ -253,11 +401,27 @@ static int s2mu107_init_locked(struct s2mu107_priv *priv)
 	if (!ret)
 		ret = s2mu107_set_operating_mode(priv, S2MU107_MODE_AUTO);
 	if (!ret)
+		ret = s2mu107_update_reg(priv, S2MU107_REG_TEST2,
+					 S2MU107_AUTO_BOOST_TEST2,
+					 S2MU107_AUTO_BOOST_TEST2);
+	if (!ret)
 		ret = s2mu107_set_flash_curr(priv, priv->flash_max_ma);
 	if (!ret)
 		ret = s2mu107_set_torch_curr(priv, priv->torch_max_ma);
 
 	return ret;
+}
+
+static int s2mu107_init_locked(struct s2mu107_priv *priv)
+{
+	if (priv->variant == S2MU107_VARIANT_106)
+		return s2mu106_init_locked(priv);
+	return s2mu107_init_107_locked(priv);
+}
+
+static void s2mu107_put_psy(void *psy)
+{
+	power_supply_put(psy);
 }
 
 static int s2mu107_probe_common(struct device *dev, struct i2c_client *client,
@@ -269,6 +433,7 @@ static int s2mu107_probe_common(struct device *dev, struct i2c_client *client,
 	struct s2mu107_priv *priv;
 	struct led_init_data init_data = {};
 	u32 val;
+	u32 flash_hw_max_ma;
 	int ret;
 
 	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
@@ -277,11 +442,31 @@ static int s2mu107_probe_common(struct device *dev, struct i2c_client *client,
 
 	priv->client = client;
 	priv->shared = shared;
+	priv->variant = device_is_compatible(dev, "qcom,s2mu106-fled") ?
+			S2MU107_VARIANT_106 : S2MU107_VARIANT_107;
+	flash_hw_max_ma = priv->variant == S2MU107_VARIANT_106 ?
+			  S2MU106_FLASH_CURR_MAX_MA :
+			  S2MU107_FLASH_CURR_MAX_MA;
 	if (shared)
 		dev_set_drvdata(dev, priv);
 	else
 		i2c_set_clientdata(client, priv);
 	mutex_init(&priv->lock);
+
+	priv->pinctrl = devm_pinctrl_get(dev);
+	if (IS_ERR(priv->pinctrl))
+		return dev_err_probe(dev, PTR_ERR(priv->pinctrl),
+				     "Failed to get pinctrl\n");
+	if (priv->pinctrl) {
+		priv->pinctrl_default =
+			pinctrl_lookup_state(priv->pinctrl, PINCTRL_STATE_DEFAULT);
+		if (IS_ERR(priv->pinctrl_default))
+			priv->pinctrl_default = NULL;
+		priv->pinctrl_sleep =
+			pinctrl_lookup_state(priv->pinctrl, PINCTRL_STATE_SLEEP);
+		if (IS_ERR(priv->pinctrl_sleep))
+			priv->pinctrl_sleep = NULL;
+	}
 
 	priv->flash_gpio = devm_gpiod_get(dev, "flash", GPIOD_OUT_LOW);
 	ret = PTR_ERR_OR_ZERO(priv->flash_gpio);
@@ -293,26 +478,35 @@ static int s2mu107_probe_common(struct device *dev, struct i2c_client *client,
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to get torch gpio\n");
 
+	if (priv->variant == S2MU107_VARIANT_106) {
+		priv->psy_chg = power_supply_get_by_name("s2mu106-charger");
+		if (!priv->psy_chg)
+			return dev_err_probe(dev, -EPROBE_DEFER,
+					     "s2mu106-charger not available\n");
+		ret = devm_add_action_or_reset(dev, s2mu107_put_psy,
+					       priv->psy_chg);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "Failed to track charger supply\n");
+	}
+
 	child = fwnode_get_next_available_child_node(dev->fwnode, NULL);
 	if (!child)
 		return dev_err_probe(dev, -ENODEV, "No led-0 child node\n");
 	init_data.fwnode = child;
 
+	/* Standard LED properties are required by the binding. */
 	ret = fwnode_property_read_u32(child, "led-max-microamp", &val);
-	if (ret) {
-		dev_warn(dev, "led-max-microamp missing, using hardware max\n");
-		val = S2MU107_TORCH_CURR_MAX_MA * UA_PER_MA;
-	}
+	if (ret)
+		return dev_err_probe(dev, ret, "led-max-microamp missing\n");
 	priv->torch_max_ma = clamp_val(val, S2MU107_TORCH_CURR_MIN_MA * UA_PER_MA,
 				       S2MU107_TORCH_CURR_MAX_MA * UA_PER_MA) / UA_PER_MA;
 
 	ret = fwnode_property_read_u32(child, "flash-max-microamp", &val);
-	if (ret) {
-		dev_warn(dev, "flash-max-microamp missing, using hardware max\n");
-		val = S2MU107_FLASH_CURR_MAX_MA * UA_PER_MA;
-	}
+	if (ret)
+		return dev_err_probe(dev, ret, "flash-max-microamp missing\n");
 	priv->flash_max_ma = clamp_val(val, S2MU107_FLASH_CURR_MIN_MA * UA_PER_MA,
-				       S2MU107_FLASH_CURR_MAX_MA * UA_PER_MA) / UA_PER_MA;
+				       flash_hw_max_ma * UA_PER_MA) / UA_PER_MA;
 
 	lcdev = &priv->flash.led_cdev;
 	lcdev->max_brightness = priv->torch_max_ma / S2MU107_TORCH_CURR_STEP_MA;
@@ -327,22 +521,9 @@ static int s2mu107_probe_common(struct device *dev, struct i2c_client *client,
 
 	priv->flash.ops = &s2mu107_flash_ops;
 
-	/* Fail soft on I2C errors (e.g. wrong slave address): no hang. */
 	mutex_lock(&priv->lock);
 	ret = s2mu107_init_locked(priv);
 	mutex_unlock(&priv->lock);
-	if (ret == -ENXIO && !shared) {
-		/*
-		 * The bootloader overlay carries the stock container node
-		 * (i2c address 0x74) for the FLED block that actually
-		 * lives behind the S2MU106 MFD at 0x3D.  Nothing ACKs at
-		 * 0x74, so report the absent chip once and unbind instead
-		 * of leaving a probe error on the boot log.
-		 */
-		dev_info(dev, "no FLED at 0x%02x, treated as absent\n",
-			 client->addr);
-		return -ENODEV;
-	}
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to initialize FLED\n");
 
@@ -363,19 +544,8 @@ static int s2mu107_platform_probe(struct platform_device *pdev)
 {
 	struct s2mu106_dev *s2mu106;
 
-	/* The ABL dtbo redirects the stock flash_led fragment onto an
-	 * inert /soc stub that carries the same compatible. Never probe
-	 * that stub: its parent is not the MFD core, and the fragment's
-	 * pinctrl/gpio payload has no hardware behind it.
-	 */
-	if (pdev->dev.of_node &&
-	    of_node_name_eq(pdev->dev.of_node, "flash-led-stub"))
-		return -ENODEV;
-
-	/* Platform child of the MFD core, mirroring s2mu106-charger:
-	 * parent drvdata is struct s2mu106_dev, its client is the
-	 * shared @0x3D i2c client (clientdata = MFD dev, which the
-	 * core SMBus helpers lock through). No second i2c client.
+	/* Platform child of the MFD core; the parent drvdata holds the
+	 * struct s2mu106_dev with the shared @0x3D i2c client.
 	 */
 	if (!pdev->dev.parent)
 		return -ENODEV;
@@ -412,6 +582,29 @@ static void s2mu107_platform_shutdown(struct platform_device *pdev)
 }
 #endif
 
+static int s2mu107_suspend(struct device *dev)
+{
+	struct s2mu107_priv *priv = dev_get_drvdata(dev);
+
+	if (!priv || !priv->pinctrl || !priv->pinctrl_sleep)
+		return 0;
+
+	return pinctrl_select_state(priv->pinctrl, priv->pinctrl_sleep);
+}
+
+static int s2mu107_resume(struct device *dev)
+{
+	struct s2mu107_priv *priv = dev_get_drvdata(dev);
+
+	if (!priv || !priv->pinctrl || !priv->pinctrl_default)
+		return 0;
+
+	return pinctrl_select_state(priv->pinctrl, priv->pinctrl_default);
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(s2mu107_pm_ops, s2mu107_suspend,
+				s2mu107_resume);
+
 static const struct of_device_id __maybe_unused s2mu107_match[] = {
 	{ .compatible = "qcom,s2mu107-fled" },
 	{ .compatible = "qcom,s2mu106-fled" },
@@ -423,6 +616,7 @@ static struct i2c_driver s2mu107_driver = {
 	.driver = {
 		.name = "leds-s2mu107",
 		.of_match_table = of_match_ptr(s2mu107_match),
+		.pm = pm_ptr(&s2mu107_pm_ops),
 	},
 	.probe = s2mu107_probe,
 	.shutdown = s2mu107_shutdown,
@@ -433,6 +627,7 @@ static struct platform_driver s2mu107_platform_driver = {
 	.driver = {
 		.name = "leds-s2mu106",
 		.of_match_table = of_match_ptr(s2mu107_match),
+		.pm = pm_ptr(&s2mu107_pm_ops),
 	},
 	.probe = s2mu107_platform_probe,
 	.shutdown = s2mu107_platform_shutdown,

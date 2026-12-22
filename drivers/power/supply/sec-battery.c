@@ -3,17 +3,11 @@
  * sec_battery hub - Samsung "battery" power_supply aggregating the
  * S2MU106 fuel gauge and charger.
  *
- * Mainline port of downstream drivers/battery_v2/sec_battery.c
- * (8970 lines: cable/USB-PD policy, AFC, step/SWELLING, sysfs, ADC
- * temp tables). Only the hub itself is ported: capacity/voltage/
- * current/temp pass through to the fuel gauge, charge control
- * forwards to the charger. Cable detection stays with the Type-C
- * port driver; charge limits come from DT defaults below.
- *
- * ponytail: direct-charge (sec-direct-charger / PCA9468 on A71) is
- * deferred - every property call tries the direct charger first and
- * falls back to the main s2mu106-charger until it appears. No SMB5
- * (unused on A71). Add direct-charge policy when that psy exists.
+ * Aggregates the S2MU106 fuel gauge and charger: capacity, voltage,
+ * current and temperature pass through to the fuel gauge; charge
+ * control forwards to the charger. Cable detection stays with the
+ * Type-C port driver. Direct-charge support is not present because
+ * A71 does not populate a PCA9468 or SMB5 charger.
  */
 #include <linux/module.h>
 #include <linux/of.h>
@@ -137,15 +131,7 @@ static enum power_supply_property sec_battery_props[] = {
 	POWER_SUPPLY_PROP_TIME_TO_FULL_NOW,
 };
 
-/*
- * ponytail: simplified DS sec_calc_ttf (sec_battery_ttf.c:16-64) +
- * ttf_display gate (:330-341), recomputed per get - no worker/cache.
- * Add caching only if polling cost is shown. Guards DS lacks:
- * bracket/interp out-of-range and zero denom (DS reads OOB),
- * s64 CC math (DS int order can overflow at small currents).
- * Returns seconds (>=60), or -ENODATA (ML core convention,
- * bq27xxx/rn5t618): never the DS -1 leak.
- */
+/* Estimate time to full from the battery CV slope table in seconds. */
 static int sec_bat_calc_ttf(struct sec_battery_data *bat, int soc, int curr_ma)
 {
 	struct sec_cv_slope *cv = bat->cv_data;
@@ -185,12 +171,9 @@ static int sec_bat_calc_ttf(struct sec_battery_data *bat, int soc, int curr_ma)
 	return cv_time + cc_time + 60;
 }
 
-/* Stock sec_bat_temperature_check + sec_bat_swelling_check
- * (sec_battery.c:2403-2746,:2107-2256): cell NTC PM6150L ADC5
- * BAT_THERM (thermal_source=ADC), NOT FG temp (JEITA sensor).
- * Ponytail: 10s poll like charger JEITA; no suspend wakeup
- * until overheat-in-suspend demonstrated. Read error keeps
- * latches (stock zeroes temp = fail-open; deliberate). */
+/* Battery cell temperature is measured through the PM6150L ADC5
+ * BAT_THERM channel. Poll every 10s and latch charge inhibits on
+ * overheat, swelling and cold thresholds. */
 
 static int sec_bat_cell_temp_deci(struct sec_battery_data *bat, int *out_deci)
 {

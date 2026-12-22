@@ -5,7 +5,6 @@
  */
 
 #include <drm/drm_atomic_uapi.h>
-#include <drm/drm_bridge.h>
 #include <drm/drm_vblank.h>
 
 #include "msm_atomic_trace.h"
@@ -60,28 +59,6 @@ static void unlock_crtcs(struct msm_kms *kms, unsigned int crtc_mask)
 		mutex_unlock(&kms->commit_lock[drm_crtc_index(crtc)]);
 }
 
-static void msm_atomic_panel_post_commit(struct msm_kms *kms,
-					 unsigned crtc_mask)
-{
-	struct drm_device *dev = kms->dev;
-	struct drm_crtc *crtc;
-
-	for_each_crtc_mask(dev, crtc, crtc_mask) {
-		struct drm_encoder *encoder;
-
-		if (!crtc->state || !crtc->state->active)
-			continue;
-
-		drm_for_each_encoder_mask(encoder, dev,
-					  crtc->state->encoder_mask) {
-			struct drm_bridge *bridge;
-
-			drm_for_each_bridge_in_chain(encoder, bridge)
-				drm_panel_bridge_post_commit(bridge);
-		}
-	}
-}
-
 static void msm_atomic_async_commit(struct msm_kms *kms, int crtc_idx)
 {
 	unsigned crtc_mask = BIT(crtc_idx);
@@ -113,8 +90,6 @@ static void msm_atomic_async_commit(struct msm_kms *kms, int crtc_idx)
 	trace_msm_atomic_wait_flush_start(crtc_mask);
 	kms->funcs->wait_flush(kms, crtc_mask);
 	trace_msm_atomic_wait_flush_finish(crtc_mask);
-
-	msm_atomic_panel_post_commit(kms, crtc_mask);
 
 	vblank_put(kms, crtc_mask);
 
@@ -334,8 +309,6 @@ fallback:
 	trace_msm_atomic_wait_flush_start(crtc_mask);
 	kms->funcs->wait_flush(kms, crtc_mask);
 	trace_msm_atomic_wait_flush_finish(crtc_mask);
-
-	msm_atomic_panel_post_commit(kms, crtc_mask);
 
 	vblank_put(kms, crtc_mask);
 

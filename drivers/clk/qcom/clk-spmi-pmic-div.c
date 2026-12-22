@@ -244,10 +244,6 @@ static int spmi_pmic_clkdiv_probe(struct platform_device *pdev)
 	}
 	cxo_hz = clk_get_rate(cxo);
 	clk_put(cxo);
-	if (cxo_hz <= 0) {
-		dev_err(dev, "invalid CXO rate: %d\n", cxo_hz);
-		return -EINVAL;
-	}
 
 	init.name = name;
 	init.parent_data = &parent_data;

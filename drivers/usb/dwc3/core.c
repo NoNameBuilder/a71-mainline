@@ -224,15 +224,8 @@ static void __dwc3_set_mode(struct work_struct *work)
 		 * DWC_usb32 may need at least 50ms (less for DWC_usb3). To
 		 * keep it consistent across different IPs, let's wait up to
 		 * 100ms before clearing GCTL.CORESOFTRESET.
-		 *
-		 * Tick-independent replacement for msleep(100): split the
-		 * required >=100ms sync delay into 1ms busy chunks so a
-		 * frozen tick/jiffies cannot stall the role flip
-		 * indefinitely. Same pattern as the udelay(1000) polls
-		 * in dwc3_core_soft_reset().
 		 */
-		for (i = 0; i < 100; i++)
-			udelay(1000);
+		msleep(100);
 
 		reg = dwc3_readl(dwc, DWC3_GCTL);
 		reg &= ~DWC3_GCTL_CORESOFTRESET;
@@ -375,7 +368,7 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 	 * for 10 times instead.
 	 */
 	if (DWC3_VER_IS_WITHIN(DWC31, 190A, ANY) || DWC3_IP_IS(DWC32))
-		retries = 200; /* hybrid: udelay(1000) spacing bounds frozen-tick case */
+		retries = 10;
 
 	do {
 		reg = dwc3_readl(dwc, DWC3_DCTL);
@@ -383,7 +376,7 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 			goto done;
 
 		if (DWC3_VER_IS_WITHIN(DWC31, 190A, ANY) || DWC3_IP_IS(DWC32))
-			udelay(1000);
+			msleep(20);
 		else
 			udelay(1);
 	} while (--retries);
@@ -397,18 +390,8 @@ done:
 	 * is cleared, we must wait at least 50ms before accessing the PHY
 	 * domain (synchronization delay).
 	 */
-	if (DWC3_VER_IS_WITHIN(DWC31, ANY, 180A)) {
-		int i;
-
-		/*
-		 * Tick-independent replacement for msleep(50): split the
-		 * required >=50ms PHY sync delay into 1ms busy chunks so a
-		 * frozen tick/jiffies cannot stall soft-reset indefinitely.
-		 * Same pattern as the udelay(1000) poll above.
-		 */
-		for (i = 0; i < 50; i++)
-			udelay(1000);
-	}
+	if (DWC3_VER_IS_WITHIN(DWC31, ANY, 180A))
+		msleep(50);
 
 	return 0;
 }
@@ -2347,6 +2330,7 @@ int dwc3_core_probe(const struct dwc3_probe_data *data)
 
 	spin_lock_init(&dwc->lock);
 	mutex_init(&dwc->mutex);
+	mutex_init(&dwc->connect_mutex);
 
 	pm_runtime_get_noresume(dev);
 	pm_runtime_set_active(dev);
@@ -2550,16 +2534,8 @@ static int dwc3_suspend_common(struct dwc3 *dwc, pm_message_t msg)
 				dwc3_writel(dwc, DWC3_GUSB2PHYCFG(i), reg);
 			}
 
-			/*
-			 * Give some time for USB2 PHY to suspend.
-			 * Tick-independent replacement for
-			 * usleep_range(5000, 6000): 5x1ms busy chunks preserve
-			 * the >=5ms minimum; the 6ms upper bound was sleep
-			 * scheduling slack, not a requirement. Same pattern
-			 * as the udelay(1000) chunks in dwc3_core_soft_reset().
-			 */
-			for (i = 0; i < 5; i++)
-				udelay(1000);
+			/* Give some time for USB2 PHY to suspend */
+			usleep_range(5000, 6000);
 		}
 
 		for (i = 0; i < dwc->num_usb2_ports; i++)

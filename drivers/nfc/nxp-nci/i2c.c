@@ -92,10 +92,10 @@ static int nxp_nci_i2c_write(void *phy_id, struct sk_buff *skb)
 	return r;
 }
 
-/* DS pn547_wake_irq_handler (pn547.c:148) only took a 2*HZ
- * wakelock; enable_irq_wake() below records the pm wakeup, so
- * the handler just acknowledges. No NCI read: CLKREQ precedes
- * the normal INT (TLMM37) frame. */
+/*
+ * CLKREQ is a wake-only signal; the normal interrupt line still carries
+ * NCI traffic. The handler only acknowledges the wakeup interrupt.
+ */
 static irqreturn_t nxp_nci_i2c_clkreq_thread_fn(int irq, void *phy_id)
 {
 	return IRQ_HANDLED;
@@ -312,39 +312,31 @@ static int nxp_nci_i2c_probe(struct i2c_client *client)
 		return PTR_ERR(phy->gpiod_fw);
 	}
 
-	/* ponytail: A71 NFCC PVDD is switched by TLMM65, asserted
-	 * high at probe downstream (pn547.c:1614). Optional here;
-	 * held for device lifetime via devm. */
+	/* NFCC PVDD rail, asserted high for the device lifetime. */
 	phy->gpiod_pvdd = devm_gpiod_get_optional(dev, "pvdd", GPIOD_OUT_HIGH);
 	if (IS_ERR(phy->gpiod_pvdd)) {
 		nfc_err(dev, "Failed to get PVDD gpio\n");
 		return PTR_ERR(phy->gpiod_pvdd);
 	}
 
-	/* ponytail: CLKREQ (TLMM31 on A71) is wake-only enhancement
-	 * for listen/emulation (DS pn547.c:1720,1725); absent on
-	 * most boards, so request failure must not fail probe. */
+	/* Optional CLKREQ wake line; absent on most boards. */
 	phy->gpiod_clkreq = devm_gpiod_get_optional(dev, "clkreq", GPIOD_IN);
 	if (IS_ERR(phy->gpiod_clkreq)) {
 		nfc_err(dev, "Failed to get CLKREQ gpio\n");
 		return PTR_ERR(phy->gpiod_clkreq);
 	}
 
-	/* ponytail: presence gate. A71 ships PN547@0x2b or
-	 * NQ210@0x28 per-unit (lane_nfcvar); probe previously did
-	 * zero I2C and phantom-bound on absent chips. Mirror
-	 * downstream pn547.c: VEN pulse, then 4-byte send ACK
-	 * scan (retries included). Absent chip = clean -ENODEV. */
+	/* Verify that an NFCC is present at the probed address. */
 	{
 		u8 probe_cmd[4] = { 0x20, 0x00, 0x01, 0x01 };
 		int tries, pret = -ENODEV;
 
 		gpiod_set_value_cansleep(phy->gpiod_en, 1);
-		mdelay(5);
+		usleep_range(4900, 5000);
 		gpiod_set_value_cansleep(phy->gpiod_en, 0);
-		mdelay(5);
+		usleep_range(4900, 5000);
 		gpiod_set_value_cansleep(phy->gpiod_en, 1);
-		mdelay(5);
+		usleep_range(4900, 5000);
 		for (tries = 0; tries < 3; tries++) {
 			pret = i2c_master_send(client, probe_cmd,
 					       sizeof(probe_cmd));

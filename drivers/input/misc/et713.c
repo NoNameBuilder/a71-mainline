@@ -13,9 +13,6 @@
  */
 
 #include <linux/delay.h>
-#include <linux/completion.h>
-#include <linux/kref.h>
-#include <linux/math64.h>
 #include <linux/gpio.h>
 #include <linux/gpio/consumer.h>
 #include <linux/interrupt.h>
@@ -136,109 +133,14 @@ struct et713 {
 	struct miscdevice misc;
 };
 
-struct et713_xfer_ctx {
-	struct spi_message m;
-	struct spi_transfer x;
-	struct completion done;
-	struct kref ref;
-	void *tx_cp;
-	void *rx_cp;
-};
-
-static void et713_xfer_release(struct kref *ref)
-{
-	struct et713_xfer_ctx *c = container_of(ref, struct et713_xfer_ctx, ref);
-
-	kfree(c->tx_cp);
-	kfree(c->rx_cp);
-	kfree(c);
-}
-
-static void et713_xfer_complete(void *arg)
-{
-	struct et713_xfer_ctx *c = arg;
-
-	complete(&c->done);
-	kref_put(&c->ref, et713_xfer_release);
-}
-
-/*
- * Bounded SPI wait: spi_sync() has no timeout (drivers/spi/spi.c
- * __spi_sync doc). A wedged GENI controller must not hang probe or
- * ioctl forever. tx/rx are copied to heap buffers owned by the ctx
- * (kref: waiter + in-flight), so a timeout return cannot UAF caller
- * stack/kzalloc buffers still referenced by the controller; the ctx
- * is freed by ->complete whenever the controller eventually finishes.
- * Timeout does not unwedge the controller pump thread -- that is the
- * spi-geni-qcom (LOCKUP) fix; this only bounds the ET713 caller.
- */
 static int et713_xfer(struct et713 *et, const void *tx, void *rx, size_t len)
 {
-	struct et713_xfer_ctx *c;
-	unsigned long long ms;
-	unsigned int timeout_ms;
-	unsigned long left;
-	int ret;
+	struct spi_transfer x = { .tx_buf = tx, .rx_buf = rx, .len = len };
+	struct spi_message m;
 
-	if (!len)
-		return -EINVAL;
-
-	c = kzalloc(sizeof(*c), GFP_KERNEL);
-	if (!c)
-		return -ENOMEM;
-	c->tx_cp = kzalloc(len, GFP_KERNEL);
-	c->rx_cp = kzalloc(len, GFP_KERNEL);
-	if (!c->tx_cp || !c->rx_cp) {
-		kfree(c->tx_cp);
-		kfree(c->rx_cp);
-		kfree(c);
-		return -ENOMEM;
-	}
-	if (tx)
-		memcpy(c->tx_cp, tx, len);
-
-	init_completion(&c->done);
-	kref_init(&c->ref);
-	kref_get(&c->ref);
-
-	c->x.tx_buf = c->tx_cp;
-	c->x.rx_buf = c->rx_cp;
-	c->x.len = len;
-	c->x.speed_hz = et->spi->max_speed_hz ?
-			  et->spi->max_speed_hz : ET713_SLOW_HZ;
-	spi_message_init(&c->m);
-	spi_message_add_tail(&c->x, &c->m);
-	c->m.complete = et713_xfer_complete;
-	c->m.context = c;
-
-	/* 2x wire time, 500 ms floor (spi_controller_xfer_timeout). */
-	ms = 16ULL * len * MSEC_PER_SEC;
-	do_div(ms, c->x.speed_hz);
-	timeout_ms = ms > 60000 ? 60000 : (unsigned int)ms;
-	timeout_ms = max(timeout_ms, 500U);
-
-	ret = spi_async(et->spi, &c->m);
-	if (ret) {
-		/* ->complete never runs: drop both refs. */
-		kref_put(&c->ref, et713_xfer_release);
-		kref_put(&c->ref, et713_xfer_release);
-		return ret;
-	}
-
-	left = wait_for_completion_timeout(&c->done,
-					 msecs_to_jiffies(timeout_ms));
-	if (!left) {
-		dev_warn(&et->spi->dev,
-			 "ET713 spi xfer timeout: len=%zu after %u ms\n",
-			 len, timeout_ms);
-		ret = -ETIMEDOUT;
-	} else {
-		ret = c->m.status;
-		if (!ret && rx)
-			memcpy(rx, c->rx_cp, len);
-	}
-	kref_put(&c->ref, et713_xfer_release);
-	return ret;
+	spi_message_init(&m);
+	spi_message_add_tail(&x, &m);
+	return spi_sync(et->spi, &m);
 }
 
 static int et713_read_register(struct et713 *et, u8 addr, u8 *buf)
@@ -697,10 +599,10 @@ static int et713_power(struct et713 *et, int status)
 			if (ret)
 				return ret;
 		}
-		udelay(2100);
+		usleep_range(2100, 2100);
 		if (et->reset) {
 			gpiod_set_value(et->reset, 1);
-			udelay(1100);
+			usleep_range(1100, 1150);
 		}
 		if (et->drdy)
 			gpiod_direction_output(et->drdy, 0);
@@ -1013,31 +915,25 @@ static struct gpio_desc *et713_get_gpio(struct device *dev, const char *name,
 }
 
 /* Non-fatal: downstream only logs a failed type check and keeps probing. */
-static bool et713_type_check(struct et713 *et)
+static void et713_type_check(struct et713 *et)
 {
 	u8 b0 = 0, b1 = 0, b2 = 0;
 
 	if (et713_power(et, 1))
-		return false;
-	{ int i;
-	  for (i = 0; i < 20; i++)
-		  udelay(1000);
-	}
+		return;
+	msleep(20);
 	et713_read_register(et, 0x00, &b0);
 	et713_read_register(et, 0x01, &b1);
 	et713_read_register(et, 0x02, &b2);
 	et713_power(et, 0);
 
 	/* ET713A: 0x07/0x0D; ET711A and ET715 share this register layout. */
-	if (b0 == 0x07 && (b1 == 0x0d || b1 == 0x1d || b1 == 0x0b || b1 == 0x0f)) {
+	if (b0 == 0x07 && (b1 == 0x0d || b1 == 0x1d || b1 == 0x0b || b1 == 0x0f))
 		dev_info(&et->spi->dev, "ET713 type check ok: %02x/%02x/%02x\n",
 			 b0, b1, b2);
-		return true;
-	} else {
+	else
 		dev_warn(&et->spi->dev, "ET713 type check failed: %02x/%02x/%02x\n",
 			 b0, b1, b2);
-		return false;
-	}
 }
 
 static int et713_probe(struct spi_device *spi)
@@ -1045,8 +941,6 @@ static int et713_probe(struct spi_device *spi)
 	struct device *dev = &spi->dev;
 	struct et713 *et;
 	const char *model = "A715";
-	bool type_ok;
-	int retry = 0;
 	int ret;
 
 	et = devm_kzalloc(dev, sizeof(*et), GFP_KERNEL);
@@ -1093,10 +987,7 @@ static int et713_probe(struct spi_device *spi)
 		return ret;
 
 	spi_set_drvdata(spi, et);
-	/* Downstream retries up to 3 attempts (et7xx-spi.c:1272-1276). */
-	do {
-		type_ok = et713_type_check(et);
-	} while (!type_ok && ++retry < 3);
+	et713_type_check(et);
 
 	et->misc.minor = MISC_DYNAMIC_MINOR;
 	et->misc.name = "esfp0";

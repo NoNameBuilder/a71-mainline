@@ -226,7 +226,6 @@ static int ath10k_qmi_msa_ready_send_sync_msg(struct ath10k_qmi *qmi)
 	if (resp.resp.result != QMI_RESULT_SUCCESS_V01) {
 		ath10k_err(ar, "msa ready request rejected: %d\n", resp.resp.error);
 		ret = -EINVAL;
-		goto out;
 	}
 
 	ath10k_dbg(ar, ATH10K_DBG_QMI, "qmi msa mem ready request completed\n");
@@ -809,11 +808,7 @@ out:
 static void ath10k_qmi_event_server_arrive(struct ath10k_qmi *qmi)
 {
 	struct ath10k *ar = qmi->ar;
-	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
 	int ret;
-
-	if (test_bit(ATH10K_SNOC_FLAG_MODEM_STOPPED, &ar_snoc->flags))
-		return;
 
 	ret = ath10k_qmi_ind_register_send_sync_msg(qmi);
 	if (ret)
@@ -983,11 +978,7 @@ static int ath10k_qmi_new_server(struct qmi_handle *qmi_hdl,
 	struct ath10k_qmi *qmi = container_of(qmi_hdl, struct ath10k_qmi, qmi_hdl);
 	struct sockaddr_qrtr *sq = &qmi->sq;
 	struct ath10k *ar = qmi->ar;
-	struct ath10k_snoc *ar_snoc = ath10k_snoc_priv(ar);
 	int ret;
-
-	if (test_bit(ATH10K_SNOC_FLAG_MODEM_STOPPED, &ar_snoc->flags))
-		return -EINVAL;
 
 	sq->sq_family = AF_QIPCRTR;
 	sq->sq_node = service->node;

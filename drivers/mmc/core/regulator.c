@@ -154,7 +154,7 @@ static int mmc_regulator_set_voltage_if_supported(struct regulator *regulator,
 	 * Return 1 to indicate that no switch happened.
 	 */
 	current_uV = regulator_get_voltage(regulator);
-	if (current_uV == target_uV && regulator_is_enabled(regulator))
+	if (current_uV == target_uV)
 		return 1;
 
 	return regulator_set_voltage_triplet(regulator, min_uV, target_uV,
@@ -191,15 +191,11 @@ int mmc_regulator_set_vqmmc(struct mmc_host *mmc, struct mmc_ios *ios)
 
 	switch (ios->signal_voltage) {
 	case MMC_SIGNAL_VOLTAGE_120:
-		ret = mmc_regulator_set_voltage_if_supported(mmc->supply.vqmmc,
+		return mmc_regulator_set_voltage_if_supported(mmc->supply.vqmmc,
 						1100000, 1200000, 1300000);
-		/* Normalize +1 (already-at-target) to 0: callers treat any
-		 * nonzero as failure (perf7_sdvolt). */
-		return ret > 0 ? 0 : ret;
 	case MMC_SIGNAL_VOLTAGE_180:
-		ret = mmc_regulator_set_voltage_if_supported(mmc->supply.vqmmc,
+		return mmc_regulator_set_voltage_if_supported(mmc->supply.vqmmc,
 						1700000, 1800000, 1950000);
-		return ret > 0 ? 0 : ret;
 	case MMC_SIGNAL_VOLTAGE_330:
 		ret = mmc_ocrbitnum_to_vdd(mmc->ios.vdd, &volt, &max_uV);
 		if (ret < 0)
@@ -221,11 +217,10 @@ int mmc_regulator_set_vqmmc(struct mmc_host *mmc, struct mmc_ios *ios)
 		ret = mmc_regulator_set_voltage_if_supported(mmc->supply.vqmmc,
 							min_uV, volt, max_uV);
 		if (ret >= 0)
-			return 0;
+			return ret;
 
-		ret = mmc_regulator_set_voltage_if_supported(mmc->supply.vqmmc,
+		return mmc_regulator_set_voltage_if_supported(mmc->supply.vqmmc,
 						2700000, volt, 3600000);
-		return ret > 0 ? 0 : ret;
 	default:
 		return -EINVAL;
 	}

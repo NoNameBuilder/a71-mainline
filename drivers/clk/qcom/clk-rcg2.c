@@ -1439,18 +1439,13 @@ static int clk_rcg2_shared_enable(struct clk_hw *hw)
 	/* Write back the stored configuration corresponding to current rate */
 	ret = regmap_write(rcg->clkr.regmap, rcg->cmd_rcgr + CFG_REG, rcg->parked_cfg);
 	if (ret)
-		goto err_clear_force;
+		return ret;
 
 	ret = update_config(rcg);
 	if (ret)
-		goto err_clear_force;
+		return ret;
 
 	return clk_rcg2_clear_force_enable(hw);
-
-err_clear_force:
-	/* Never leak ROOT_EN on error paths (perf clkrcg §4.1). */
-	clk_rcg2_clear_force_enable(hw);
-	return ret;
 }
 
 static void clk_rcg2_shared_disable(struct clk_hw *hw)

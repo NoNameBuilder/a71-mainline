@@ -234,26 +234,6 @@ bool drm_bridge_is_panel(const struct drm_bridge *bridge)
 EXPORT_SYMBOL(drm_bridge_is_panel);
 
 /**
- * drm_panel_bridge_post_commit - Notify a wrapped panel after commit completion
- * @bridge: The drm_bridge to notify
- *
- * Calls the wrapped panel's optional post_commit callback. Does nothing if
- * @bridge is not a panel bridge or the panel has no post_commit callback.
- */
-void drm_panel_bridge_post_commit(struct drm_bridge *bridge)
-{
-	struct panel_bridge *panel_bridge;
-
-	if (!drm_bridge_is_panel(bridge))
-		return;
-
-	panel_bridge = drm_bridge_to_panel_bridge(bridge);
-	if (panel_bridge->panel->funcs && panel_bridge->panel->funcs->post_commit)
-		panel_bridge->panel->funcs->post_commit(panel_bridge->panel);
-}
-EXPORT_SYMBOL(drm_panel_bridge_post_commit);
-
-/**
  * drm_panel_bridge_add - Creates a &drm_bridge and &drm_connector that
  * just calls the appropriate functions from &drm_panel.
  *

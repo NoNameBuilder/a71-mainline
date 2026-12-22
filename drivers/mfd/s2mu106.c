@@ -2,28 +2,13 @@
 /*
  * drivers/mfd/s2mu106.c - MFD core driver for the Samsung S2MU106
  *
- * Trimmed mainline import of downstream s2mu106_core.c (451 lines):
- * shared SMBus helpers (retry x3, i2c_lock), PMICID sanity read and
- * cell registration. Dropped vs downstream:
- *  - MUIC dummy client @0x3E ((0x7C)>>1) and haptic dummy @0x3A:
- *    their cells (MUIC/haptic) are deferred; phantom clients also
- *    collide with the unresolved FLED addressing question.
- *  - powermeter/AFC/MST/regulator cells (deferred tiers).
- *  - PM suspend/resume enable/disable_irq: IRQ chip is masked in
- *    Tier-B (see s2mu106-irq.c), nothing to quiesce.
- *  - downstream remove bug i2c_unregister_device(own client):
- *    devm_mfd_add_devices() removes children; remove only frees IRQ.
- *  - bulk_write/read_word/write_word helpers: no Tier-B/B+ caller
- *    (FLED platform mode uses read_reg/update_reg only).
- * ponytail: raw SMBus helpers, no regmap (downstream never uses
- * regmap either; a regmap rewrite touches every call site for
- * zero functional gain).
+ * Shared SMBus helpers with a mutex around each transaction, PMICID
+ * read and charger/FLED cell registration.
  *
  * Copyright (C) 2018 Samsung Electronics
  */
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
-#include <linux/jiffies.h>
 #include <linux/kconfig.h>
 #include <linux/mfd/core.h>
 #include <linux/mfd/samsung/s2mu106.h>
@@ -33,19 +18,9 @@
 #include <linux/slab.h>
 
 #define I2C_RETRY_CNT	3
-#define S2MU106_I2C_TIMEOUT_MS	100
 
-/*
- * Deadline is checked between attempts only: it cannot abort a txn
- * already inside i2c_smbus_* (the adapter timeout owns that). The
- * I2C_RETRY_CNT loop bound stays as the tick-independent fallback
- * if jiffies is frozen (cf. sclhi max_loops in i2c-algo-bit.c).
- */
-
-/* Charger cell (Tier-B) + FLED cell (Tier-B+ platform mode of
- * leds-s2mu107.c). The FLED cell carries .of_compatible so mfd-core
- * assigns the child's of_node itself (and skips the cell entirely
- * while the DT child is disabled - scan gate, see board DTS).
+/* Charger and FLED platform cells. The FLED cell carries
+ * .of_compatible so mfd-core assigns the DT child to it.
  */
 static const struct mfd_cell s2mu106_devs[] = {
 #if IS_ENABLED(CONFIG_CHARGER_S2MU106)
@@ -61,16 +36,10 @@ static const struct mfd_cell s2mu106_devs[] = {
 int s2mu106_read_reg(struct i2c_client *i2c, u8 reg, u8 *dest)
 {
 	struct s2mu106_dev *s2mu106 = i2c_get_clientdata(i2c);
-	unsigned long deadline;
 	int ret, i;
 
 	mutex_lock(&s2mu106->i2c_lock);
-	deadline = jiffies + msecs_to_jiffies(S2MU106_I2C_TIMEOUT_MS);
 	for (i = 0; i < I2C_RETRY_CNT; ++i) {
-		if (time_after(jiffies, deadline)) {
-			ret = -ETIMEDOUT;
-			break;
-		}
 		ret = i2c_smbus_read_byte_data(i2c, reg);
 		if (ret >= 0)
 			break;
@@ -89,16 +58,10 @@ EXPORT_SYMBOL_GPL(s2mu106_read_reg);
 int s2mu106_bulk_read(struct i2c_client *i2c, u8 reg, int count, u8 *buf)
 {
 	struct s2mu106_dev *s2mu106 = i2c_get_clientdata(i2c);
-	unsigned long deadline;
 	int ret, i;
 
 	mutex_lock(&s2mu106->i2c_lock);
-	deadline = jiffies + msecs_to_jiffies(S2MU106_I2C_TIMEOUT_MS);
 	for (i = 0; i < I2C_RETRY_CNT; ++i) {
-		if (time_after(jiffies, deadline)) {
-			ret = -ETIMEDOUT;
-			break;
-		}
 		ret = i2c_smbus_read_i2c_block_data(i2c, reg, count, buf);
 		if (ret >= 0)
 			break;
@@ -114,16 +77,10 @@ EXPORT_SYMBOL_GPL(s2mu106_bulk_read);
 int s2mu106_write_reg(struct i2c_client *i2c, u8 reg, u8 value)
 {
 	struct s2mu106_dev *s2mu106 = i2c_get_clientdata(i2c);
-	unsigned long deadline;
 	int ret, i;
 
 	mutex_lock(&s2mu106->i2c_lock);
-	deadline = jiffies + msecs_to_jiffies(S2MU106_I2C_TIMEOUT_MS);
 	for (i = 0; i < I2C_RETRY_CNT; ++i) {
-		if (time_after(jiffies, deadline)) {
-			ret = -ETIMEDOUT;
-			break;
-		}
 		ret = i2c_smbus_write_byte_data(i2c, reg, value);
 		if (ret >= 0)
 			break;
@@ -142,20 +99,11 @@ EXPORT_SYMBOL_GPL(s2mu106_write_reg);
 int s2mu106_update_reg(struct i2c_client *i2c, u8 reg, u8 val, u8 mask)
 {
 	struct s2mu106_dev *s2mu106 = i2c_get_clientdata(i2c);
-	unsigned long deadline;
 	int ret, i;
 	u8 old_val, new_val;
 
 	mutex_lock(&s2mu106->i2c_lock);
-	/* One deadline across both phases: no write if the read
-	 * phase already consumed the budget.
-	 */
-	deadline = jiffies + msecs_to_jiffies(S2MU106_I2C_TIMEOUT_MS);
 	for (i = 0; i < I2C_RETRY_CNT; ++i) {
-		if (time_after(jiffies, deadline)) {
-			ret = -ETIMEDOUT;
-			break;
-		}
 		ret = i2c_smbus_read_byte_data(i2c, reg);
 		if (ret >= 0)
 			break;
@@ -164,16 +112,13 @@ int s2mu106_update_reg(struct i2c_client *i2c, u8 reg, u8 val, u8 mask)
 		old_val = ret & 0xff;
 		new_val = (val & mask) | (old_val & (~mask));
 		for (i = 0; i < I2C_RETRY_CNT; ++i) {
-			if (time_after(jiffies, deadline)) {
-				ret = -ETIMEDOUT;
-				break;
-			}
 			ret = i2c_smbus_write_byte_data(i2c, reg, new_val);
 			if (ret >= 0)
 				break;
 		}
 	}
 	mutex_unlock(&s2mu106->i2c_lock);
+
 	return ret;
 }
 EXPORT_SYMBOL_GPL(s2mu106_update_reg);
@@ -196,10 +141,8 @@ static int s2mu106_i2c_probe(struct i2c_client *i2c)
 	mutex_init(&s2mu106->i2c_lock);
 	i2c_set_clientdata(i2c, s2mu106);
 
-	/* Optional: charger is polling-only in Tier-B, IRQ chip
-	 * registers masked (s2mu106-irq.c). DT prop pairs with
-	 * "s2mu106,irq-gpios" (gpiod naming), not downstream's
-	 * legacy "s2mu106,irq-gpio" + gpio_to_irq().
+	/* Optional interrupt line; the charger and FLED cells do not
+	 * require it.
 	 */
 	s2mu106->irq_gpio = devm_gpiod_get_optional(&i2c->dev, "s2mu106,irq",
 						    GPIOD_IN);

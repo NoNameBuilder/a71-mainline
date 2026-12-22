@@ -15,7 +15,6 @@
 #include <dt-bindings/iio/qcom,spmi-vadc.h>
 #include <dt-bindings/input/linux-event-codes.h>
 #include <dt-bindings/media/video-interfaces.h>
-#include <dt-bindings/pwm/pwm.h>
 #include <dt-bindings/leds/common.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
 #include <dt-bindings/usb/pd.h>
@@ -858,19 +857,6 @@
 		bias-disable;
 	};
 
-	/* GP1FF draft: stock frag120 GP1 PWM output, pm6150l gpio6
-	 * func1. Same pad as grip_sub_int_default above: mainline
-	 * pinmux is first-probe-wins, no play-time arbitration;
-	 * falsifier boot must disable grip-sub (gp1ff_report.md). */
-	vib_pwm_gpio6_default: vib-pwm-gpio6-default-state {
-		pins = "gpio6";
-		function = "func1";
-		bias-disable;
-		power-source = <0>;
-		output-low;
-		qcom,drive-strength = <3>;
-		drive-push-pull;
-	};
 };
 
 &soc {
@@ -888,39 +874,6 @@
 			debounce-interval = <15>;
 			wakeup-source;
 		};
-	};
-
-	/* GP1FF draft: GCC GP1 exposed as clk-pwm, consumed by
-	 * pwm-vibrator (FF). Rate entry F(26087, P_BI_TCXO, 16, 2, 92)
-	 * in ftbl_gcc_gp1_clk_src: 19.2 MHz/16 * 2/92 = 26086.96 Hz;
-	 * period 38334 ns -> pwm-clk ceil(1e9/38334) = 26087 Hz,
-	 * landing exactly on the CEIL freq-tbl entry (38333 would
-	 * ceil to 26088 and miss it to the 19.2 MHz entry).
-	 * Polarity inverted: stock ss_vibrator duty falls as
-	 * intensity rises (calc_d 46 -> 1 at max, D-enc 0xFD), i.e.
-	 * putatively motor-on-low; pwm-clk inverts duty before
-	 * clk_set_duty_cycle, so FF magnitude maps to motor drive
-	 * and max level reproduces the stock D value 0xFD exactly.
-	 * #pwm-cells=<3> deviates from clk-pwm.yaml const 2 solely
-	 * to carry the polarity flag cell (pwm core xlate handles
-	 * it); flip flag to PWM_POLARITY_NORMAL if scope shows
-	 * motor-on-high. Runtime dep: vcc-supply needs the VIBLDO
-	 * regulator (&pm6150_vib @0x5300), probe defers until then. */
-	gp1_pwm: gp1-pwm {
-		compatible = "clk-pwm";
-		#pwm-cells = <3>;
-		clocks = <&gcc GCC_GP1_CLK>;
-		status = "okay";
-	};
-
-	vibrator_gp1: vibrator-gp1 {
-		compatible = "pwm-vibrator";
-		pinctrl-names = "default";
-		pinctrl-0 = <&vib_pwm_gpio6_default>;
-		pwms = <&gp1_pwm 0 38334 PWM_POLARITY_INVERTED>;
-		pwm-names = "enable";
-		vcc-supply = <&pm6150_vib>;
-		status = "okay";
 	};
 
 	/*
@@ -1124,25 +1077,25 @@
 			};
 
 			/*
-			 * S2MU106 FLED (Tier-B+ platform child: regs via
-			 * the parent @0x3d client, never a second client;
-			 * mfd-core skips this cell while disabled).
-			 * ADR-FLED gate: scan bus13 (TLMM42/43) on device,
-			 * then enable EXACTLY ONE fled node:
-			 *  ACK @0x74        -> standalone node below, okay
-			 *  ACK @0x3a only   -> standalone node, reg=<0x3a>
-			 *  CTRL0(0x15) via @0x3d, no @0x74/@0x3a ACK
-			 *                   -> this child, status okay
-			 * Both nodes ship disabled (zero bus traffic, no
-			 * probe) until the scan decides. Never enable
-			 * both (double TLMM22/24 claim + reg writes).
-			 * Boost regs 0x3c/0x8c stay skipped (v1).
+			 * S2MU106 FLED. Vendor leds-s2mu106 registers the
+			 * LED class from the MFD platform child and drives
+			 * FLED registers (0x53/0x54/0x5c...) through the
+			 * parent @0x3d i2c client. The stock 12c@13
+			 * flash_led node at reg 0x74 has no ACK on the
+			 * device (i2cget 0x74 fails; vendor i2c probe sees
+			 * g_fled_data already set and never touches 0x74).
+			 * Keep the standalone @0x74 node disabled; use this
+			 * shared-client platform child. Live register state
+			 * (0x53..0x67, 0x99) matches this S2MU106 path.
 			 */
 			s2mu106_fled: s2mu106-fled {
 				compatible = "qcom,s2mu106-fled";
 				flash-gpios = <&tlmm 22 GPIO_ACTIVE_HIGH>;
 				torch-gpios = <&tlmm 24 GPIO_ACTIVE_HIGH>;
-				status = "disabled";
+				pinctrl-names = "default", "sleep";
+				pinctrl-0 = <&cam_flash_active &cam_torch_active>;
+				pinctrl-1 = <&cam_flash_suspend &cam_torch_suspend>;
+				status = "okay";
 
 				led-0 {
 					function = LED_FUNCTION_FLASH;
@@ -1155,19 +1108,19 @@
 		};
 
 		/*
-		 * S2MU107 FLED on the charger bus. ADDR TBD: downstream
-		 * DT says reg <0x74>, but the S2MU107 MFD header
-		 * describes the FLED slave as 0x74 >> 1 = 0x3a.
-		 * Enable only after an on-device bus scan confirms
-		 * 0x3a vs 0x74. ADR-FLED matrix + the alternative
-		 * @0x3d platform child: see s2mu106-fled above.
-		 * Enable exactly one fled node.
+		 * Stock 12c@13 flash_led node at reg 0x74: address does
+		 * not ACK. Vendor only creates it as an inert second
+		 * client; all FLED registers live on the MFD @0x3d
+		 * client. Keep disabled.
 		 */
 		flash_led_s2mu: flash_led {
-			compatible = "qcom,s2mu107-fled";
+			compatible = "qcom,s2mu106-fled";
 			reg = <0x74>;
 			flash-gpios = <&tlmm 22 GPIO_ACTIVE_HIGH>;
 			torch-gpios = <&tlmm 24 GPIO_ACTIVE_HIGH>;
+			pinctrl-names = "default", "sleep";
+			pinctrl-0 = <&cam_flash_active &cam_torch_active>;
+			pinctrl-1 = <&cam_flash_suspend &cam_torch_suspend>;
 			status = "disabled";
 
 			led-0 {
@@ -1219,10 +1172,6 @@
 		a96t356_sub: a96t356@20 {
 			compatible = "abov,a96t356-sub";
 			reg = <0x20>;
-			/* Disabled: pm6150l gpio6 pad owned by GP1 vibrator
-			 * (frag120 func1). One pad, two always-on consumers;
-			 * play-time pinctrl arbitration does not exist yet. */
-			status = "disabled";
 			/* Stock IRQ is pm6150l gpio6 (frag94/99), not TLMM6:
 			 * TLMM6 is SE7 SDA (qup11, &i2c7). */
 			interrupt-parent = <&pm6150l_gpios>;
@@ -1379,20 +1328,16 @@
 	/*
 	 * IPA v4.2 (stock hw-ver 16; downstream ipa-base
 	 * 0x1e00000 + reg base offset 0x40000, GSI @0x1e04000).
-	 * Disabled for now: rpmhcc BCM "IP0" is present in the
-	 * stock DTB cmd-db nodes but not yet verified live on
-	 * mainline (clk-rpmh probe fails hard on a missing
-	 * BCM resource). Enable after on-device cmd-db check.
+	 * Load the complete stock ELF into pil_ipa_fw_mem: the split
+	 * ipa_fws.mdt image needs .b02/.b03/.b04 alongside it, while the
+	 * ELF contains the hash and every loadable segment in one file.
 	 */
 	ipa: ipa@1e40000 {
-		/* Disabled below for boot cert iteration: unbounded PAS15
-		 * SMC hang in ipa_firmware_load observed on device
-		 * (lane_diff_ipa). DEVICE-PROOF gate, not boot-critical. */
-		compatible = "qcom,sm7150-ipa";
+		compatible = "qcom,sm7150-ipa", "qcom,sc7180-ipa";
 
 		qcom,gsi-loader = "self";
 		memory-region = <&pil_ipa_fw_mem>;
-		firmware-name = "ipa_fws.mdt";
+		firmware-name = "qcom/sm7150/samsung/a71/ipa_fws.elf";
 
 		iommus = <&apps_smmu 0x520 0x0>,
 			 <&apps_smmu 0x522 0x0>;
@@ -1427,12 +1372,7 @@
 		qcom,smem-state-names = "ipa-clock-enabled-valid",
 					"ipa-clock-enabled";
 
-		/* Enabled (lane_ipa): IP0 BCM proven present in cmd-db
-		 * (rpmhcc probe ret=0 in d2ec with RPMH_IPA_CLK in its
-		 * sm7150 array; a missing BCM would fail clk-rpmh at
-		 * clk-rpmh.c:969). IPA self-loads ipa_fws from initramfs
-		 * and idles on QMI until rootfs modem-start. */
-		status = "disabled";
+		status = "okay";
 	};
 };
 
@@ -2142,15 +2082,17 @@
 		output-low;
 	};
 
+	/* Mainline MCLK index matches CAMCC_MCLK<n>: gpio13..16 = MCLK0..3.
+	 * Stock A71 overlay names mclk2/mclk3 swapped; physical pins unchanged. */
 	cam_sensor_mclk2_active: cam-sensor-mclk2-active-state {
-		pins = "gpio16";
+		pins = "gpio15";
 		function = "cam_mclk";
 		drive-strength = <6>;
 		bias-disable;
 	};
 
 	cam_sensor_mclk2_sleep: cam-sensor-mclk2-sleep-state {
-		pins = "gpio16";
+		pins = "gpio15";
 		function = "cam_mclk";
 		drive-strength = <6>;
 		bias-pull-down;
@@ -2158,14 +2100,14 @@
 	};
 
 	cam_sensor_mclk3_active: cam-sensor-mclk3-active-state {
-		pins = "gpio15";
+		pins = "gpio16";
 		function = "cam_mclk";
 		drive-strength = <6>;
 		bias-disable;
 	};
 
 	cam_sensor_mclk3_sleep: cam-sensor-mclk3-sleep-state {
-		pins = "gpio15";
+		pins = "gpio16";
 		function = "cam_mclk";
 		drive-strength = <6>;
 		bias-pull-down;
@@ -2226,6 +2168,54 @@
 		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-down;
+	};
+
+	/* Stock cam_mipi_sel: selects UW/macro shared CSIPHY2 path. */
+	cam_mipi_sel_active: cam-mipi-sel-active-state {
+		pins = "gpio51";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		output-high;
+	};
+
+	cam_mipi_sel_sleep: cam-mipi-sel-sleep-state {
+		pins = "gpio51";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		output-low;
+	};
+
+	/* Stock cam_flash/cam_torch states for S2MU106 FLED (frag135). */
+	cam_flash_active: cam-flash-active-state {
+		pins = "gpio22";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_flash_suspend: cam-flash-suspend-state {
+		pins = "gpio22";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		output-low;
+	};
+
+	cam_torch_active: cam-torch-active-state {
+		pins = "gpio24";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_torch_suspend: cam-torch-suspend-state {
+		pins = "gpio24";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		output-low;
 	};
 
 	tas2562_int_default: tas2562-int-default-state {
@@ -2441,22 +2431,13 @@
 	linux,code = <KEY_VOLUMEDOWN>;
 };
 
-/* Stock qpnp-vibrator-ldo @5300 on PM6150 (SID 1).
- * VIBLDO standalone: re-point at the regulator personality
- * (qcom,pm6150-vib-reg); pm8xxx-vibrator FF is unbound in
- * this boot variant. No GP1 FF consumer is included here:
- * that driver is a separate dependency (VIBPORT skeleton)
- * and can consume this rail via vcc-supply later.
- * 3304000 uV: downstream rounds qcom,vib-ldo-volt-uv=
- * <3300000> up to the 8000 uV grid (selector 225).
- * Overdrive is implicit-off (no overdrive path).
+/* Stock qpnp-vibrator-ldo @5300 on PM6150 (SID 1): the stock kernel
+ * drives haptics through this VIB LDO (VSET/EN, 3.3 V nominal). The
+ * PM6150L PWM path was unused and failed probe in stock due to the
+ * grip_sub IRQ owning GPIO6. Use the mainline pmi632/pm6150 FF
+ * vibrator driver, which drives the same LDO directly.
  */
 &pm6150_vib {
-	compatible = "qcom,pm6150-vib-reg";
-	reg = <0x5300>;
-	regulator-name = "vibrator";
-	regulator-min-microvolt = <3304000>;
-	regulator-max-microvolt = <3304000>;
 	status = "okay";
 };
 
@@ -3073,11 +3054,16 @@
 	status = "okay";
 	clocks = <&rpmhcc RPMH_RF_CLK2>, <&aoss_qmp>;
 	clock-names = "cxo_ref_clk_pin", "qdss";
+	qcom,snoc-host-cap-8bit-quirk;
 	vdd-0.8-cx-mx-supply = <&pm6150_l9>;
 	vdd-1.8-xo-supply = <&pm6150l_l1>;
 	vdd-1.3-rfa-supply = <&pm6150l_l2>;
 	vdd-3.3-ch0-supply = <&pm6150l_l10>;
 	vdd-3.3-ch1-supply = <&pm6150l_l11>;
+
+	wifi-firmware {
+		iommus = <&apps_smmu 0x242 0x1>;
+	};
 };
 
 &gpu {
@@ -3153,11 +3139,19 @@
 };
 
 /* LPASS audio: bolero macros + WCD9375 over SoundWire (stock topology). */
+&lpass_tlmm {
+	status = "okay";
+};
+
 &txmacro {
 	status = "okay";
 };
 
 &rxmacro {
+	status = "okay";
+};
+
+&vamacro {
 	status = "okay";
 };
 
@@ -3195,8 +3189,8 @@
 bolero: wcd937x: audio-codec {
 	compatible = "qcom,wcd9375-codec", "qcom,wcd9370-codec";
 
-	/* LPI GPIO24 (stock wcd937x reset). */
 	reset-gpios = <&lpass_tlmm 24 GPIO_ACTIVE_LOW>;
+
 	pinctrl-names = "default", "sleep";
 	pinctrl-0 = <&wcd937x_reset_active>;
 	pinctrl-1 = <&wcd937x_reset_sleep>;
@@ -3243,14 +3237,10 @@ a71_snd: sound {
 	model = "Samsung Galaxy A71";
 
 	/* MI2S mux owned by soundcard (stock msm-cdc-pinctrl does
-	 * this at stream start; mainline has no such driver).
-	 * ABL merge replaces tas2562 pinctrl-0 and drops
-	 * sec_mi2s_active there (f81, TASCHK); no fragment targets
-	 * this node, so the state survives merge here. */
+	 * this at stream start; mainline has no such driver). */
 	pinctrl-names = "default", "sleep";
 	pinctrl-0 = <&sec_mi2s_active>;
 	pinctrl-1 = <&sec_mi2s_sleep>;
-
 	/*
 	 * Only routes whose widgets exist in mainline wcd937x
 	 * (AMIC1-4, MIC BIAS1-3, ADC1-3_OUTPUT, DMIC1-6_OUTPUT).
@@ -3481,12 +3471,13 @@ a71_snd: sound {
 		/* clean dtsi:328-329 supplies, :341-344 gpios, :359-362 MCLK2 24MHz */
 		vio-supply = <&pm6150_l13>;
 		vdig-supply = <&s2mpb03_l2>;
+		/* Stock cam-sensor@2: downstream 0x54 = CAM_CC_MCLK2_CLK (gate); mainline = CAMCC_MCLK2_CLK. */
 		clocks = <&camcc CAMCC_MCLK2_CLK>;
 		clock-names = "xvclk";
 		reset-gpios = <&tlmm 53 GPIO_ACTIVE_LOW>; /* clean:342 */
 		pinctrl-names = "default", "sleep";
-		pinctrl-0 = <&cam_sensor_mclk3_active &cam_sensor_rear3sw_active &cam_rear3_pwr_active>;
-		pinctrl-1 = <&cam_sensor_mclk3_sleep &cam_sensor_rear3sw_sleep &cam_rear3_pwr_sleep>;
+		pinctrl-0 = <&cam_sensor_mclk2_active &cam_sensor_rear3sw_active &cam_rear3_pwr_active &cam_mipi_sel_active>;
+		pinctrl-1 = <&cam_sensor_mclk2_sleep &cam_sensor_rear3sw_sleep &cam_rear3_pwr_sleep &cam_mipi_sel_sleep>;
 		vana-gpios = <&tlmm 4 GPIO_ACTIVE_HIGH>; /* clean:343; polarity ACTIVE_HIGH = LOS raw */
 		rotation = <90>; /* clean:323 sensor-position-roll */
 

@@ -10,7 +10,6 @@
 
 #include <linux/kernel.h>
 #include <linux/delay.h>
-#include <linux/ktime.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/platform_device.h>
@@ -2734,7 +2733,7 @@ static int dwc3_gadget_run_stop(struct dwc3 *dwc, int is_on)
 	dwc3_gadget_dctl_write_safe(dwc, reg);
 
 	do {
-		udelay(100); /* tick-independent spacing (was usleep_range) */
+		usleep_range(1000, 2000);
 		reg = dwc3_readl(dwc, DWC3_DSTS);
 		reg &= DWC3_DSTS_DEVCTRLHLT;
 	} while (--timeout && !(!is_on ^ !reg));
@@ -2758,7 +2757,6 @@ static int __dwc3_gadget_start(struct dwc3 *dwc);
 static int dwc3_gadget_soft_disconnect(struct dwc3 *dwc)
 {
 	unsigned long flags;
-	ktime_t deadline;
 	int ret;
 
 	spin_lock_irqsave(&dwc->lock, flags);
@@ -2796,22 +2794,8 @@ static int dwc3_gadget_soft_disconnect(struct dwc3 *dwc)
 	if (dwc->ep0state != EP0_SETUP_PHASE) {
 		reinit_completion(&dwc->ep0_in_setup);
 
-		/*
-		 * Tick-independent replacement for
-		 * wait_for_completion_timeout(&dwc->ep0_in_setup,
-		 * DWC3_PULL_UP_TIMEOUT): poll the same completion
-		 * against a ktime deadline with 100us busy spacing so
-		 * a frozen tick/jiffies cannot stall disconnect
-		 * indefinitely. completion_done() is side-effect free
-		 * and is signalled only by complete() in
-		 * dwc3_ep0_out_start(). ret keeps the original
-		 * contract: 0 = timeout, non-zero = setup phase reached.
-		 */
-		deadline = ktime_add_ms(ktime_get(), DWC3_PULL_UP_TIMEOUT);
-		while (!completion_done(&dwc->ep0_in_setup) &&
-		       ktime_before(ktime_get(), deadline))
-			udelay(100);
-		ret = completion_done(&dwc->ep0_in_setup) ? 1 : 0;
+		ret = wait_for_completion_timeout(&dwc->ep0_in_setup,
+				msecs_to_jiffies(DWC3_PULL_UP_TIMEOUT));
 		if (ret == 0) {
 			dev_warn(dwc->dev, "wait for SETUP phase timed out\n");
 			spin_lock_irqsave(&dwc->lock, flags);
@@ -4934,7 +4918,6 @@ int dwc3_gadget_init(struct dwc3 *dwc)
 
 	init_completion(&dwc->ep0_in_setup);
 	INIT_WORK(&dwc->err_recovery_work, dwc3_err_recovery_work);
-	mutex_init(&dwc->connect_mutex);
 	dwc->gadget = kzalloc(sizeof(struct usb_gadget), GFP_KERNEL);
 	if (!dwc->gadget) {
 		ret = -ENOMEM;
@@ -5031,7 +5014,6 @@ void dwc3_gadget_exit(struct dwc3 *dwc)
 		return;
 
 	cancel_work_sync(&dwc->err_recovery_work);
-	mutex_destroy(&dwc->connect_mutex);
 	dwc3_enable_susphy(dwc, true);
 	usb_del_gadget(dwc->gadget);
 	dwc3_gadget_free_endpoints(dwc);

@@ -15,7 +15,6 @@
 #include <linux/kernel.h>
 #include <linux/list.h>
 #include <linux/mm.h>
-#include <linux/overflow.h>
 #include <linux/once.h>
 #include <linux/radix-tree.h>
 #include <linux/slab.h>
@@ -40,10 +39,6 @@ struct qcom_tzmem_pool {
 	size_t increment;
 	size_t max_size;
 	spinlock_t lock;
-	/* Guarded by lock: set by qcom_tzmem_pool_free() before the
-	 * areas list is detached. Once true, no new chunks may be
-	 * allocated from (or added to) this pool. */
-	bool dead;
 };
 
 struct qcom_tzmem_chunk {
@@ -62,7 +57,7 @@ static int qcom_tzmem_init(void)
 	return 0;
 }
 
-static int qcom_tzmem_init_area(struct qcom_tzmem_area *area, gfp_t gfp)
+static int qcom_tzmem_init_area(struct qcom_tzmem_area *area)
 {
 	return 0;
 }
@@ -88,7 +83,6 @@ static const char *const qcom_tzmem_blacklist[] = {
 	"qcom,sdm670", /* failure in GPU firmware loading */
 	"qcom,sdm845", /* reset in rmtfs memory assignment */
 	"qcom,sm7150", /* reset in rmtfs memory assignment */
-	"qcom,sdmmagpie", /* downstream name for sm7150; ABL rewrites root compatible */
 	"qcom,sm8150", /* reset in rmtfs memory assignment */
 	NULL
 };
@@ -104,21 +98,13 @@ static int qcom_tzmem_init(void)
 	}
 
 	ret = qcom_scm_shm_bridge_enable(qcom_tzmem_dev);
-	if (ret && ret != -EOPNOTSUPP) {
-		/*
-		 * Any other enable failure must not abort SCM probe:
-		 * fall back to generic (non-bridge) sharing.
-		 */
-		dev_warn(qcom_tzmem_dev,
-			 "SHM Bridge enable failed (%d), continuing without it\n",
-			 ret);
+	if (ret == -EOPNOTSUPP)
 		goto notsupp;
-	}
 
 	if (!ret)
 		qcom_tzmem_using_shm_bridge = true;
 
-	return 0;
+	return ret;
 
 notsupp:
 	dev_info(qcom_tzmem_dev, "SHM Bridge not supported\n");
@@ -179,18 +165,11 @@ void qcom_tzmem_shm_bridge_delete(u64 handle)
 }
 EXPORT_SYMBOL_GPL(qcom_tzmem_shm_bridge_delete);
 
-static int qcom_tzmem_init_area(struct qcom_tzmem_area *area, gfp_t gfp)
+static int qcom_tzmem_init_area(struct qcom_tzmem_area *area)
 {
 	int ret;
 
-	if (!qcom_tzmem_using_shm_bridge) {
-		area->priv = NULL;
-		return 0;
-	}
-	if (!gfpflags_allow_blocking(gfp))
-		return -EAGAIN;
-
-	u64 *handle __free(kfree) = kzalloc(sizeof(*handle), gfp);
+	u64 *handle __free(kfree) = kzalloc(sizeof(*handle), GFP_KERNEL);
 	if (!handle)
 		return -ENOMEM;
 
@@ -207,8 +186,6 @@ static void qcom_tzmem_cleanup_area(struct qcom_tzmem_area *area)
 {
 	u64 *handle = area->priv;
 
-	if (!handle)
-		return;
 	qcom_tzmem_shm_bridge_delete(*handle);
 	kfree(handle);
 }
@@ -219,25 +196,20 @@ static int qcom_tzmem_pool_add_memory(struct qcom_tzmem_pool *pool,
 				      size_t size, gfp_t gfp)
 {
 	int ret;
-	size_t aligned_size;
-
-	/* Reject sizes whose PAGE_ALIGN() would wrap. */
-	if (check_add_overflow(size, PAGE_SIZE - 1, &aligned_size))
-		return -EINVAL;
 
 	struct qcom_tzmem_area *area __free(kfree) = kzalloc(sizeof(*area),
 							     gfp);
 	if (!area)
 		return -ENOMEM;
 
-	area->size = aligned_size & PAGE_MASK;
+	area->size = PAGE_ALIGN(size);
 
 	area->vaddr = dma_alloc_coherent(qcom_tzmem_dev, area->size,
 					 &area->paddr, gfp);
 	if (!area->vaddr)
 		return -ENOMEM;
 
-	ret = qcom_tzmem_init_area(area, gfp);
+	ret = qcom_tzmem_init_area(area);
 	if (ret) {
 		dma_free_coherent(qcom_tzmem_dev, area->size,
 				  area->vaddr, area->paddr);
@@ -245,9 +217,8 @@ static int qcom_tzmem_pool_add_memory(struct qcom_tzmem_pool *pool,
 	}
 
 	ret = gen_pool_add_virt(pool->genpool, (unsigned long)area->vaddr,
-				(phys_addr_t)area->paddr, area->size, -1);
+				(phys_addr_t)area->paddr, size, -1);
 	if (ret) {
-		qcom_tzmem_cleanup_area(area);
 		dma_free_coherent(qcom_tzmem_dev, area->size,
 				  area->vaddr, area->paddr);
 		return ret;
@@ -336,29 +307,12 @@ void qcom_tzmem_pool_free(struct qcom_tzmem_pool *pool)
 	struct radix_tree_iter iter;
 	bool non_empty = false;
 	void __rcu **slot;
-	LIST_HEAD(free_areas);
 
 	might_sleep();
 
 	if (!pool)
 		return;
 
-	/*
-	 * Refuse to free a pool with live chunks: surviving
-	 * chunk->owner pointers would dangle and
-	 * qcom_tzmem_free()/qcom_tzmem_to_phys() would dereference
-	 * freed memory. Leaking the pool at devm teardown is safe;
-	 * freeing it under live chunks is not.
-	 *
-	 * Lock order is qcom_tzmem_chunks_lock before pool->lock
-	 * (matches the insert path in qcom_tzmem_alloc()).
-	 * qcom_tzmem_free() deletes the radix entry and returns the
-	 * memory to the genpool under qcom_tzmem_chunks_lock, so the
-	 * scan below either sees a still-live chunk (and we refuse)
-	 * or runs after that chunk has been returned. The areas list
-	 * is detached under pool->lock and freed outside all locks,
-	 * because bridge cleanup sleeps (SCM call).
-	 */
 	scoped_guard(spinlock_irqsave, &qcom_tzmem_chunks_lock) {
 		radix_tree_for_each_slot(slot, &qcom_tzmem_chunks, &iter, 0) {
 			chunk = radix_tree_deref_slot_protected(slot,
@@ -367,19 +321,12 @@ void qcom_tzmem_pool_free(struct qcom_tzmem_pool *pool)
 			if (chunk->owner == pool)
 				non_empty = true;
 		}
-
-		if (non_empty) {
-			WARN(1, "Freeing TZ memory pool with memory still allocated");
-			return;
-		}
-
-		scoped_guard(spinlock_irqsave, &pool->lock) {
-			pool->dead = true;
-			list_splice_init(&pool->areas, &free_areas);
-		}
 	}
 
-	list_for_each_entry_safe(area, next, &free_areas, list) {
+	WARN(non_empty, "Freeing TZ memory pool with memory still allocated");
+
+	list_for_each_entry_safe(area, next, &pool->areas, list) {
+		list_del(&area->list);
 		qcom_tzmem_cleanup_area(area);
 		dma_free_coherent(qcom_tzmem_dev, area->size,
 				  area->vaddr, area->paddr);
@@ -430,38 +377,21 @@ static bool qcom_tzmem_try_grow_pool(struct qcom_tzmem_pool *pool,
 				     size_t requested, gfp_t gfp)
 {
 	size_t current_size = gen_pool_size(pool->genpool);
-	size_t growth = requested;
-	size_t new_size;
 
-	/* Never grow (sleep) from atomic context: callers in atomic
-	 * context must hit the pre-grown pool or fail (perf P1-2). */
-	if (!gfpflags_allow_blocking(gfp) || (gfp & GFP_NOWAIT))
+	if (pool->max_size && (current_size + requested) > pool->max_size)
 		return false;
-
-	scoped_guard(spinlock_irqsave, &pool->lock) {
-		if (pool->dead)
-			return false;
-	}
 
 	switch (pool->policy) {
 	case QCOM_TZMEM_POLICY_STATIC:
 		return false;
 	case QCOM_TZMEM_POLICY_MULTIPLIER:
-		if (!current_size)
-			growth = max(requested, PAGE_SIZE);
-		else if (check_mul_overflow(current_size, pool->increment,
-					     &growth))
-			return false;
+		requested = current_size * pool->increment;
 		break;
 	case QCOM_TZMEM_POLICY_ON_DEMAND:
 		break;
 	}
 
-	if (check_add_overflow(current_size, growth, &new_size) ||
-	    (pool->max_size && new_size > pool->max_size))
-		return false;
-
-	return !qcom_tzmem_pool_add_memory(pool, growth, gfp);
+	return !qcom_tzmem_pool_add_memory(pool, requested, gfp);
 }
 
 /**
@@ -479,17 +409,12 @@ static bool qcom_tzmem_try_grow_pool(struct qcom_tzmem_pool *pool,
 void *qcom_tzmem_alloc(struct qcom_tzmem_pool *pool, size_t size, gfp_t gfp)
 {
 	unsigned long vaddr;
-	size_t aligned_size;
 	int ret;
 
 	if (!size)
 		return NULL;
 
-	/* Reject sizes whose PAGE_ALIGN() would wrap. */
-	if (check_add_overflow(size, PAGE_SIZE - 1, &aligned_size))
-		return NULL;
-
-	size = aligned_size & PAGE_MASK;
+	size = PAGE_ALIGN(size);
 
 	struct qcom_tzmem_chunk *chunk __free(kfree) = kzalloc(sizeof(*chunk),
 							       gfp);
@@ -508,28 +433,14 @@ again:
 	chunk->size = size;
 	chunk->owner = pool;
 
-	/*
-	 * Publish the chunk under qcom_tzmem_chunks_lock ->
-	 * pool->lock (same order as pool_free). A pool being freed
-	 * has dead set under both locks, so no chunk can be inserted
-	 * into a pool whose areas/genpool are being destroyed.
-	 */
 	scoped_guard(spinlock_irqsave, &qcom_tzmem_chunks_lock) {
-		scoped_guard(spinlock_irqsave, &pool->lock) {
-			if (pool->dead) {
-				gen_pool_free(pool->genpool, vaddr, size);
-				return NULL;
-			}
-
-			ret = radix_tree_insert(&qcom_tzmem_chunks, vaddr,
-						chunk);
-			if (ret) {
-				gen_pool_free(pool->genpool, vaddr, size);
-				return NULL;
-			}
-
-			chunk = NULL;
+		ret = radix_tree_insert(&qcom_tzmem_chunks, vaddr, chunk);
+		if (ret) {
+			gen_pool_free(pool->genpool, vaddr, size);
+			return NULL;
 		}
+
+		chunk = NULL;
 	}
 
 	return (void *)vaddr;
@@ -544,25 +455,11 @@ EXPORT_SYMBOL_GPL(qcom_tzmem_alloc);
  */
 void qcom_tzmem_free(void *vaddr)
 {
-	struct qcom_tzmem_chunk *chunk = NULL;
+	struct qcom_tzmem_chunk *chunk;
 
-	/*
-	 * Delete the radix entry and return the memory to the
-	 * genpool atomically under qcom_tzmem_chunks_lock.
-	 * chunk->owner is only dereferenced while this lock is held,
-	 * so qcom_tzmem_pool_free() (which scans under the same lock)
-	 * either sees the live chunk and refuses to free the pool,
-	 * or runs after gen_pool_free() and may safely destroy it.
-	 * Previously the owner was dereferenced after the lock was
-	 * dropped, racing a concurrent pool_free().
-	 */
-	scoped_guard(spinlock_irqsave, &qcom_tzmem_chunks_lock) {
+	scoped_guard(spinlock_irqsave, &qcom_tzmem_chunks_lock)
 		chunk = radix_tree_delete_item(&qcom_tzmem_chunks,
 					       (unsigned long)vaddr, NULL);
-		if (chunk)
-			gen_pool_free(chunk->owner->genpool,
-				      (unsigned long)vaddr, chunk->size);
-	}
 
 	if (!chunk) {
 		WARN(1, "Virtual address %p not owned by TZ memory allocator",
@@ -570,6 +467,9 @@ void qcom_tzmem_free(void *vaddr)
 		return;
 	}
 
+	scoped_guard(spinlock_irqsave, &chunk->owner->lock)
+		gen_pool_free(chunk->owner->genpool, (unsigned long)vaddr,
+			      chunk->size);
 	kfree(chunk);
 }
 EXPORT_SYMBOL_GPL(qcom_tzmem_free);
@@ -587,27 +487,25 @@ EXPORT_SYMBOL_GPL(qcom_tzmem_free);
 phys_addr_t qcom_tzmem_to_phys(void *vaddr)
 {
 	struct qcom_tzmem_chunk *chunk;
+	struct radix_tree_iter iter;
+	void __rcu **slot;
 	phys_addr_t ret;
 
-	/*
-	 * Exact radix lookup by chunk start: O(log n), validates
-	 * ownership, and (unlike the previous full scan calling
-	 * gen_pool_virt_to_phys() per chunk) does not map interior
-	 * or free-space addresses inside a genpool area. All in-tree
-	 * callers pass exact qcom_tzmem_alloc() returns. The lock is
-	 * held across the genpool lookup so chunk->owner stays valid
-	 * against a concurrent pool destroy. Returns 0 on mismatch;
-	 * callers handing the result to TZ must check for 0.
-	 */
 	guard(spinlock_irqsave)(&qcom_tzmem_chunks_lock);
 
-	chunk = radix_tree_lookup(&qcom_tzmem_chunks, (unsigned long)vaddr);
-	if (!chunk)
-		return 0;
+	radix_tree_for_each_slot(slot, &qcom_tzmem_chunks, &iter, 0) {
+		chunk = radix_tree_deref_slot_protected(slot,
+						&qcom_tzmem_chunks_lock);
 
-	ret = gen_pool_virt_to_phys(chunk->owner->genpool,
-				    (unsigned long)vaddr);
-	return ret == -1 ? 0 : ret;
+		ret = gen_pool_virt_to_phys(chunk->owner->genpool,
+					    (unsigned long)vaddr);
+		if (ret == -1)
+			continue;
+
+		return ret;
+	}
+
+	return 0;
 }
 EXPORT_SYMBOL_GPL(qcom_tzmem_to_phys);
 

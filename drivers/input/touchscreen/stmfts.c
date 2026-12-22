@@ -9,9 +9,6 @@
 #include <linux/i2c.h>
 #include <linux/input/mt.h>
 #include <linux/input/touchscreen.h>
-#include <linux/ktime.h>
-#include <linux/math.h>
-#include <linux/timekeeping.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
 #include <linux/leds.h>
@@ -527,20 +524,6 @@ static struct attribute *stmfts_sysfs_attrs[] = {
 };
 ATTRIBUTE_GROUPS(stmfts_sysfs);
 
-static void stmfts_ktime_msleep(unsigned int ms)
-{
-	u64 deadline, now, remain_us;
-
-	deadline = ktime_get_mono_fast_ns() + (u64)ms * NSEC_PER_MSEC;
-	now = ktime_get_mono_fast_ns();
-	while ((s64)(deadline - now) > 0) {
-		remain_us = DIV_ROUND_UP(deadline - now, NSEC_PER_USEC);
-		usleep_range(min_t(u64, remain_us, 10000),
-			     min_t(u64, remain_us, 10000));
-		now = ktime_get_mono_fast_ns();
-	}
-}
-
 static int stmfts_power_on(struct stmfts_data *sdata)
 {
 	int err;
@@ -553,7 +536,7 @@ static int stmfts_power_on(struct stmfts_data *sdata)
 
 	if (sdata->reset_gpio) {
 		gpiod_set_value_cansleep(sdata->reset_gpio, 0);
-		stmfts_ktime_msleep(10);
+		msleep(10);
 		gpiod_set_value_cansleep(sdata->reset_gpio, 1);
 	}
 
@@ -561,7 +544,7 @@ static int stmfts_power_on(struct stmfts_data *sdata)
 	 * The datasheet does not specify the power on time, but considering
 	 * that the reset time is < 10ms, I sleep 20ms to be sure
 	 */
-	stmfts_ktime_msleep(20);
+	msleep(20);
 
 	err = i2c_smbus_read_i2c_block_data(sdata->client, STMFTS_READ_INFO,
 					    sizeof(reg), reg);
@@ -578,7 +561,7 @@ static int stmfts_power_on(struct stmfts_data *sdata)
 
 	enable_irq(sdata->client->irq);
 
-	stmfts_ktime_msleep(50);
+	msleep(50);
 
 	err = stmfts_command(sdata, STMFTS_SYSTEM_RESET);
 	if (err)
@@ -618,12 +601,8 @@ static void stmfts_power_off(void *data)
 	struct stmfts_data *sdata = data;
 
 	disable_irq(sdata->client->irq);
-	/* TLMM8 is the shared touch-reset net across A71 touch variants
-	 * (and tas2562). A failed-probe cleanup must not leave it driven
-	 * low: that holds the populated SEC IC in reset. Release high;
-	 * regulators are disabled right below either way. */
 	if (sdata->reset_gpio)
-		gpiod_set_value_cansleep(sdata->reset_gpio, 1);
+		gpiod_set_value_cansleep(sdata->reset_gpio, 0);
 	regulator_bulk_disable(ARRAY_SIZE(sdata->regulators),
 						sdata->regulators);
 }
@@ -685,20 +664,9 @@ static int stmfts_probe(struct i2c_client *client)
 
 	sdata->reset_gpio = devm_gpiod_get_optional(&client->dev, "reset",
 						    GPIOD_OUT_LOW);
-	if (IS_ERR(sdata->reset_gpio)) {
-		/* ponytail: same shared TLMM8 net as s6sy761 (tas2562 sdz
-		 * owner under ABL overlay). Tolerate busy, skip pulse. */
-		if (PTR_ERR(sdata->reset_gpio) == -EBUSY ||
-		    PTR_ERR(sdata->reset_gpio) == -EINVAL) {
-			dev_warn(&client->dev,
-				 "reset GPIO busy (shared net), continuing without pulse\n");
-			sdata->reset_gpio = NULL;
-		} else {
-			return dev_err_probe(&client->dev,
-					     PTR_ERR(sdata->reset_gpio),
-					     "failed to get reset GPIO\n");
-		}
-	}
+	if (IS_ERR(sdata->reset_gpio))
+		return dev_err_probe(&client->dev, PTR_ERR(sdata->reset_gpio),
+				     "failed to get reset GPIO\n");
 
 	sdata->input = devm_input_allocate_device(&client->dev);
 	if (!sdata->input)

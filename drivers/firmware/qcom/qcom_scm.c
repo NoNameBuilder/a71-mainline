@@ -18,7 +18,6 @@
 #include <linux/init.h>
 #include <linux/interconnect.h>
 #include <linux/interrupt.h>
-#include <linux/jiffies.h>
 #include <linux/kstrtox.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -44,25 +43,13 @@ static u32 download_mode;
 #define GIC_ESPI_BASE     4096
 #define GIC_MAX_ESPI      5119 // ESPIs in GICv3 spec range from 4096..5119
 
-/* Generation-scoped TZ waitq wakeup: a wake arriving while no waiter
- * is armed is dropped, never latched for the next user of the ctx. */
-struct qcom_scm_wq_ctx {
-	wait_queue_head_t wq;
-	unsigned int gen;
-	bool armed;
-	bool pending;
-	/* gen stamp of the latch in pending (handler-assigned) */
-	unsigned int pending_gen;
-};
-
 struct qcom_scm {
 	struct device *dev;
 	struct clk *core_clk;
 	struct clk *iface_clk;
 	struct clk *bus_clk;
 	struct icc_path *path;
-	struct qcom_scm_wq_ctx *waitq_ctxs;
-	spinlock_t wq_lock;
+	struct completion *waitq_comps;
 	struct reset_controller_dev reset;
 
 	/* control access to the interconnect path */
@@ -2384,147 +2371,37 @@ static int qcom_scm_get_waitq_irq(struct qcom_scm *scm)
 	return irq_create_fwspec_mapping(&fwspec);
 }
 
-static struct qcom_scm_wq_ctx *qcom_scm_get_wq_ctx(struct qcom_scm *scm,
-						   u32 wq_ctx)
+static struct completion *qcom_scm_get_completion(struct qcom_scm *scm, u32 wq_ctx)
 {
 	if (WARN_ON_ONCE(wq_ctx >= scm->wq_cnt))
 		return ERR_PTR(-EINVAL);
 
-	return &scm->waitq_ctxs[wq_ctx];
+	return &scm->waitq_comps[wq_ctx];
 }
 
-int qcom_scm_waitq_snapshot_gen(struct device *dev, u32 wq_ctx,
-				unsigned int *gen)
+int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
 {
 	struct qcom_scm *scm = dev_get_drvdata(dev);
-	struct qcom_scm_wq_ctx *ctx;
-	unsigned long flags;
+	struct completion *wq;
 
-	ctx = qcom_scm_get_wq_ctx(scm, wq_ctx);
-	if (IS_ERR(ctx))
-		return PTR_ERR(ctx);
+	wq = qcom_scm_get_completion(scm, wq_ctx);
+	if (IS_ERR(wq))
+		return PTR_ERR(wq);
 
-	spin_lock_irqsave(&scm->wq_lock, flags);
-	*gen = ctx->gen;
-	spin_unlock_irqrestore(&scm->wq_lock, flags);
+	wait_for_completion_state(wq, TASK_IDLE);
 
 	return 0;
-}
-
-int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx,
-				    unsigned int remaining_ms,
-				    unsigned int sleep_gen)
-{
-	struct qcom_scm *scm = dev_get_drvdata(dev);
-	struct qcom_scm_wq_ctx *ctx;
-	unsigned int gen;
-	unsigned long flags;
-	long ret;
-
-	ctx = qcom_scm_get_wq_ctx(scm, wq_ctx);
-	if (IS_ERR(ctx))
-		return PTR_ERR(ctx);
-
-	/* Aggregate deadline already exhausted by earlier quanta. */
-	if (!remaining_ms)
-		return -ETIMEDOUT;
-
-	/*
-	 * Bound the TZ waitq sleep by remaining_ms (caller-computed
-	 * slice of the 10000 ms aggregate deadline, LOS
-	 * PROXY_TIMEOUT_MS budget; LOS/stock SCM itself is
-	 * synchronous, no waitq path to copy). Generation-scoped:
-	 * arm + snapshot gen before waiting; on timeout disarm so a
-	 * late wake is dropped by the handler instead of latching
-	 * done=1 and poisoning the next waiter on this ctx (stale
-	 * wake => RESUME for wrong call).
-	 */
-	spin_lock_irqsave(&scm->wq_lock, flags);
-	ctx->armed = true;
-	gen = ctx->gen;
-	/* Prearm wake latched before we armed (SMC->wait window):
-	 * consume it instead of sleeping full timeout (S1), but only
-	 * if it latched after this quantum's SLEEP return
-	 * (pending_gen != sleep_gen, snapshot taken by the caller at
-	 * SLEEP return): a latch stamped at or before that snapshot
-	 * predates this smc_call_ctx entering sleep, so it cannot be
-	 * this quantum's completion (stale/abandoned/spurious from
-	 * during the SMC execution window). Discard it and wait for
-	 * the genuine wake. A genuine wake racing the snapshot
-	 * itself (latched in the EL3-exit->snapshot window) is also
-	 * discarded here and surfaces as -ETIMEDOUT: fail-stop,
-	 * never a premature RESUME. Wakes latching after the SLEEP
-	 * return are still indistinguishable from genuine (see
-	 * lane report); this only narrows the consume window. */
-	if (ctx->pending) {
-		if (ctx->pending_gen != sleep_gen) {
-			ctx->pending = false;
-			ctx->armed = false;
-			spin_unlock_irqrestore(&scm->wq_lock, flags);
-			return 0;
-		}
-		ctx->pending = false;
-	}
-	spin_unlock_irqrestore(&scm->wq_lock, flags);
-
-	ret = wait_event_timeout(ctx->wq, READ_ONCE(ctx->gen) != gen,
-				 msecs_to_jiffies(remaining_ms));
-
-	spin_lock_irqsave(&scm->wq_lock, flags);
-	ctx->armed = false;
-	ctx->pending = false;
-	spin_unlock_irqrestore(&scm->wq_lock, flags);
-
-	if (!ret) {
-		dev_err(dev, "scm: waitq ctx %u timeout after %u ms\n",
-			wq_ctx, remaining_ms);
-		return -ETIMEDOUT;
-	}
-
-	return 0;
-}
-
-/* Clear latched prearm wakes from previous SCM calls before issuing
- * a new SMC, so only wakes after this issue can latch-consume.
- */
-void qcom_scm_waitq_clear_pending(struct device *dev)
-{
-	struct qcom_scm *scm = dev_get_drvdata(dev);
-	unsigned long flags;
-	unsigned int i;
-
-	spin_lock_irqsave(&scm->wq_lock, flags);
-	for (i = 0; i < scm->wq_cnt; i++) {
-		scm->waitq_ctxs[i].pending = false;
-		scm->waitq_ctxs[i].pending_gen = 0;
-	}
-	spin_unlock_irqrestore(&scm->wq_lock, flags);
 }
 
 static int qcom_scm_waitq_wakeup(struct qcom_scm *scm, unsigned int wq_ctx)
 {
-	struct qcom_scm_wq_ctx *ctx;
-	unsigned long flags;
+	struct completion *wq;
 
-	ctx = qcom_scm_get_wq_ctx(scm, wq_ctx);
-	if (IS_ERR(ctx))
-		return PTR_ERR(ctx);
+	wq = qcom_scm_get_completion(scm, wq_ctx);
+	if (IS_ERR(wq))
+		return PTR_ERR(wq);
 
-	spin_lock_irqsave(&scm->wq_lock, flags);
-	if (ctx->armed) {
-		ctx->armed = false;
-		ctx->gen++;
-		wake_up_interruptible(&ctx->wq);
-	} else {
-		/* Wake arrived before waiter armed (issued during SMC
-		 * execution): latch it for the waiter entry check.
-		 * Pre-SMC clear (qcom_scm_waitq_clear_pending) discards
-		 * latches from previous calls. */
-		ctx->pending = true;
-		ctx->gen++;
-		ctx->pending_gen = ctx->gen;
-	}
-	spin_unlock_irqrestore(&scm->wq_lock, flags);
+	complete(wq);
 
 	return 0;
 }
@@ -2656,7 +2533,7 @@ static int qcom_scm_probe(struct platform_device *pdev)
 	}
 
 	memset(&pool_config, 0, sizeof(pool_config));
-	pool_config.initial_size = SZ_256K;
+	pool_config.initial_size = 0;
 	pool_config.policy = QCOM_TZMEM_POLICY_ON_DEMAND;
 	pool_config.max_size = SZ_256K;
 
@@ -2669,14 +2546,13 @@ static int qcom_scm_probe(struct platform_device *pdev)
 
 	ret = qcom_scm_query_waitq_count(scm);
 	scm->wq_cnt = ret < 0 ? QCOM_SCM_DEFAULT_WAITQ_COUNT : ret;
-	scm->waitq_ctxs = devm_kcalloc(&pdev->dev, scm->wq_cnt, sizeof(*scm->waitq_ctxs),
+	scm->waitq_comps = devm_kcalloc(&pdev->dev, scm->wq_cnt, sizeof(*scm->waitq_comps),
 					GFP_KERNEL);
-	if (!scm->waitq_ctxs)
+	if (!scm->waitq_comps)
 		return -ENOMEM;
 
-	spin_lock_init(&scm->wq_lock);
 	for (i = 0; i < scm->wq_cnt; i++)
-		init_waitqueue_head(&scm->waitq_ctxs[i].wq);
+		init_completion(&scm->waitq_comps[i]);
 
 	irq = qcom_scm_get_waitq_irq(scm);
 	if (irq < 0)

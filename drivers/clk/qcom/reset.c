@@ -14,14 +14,12 @@
 static int qcom_reset(struct reset_controller_dev *rcdev, unsigned long id)
 {
 	struct qcom_reset_controller *rst = to_qcom_reset_controller(rcdev);
-	int ret;
 
-	ret = rcdev->ops->assert(rcdev, id);
-	if (ret)
-		return ret;
+	rcdev->ops->assert(rcdev, id);
 	fsleep(rst->reset_map[id].udelay ?: 1); /* use 1 us as default */
 
-	return rcdev->ops->deassert(rcdev, id);
+	rcdev->ops->deassert(rcdev, id);
+	return 0;
 }
 
 static int qcom_reset_set_assert(struct reset_controller_dev *rcdev,
@@ -29,21 +27,16 @@ static int qcom_reset_set_assert(struct reset_controller_dev *rcdev,
 {
 	struct qcom_reset_controller *rst;
 	const struct qcom_reset_map *map;
-	u32 mask, val;
-	int ret;
+	u32 mask;
 
 	rst = to_qcom_reset_controller(rcdev);
 	map = &rst->reset_map[id];
 	mask = map->bitmask ? map->bitmask : BIT(map->bit);
 
-	ret = regmap_update_bits(rst->regmap, map->reg, mask, assert ? mask : 0);
-	if (ret)
-		return ret;
+	regmap_update_bits(rst->regmap, map->reg, mask, assert ? mask : 0);
 
-	/* Read back the register to ensure write completion */
-	ret = regmap_read(rst->regmap, map->reg, &val);
-	if (ret)
-		return ret;
+	/* Read back the register to ensure write completion, ignore the value */
+	regmap_read(rst->regmap, map->reg, &mask);
 
 	return 0;
 }

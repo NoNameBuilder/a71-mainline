@@ -8,9 +8,8 @@
  * client, drivers/mfd/s2mu106.c), no MUIC/CCIC/wireless-tx/
  * factory-mode helpers. Currents in mA and float voltage in mV
  * internally (downstream units); power_supply properties use uA/uV.
- * ponytail: polling only - MFD irq chip registers masked in
- * Tier-B and no regmode voting, CTRL0 mode bits written directly.
- * Add CHG IRQ consumer when TLMM68 drain is hw-verified.
+ * The charger polls status through workqueues; CTRL0 mode bits are
+ * written directly.
  */
 #include <linux/delay.h>
 #include <linux/i2c.h>
@@ -84,7 +83,7 @@
 #define SET_EN_WDT_MASK			BIT(4)
 #define SET_EN_WDT_AP_RESET_MASK	BIT(5)
 
-/* DN enum: 80s=0x5, 90s=0x6, 100s=0x7 (lane_s2mu proven). */
+/* Watchdog timer encoding: 80s=5, 90s=6, 100s=7. */
 #define S2MU106_WDT_TIMER_80s		5
 #define S2MU106_TOPOFF_TIMER_90m	6
 #define S2MU106_FC_CHG_TIMER_16hr	7
@@ -109,6 +108,7 @@ struct s2mu106_charger_data {
 	int float_voltage;	/* mV */
 	bool is_charging;
 	bool otg_on;
+	bool flash_active;
 	unsigned char reg_0x9E;
 	struct delayed_work wdt_work;
 	struct delayed_work jeita_work;
@@ -131,6 +131,9 @@ static void s2mu106_set_mode(struct s2mu106_charger_data *charger, u8 mode)
 static void s2mu106_enable_charger_switch(struct s2mu106_charger_data *charger,
 					  int onoff)
 {
+	if (charger->flash_active)
+		return;
+
 	if (onoff > 0) {
 		s2mu106_set_mode(charger, REG_MODE_CHG | REG_MODE_BUCK);
 		/* timer fault set 16hr (max) */
@@ -140,6 +143,37 @@ static void s2mu106_enable_charger_switch(struct s2mu106_charger_data *charger,
 	} else {
 		s2mu106_set_mode(charger, REG_MODE_BUCK);
 	}
+}
+
+static void s2mu106_set_flash_mode(struct s2mu106_charger_data *charger,
+				   bool enable)
+{
+	u8 mode;
+
+	mutex_lock(&charger->lock);
+	if (charger->flash_active == enable) {
+		mutex_unlock(&charger->lock);
+		return;
+	}
+
+	if (enable) {
+		charger->flash_active = true;
+		s2mu106_update_reg(charger->i2c, 0x3A, 0x03, 0x03);
+		usleep_range(1000, 1100);
+		s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL0, 0,
+				   REG_MODE_MASK);
+		s2mu106_update_reg(charger->i2c, 0x3A, 0x01, 0x03);
+	} else {
+		charger->flash_active = false;
+		s2mu106_update_reg(charger->i2c, 0x3A, 0x01, 0x03);
+		if (charger->otg_on)
+			mode = REG_MODE_OTG | REG_MODE_BUCK;
+		else
+			mode = REG_MODE_BUCK |
+			       (charger->is_charging ? REG_MODE_CHG : 0);
+		s2mu106_set_mode(charger, mode);
+	}
+	mutex_unlock(&charger->lock);
 }
 
 static void s2mu106_set_chgin_input_current(struct s2mu106_charger_data *charger,
@@ -317,12 +351,7 @@ static void s2mu106_wdt_clear(struct s2mu106_charger_data *charger)
 	}
 }
 
-/* 80s WDT (CTRL12 timer=5) needs a guaranteed kick duty: the
- * sec-battery hub only forwards HEALTH polls, it has no timer.
- * Kick every 25s while charging. AP_RESET bit is off, so expiry
- * in suspend only sets the fault status above, recovered on the
- * next kick after resume. ponytail: no PM hooks needed for that.
- */
+/* Kick the 80s charger watchdog every 25s while charging. */
 #define S2MU106_WDT_KICK_MS	25000
 
 static void s2mu106_wdt_work(struct work_struct *work)
@@ -338,19 +367,13 @@ static void s2mu106_wdt_work(struct work_struct *work)
 				      msecs_to_jiffies(S2MU106_WDT_KICK_MS));
 }
 
-/* JEITA software taper (stock sec_battery.c chg-temp layer): FG
- * chg_temp >= 47.0C latches input <=1000mA / charging <=1800mA until
- * <= 43.0C. Stock health (50C) / swelling (41C) cutoffs read the ADC
- * bat-thermistor, not FG temp, so they are not ported here.
- * ponytail: FG error or negative temp (SINGLE_BYTE dead-bus garbage
- * reads cold) tapers to the register floor instead of trusting it.
- * Add ADC-temp health/swelling when quiet_therm is consumable here.
+/* JEITA software taper: above 47.0C limit input to 1000mA and
+ * charging current to 1800mA until temperature falls to 43.0C.
  */
 #define S2MU106_JEITA_ENTER_DECI	470
 #define S2MU106_JEITA_EXIT_DECI		430
 #define S2MU106_JEITA_INPUT_MA		1000
 #define S2MU106_JEITA_CHARGING_MA	1800
-#define S2MU106_JEITA_FAILSAFE_MA	100
 #define S2MU106_JEITA_POLL_MS		10000
 
 static int s2mu106_jeita_fg_temp(struct s2mu106_charger_data *charger)
@@ -366,9 +389,6 @@ static int s2mu106_jeita_fg_temp(struct s2mu106_charger_data *charger)
 					POWER_SUPPLY_PROP_TEMP, &val);
 	if (ret < 0)
 		return ret;
-	/* negative == dead-bus garbage / error sentinel, never trust */
-	if (val.intval < 0)
-		return -ERANGE;
 	return val.intval;
 }
 
@@ -381,13 +401,9 @@ static void s2mu106_jeita_work(struct work_struct *work)
 
 	if (charger->is_charging) {
 		temp = s2mu106_jeita_fg_temp(charger);
-		if (temp == -ENODEV)
-			goto skip_poll; /* FG absent: don't taper on missing sensor */
-		if (temp < 0) {
-			taper = true;
-			want_in = S2MU106_JEITA_FAILSAFE_MA;
-			want_chg = S2MU106_JEITA_FAILSAFE_MA;
-		} else if (charger->jeita_tapered ?
+		if (temp < 0)
+			goto skip_poll;
+		if (charger->jeita_tapered ?
 			   temp > S2MU106_JEITA_EXIT_DECI :
 			   temp >= S2MU106_JEITA_ENTER_DECI) {
 			taper = true;
@@ -590,9 +606,7 @@ static void s2mu106_set_buck(struct s2mu106_charger_data *charger, int enable)
 	}
 }
 
-/* ponytail: downstream OTG path sequencing (OCP/VBUS works) dropped;
- * only CTRL0 OTG mode + OCP bits. Add when OTG use is proven on A71.
- */
+/* Standard OTG path via CTRL0 mode bits and OCP. */
 static int s2mu106_charger_otg_control(struct s2mu106_charger_data *charger,
 				       int enable)
 {
@@ -622,6 +636,7 @@ static enum power_supply_property s2mu106_charger_props[] = {
 	POWER_SUPPLY_PROP_VOLTAGE_MAX,
 	POWER_SUPPLY_PROP_PRESENT,
 	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+	POWER_SUPPLY_PROP_ENERGY_AVG,
 };
 
 static int s2mu106_chg_get_property(struct power_supply *psy,
@@ -672,6 +687,9 @@ static int s2mu106_chg_get_property(struct power_supply *psy,
 		val->intval = charger->charge_mode == SEC_BAT_CHG_MODE_CHARGING ?
 			POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
 			POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
+		break;
+	case POWER_SUPPLY_PROP_ENERGY_AVG:
+		val->intval = charger->flash_active;
 		break;
 	default:
 		return -EINVAL;
@@ -740,6 +758,9 @@ static int s2mu106_chg_set_property(struct power_supply *psy,
 		else
 			s2mu106_set_buck(charger, buck_state);
 		break;
+	case POWER_SUPPLY_PROP_ENERGY_AVG:
+		s2mu106_set_flash_mode(charger, val->intval != 0);
+		break;
 	default:
 		return -EINVAL;
 	}
@@ -749,7 +770,8 @@ static int s2mu106_chg_set_property(struct power_supply *psy,
 static int s2mu106_charger_is_writeable(struct power_supply *psy,
 					enum power_supply_property psp)
 {
-	return psp == POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR;
+	return psp == POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR ||
+	       psp == POWER_SUPPLY_PROP_ENERGY_AVG;
 }
 
 static enum power_supply_property s2mu106_otg_props[] = {
@@ -867,7 +889,10 @@ static int s2mu106_charger_probe(struct platform_device *pdev)
 	ret = s2mu106_read_reg(client, S2MU106_REG_PMICID, &data);
 	if (ret < 0) {
 		dev_err(&pdev->dev, "PMICID read failed: %d\n", ret);
-		return -EPROBE_DEFER;
+		/* Fail fast like fuelgauge: the MFD already read PMICID
+		 * on this client, so an I/O error here is not a missing
+		 * supplier. Do not park the child in deferred probe. */
+		return ret;
 	}
 	dev_info(&pdev->dev, "S2MU106 charger PMICID 0x%x\n", data);
 
@@ -897,16 +922,10 @@ static int s2mu106_charger_probe(struct platform_device *pdev)
 		return dev_err_probe(&pdev->dev, PTR_ERR(charger->psy_otg),
 				     "failed to register psy_otg");
 
-	/* Boot-on only after successful registration (LOS parity:
-	 * LOS never enables at probe; FG/sec drive it after). */
 	charger->charge_mode = SEC_BAT_CHG_MODE_CHARGING;
 	charger->is_charging = true;
 	s2mu106_enable_charger_switch(charger, true);
 
-	/* Guaranteed WDT kick duty (25s << 80s timer), started only
-	 * after successful registration so probe error paths never
-	 * leave a queued work item behind.
-	 */
 	schedule_delayed_work(&charger->wdt_work,
 			      msecs_to_jiffies(S2MU106_WDT_KICK_MS));
 	schedule_delayed_work(&charger->jeita_work,

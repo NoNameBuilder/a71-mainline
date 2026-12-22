@@ -16,14 +16,11 @@
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/init.h>
-#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_gpio.h>
 #include <linux/regulator/consumer.h>
 #include <linux/string.h>
-#include <linux/timekeeping.h>
-#include <linux/workqueue.h>
 #include <linux/gpio.h>
 
 #include <video/mipi_display.h>
@@ -39,7 +36,6 @@ struct ana6705_panel {
 	struct regulator_bulk_data supplies[2];
 	u16 brightness;
 	bool is_ana_uk01;
-	bool wait_disp_on;
 };
 
 static inline struct ana6705_panel *to_ana6705_panel(struct drm_panel *panel)
@@ -47,50 +43,23 @@ static inline struct ana6705_panel *to_ana6705_panel(struct drm_panel *panel)
 	return container_of(panel, struct ana6705_panel, panel);
 }
 
-/*
- * Tick-independent replacement for msleep(ms): sleep in <=10ms
- * hrtimer (usleep_range) chunks against a monotonic ktime
- * deadline (s6sy761_ktime_msleep landed pattern), so a stalled
- * jiffies tick cannot park prepare/enable and the total sleep stays
- * >= ms even if a chunk returns early.
- */
-static void ana6705_ktime_msleep(unsigned int ms)
-{
-	u64 deadline, now, remain_us;
-
-	deadline = ktime_get_mono_fast_ns() + (u64)ms * NSEC_PER_MSEC;
-	now = ktime_get_mono_fast_ns();
-	while ((s64)(deadline - now) > 0) {
-		remain_us = DIV_ROUND_UP(deadline - now, NSEC_PER_USEC);
-		usleep_range(min_t(u64, remain_us, 10000),
-			     min_t(u64, remain_us, 10000));
-		now = ktime_get_mono_fast_ns();
-	}
-}
-
 static void ana6705_panel_reset(struct ana6705_panel *ctx)
 {
 	/* Stock reset sequence: low 10 ms, high, wait 10 ms. */
 	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
-	ana6705_ktime_msleep(10);
+	msleep(10);
 	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
-	ana6705_ktime_msleep(10);
+	msleep(10);
 }
 
 static int ana6705_panel_on(struct mipi_dsi_device *dsi, bool is_ana_uk01)
 {
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = dsi };
 
-	/* Init sequence in HS mode (on-command-state dsi_hs_mode).
-	 * disable() also stays HS for these panels, so clear LPM here
-	 * or a failed prepare/resume would run the init in LP.
-	 */
-	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
-
 	/* Sleep out, wait 10 ms (on-blob delay 0x0A). */
 	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
 	if (!dsi_ctx.accum_err)
-		ana6705_ktime_msleep(10);
+		msleep(10);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x5a, 0x5a);
 	mipi_dsi_dcs_set_tear_on_multi(&dsi_ctx, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0xa5, 0xa5);
@@ -113,25 +82,6 @@ static int ana6705_panel_on(struct mipi_dsi_device *dsi, bool is_ana_uk01)
 	 * (0x29) is likewise sent from .enable, after brightness.
 	 */
 
-	/* Warn-only link sanity check: panel status must read back
-	 * in LP, as in s6e3fa9 (an HS readback risks an SoT error).
-	 */
-	if (!dsi_ctx.accum_err) {
-		u8 status = 0;
-		int ret;
-
-		dsi->mode_flags |= MIPI_DSI_MODE_LPM;
-		ret = mipi_dsi_dcs_read(dsi, MIPI_DCS_GET_POWER_MODE,
-					&status, 1);
-		dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
-
-		if (ret < 0)
-			dev_warn(&dsi->dev, "panel status readback failed: %d\n",
-				 ret);
-		else
-			dev_info(&dsi->dev, "panel status: 0x%02x\n", status);
-	}
-
 	return dsi_ctx.accum_err;
 }
 
@@ -150,11 +100,6 @@ static int ana6705_panel_prepare(struct drm_panel *panel)
 
 	ret = ana6705_panel_on(ctx->dsi, ctx->is_ana_uk01);
 	if (ret < 0) {
-		/* One bounded retry: covers OCTA rail ramp > reset window. */
-		ana6705_panel_reset(ctx);
-		ret = ana6705_panel_on(ctx->dsi, ctx->is_ana_uk01);
-	}
-	if (ret < 0) {
 		dev_err(&ctx->dsi->dev, "panel init sequence failed: %d\n", ret);
 		usleep_range(1000, 1100);
 		gpiod_set_value_cansleep(ctx->reset_gpio, 0);
@@ -167,8 +112,6 @@ static int ana6705_panel_prepare(struct drm_panel *panel)
 static int ana6705_panel_unprepare(struct drm_panel *panel)
 {
 	struct ana6705_panel *ctx = to_ana6705_panel(panel);
-
-	ctx->wait_disp_on = false;
 
 	/* Stock off-reset delay (usleep 1000) before reset-low. */
 	usleep_range(1000, 1100);
@@ -184,23 +127,15 @@ static int ana6705_panel_disable(struct drm_panel *panel)
 	struct mipi_dsi_device *dsi = ctx->dsi;
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = dsi };
 
-	/* A still-armed keep-flag display-on dies with this cycle. */
-	ctx->wait_disp_on = false;
-
 	/* Both ANA6705 off-command-states are dsi_hs_mode: no LP here. */
 	mipi_dsi_dcs_set_display_off_multi(&dsi_ctx);
 	if (!dsi_ctx.accum_err)
-		ana6705_ktime_msleep(20);
+		msleep(20);
 	mipi_dsi_dcs_enter_sleep_mode_multi(&dsi_ctx);
 	if (!dsi_ctx.accum_err)
-		ana6705_ktime_msleep(120);
+		msleep(120);
 
-	/* Stock swallows display-off errors and always marks off. */
-	if (dsi_ctx.accum_err)
-		dev_warn(&dsi->dev, "display-off sequence failed: %d\n",
-			 dsi_ctx.accum_err);
-
-	return 0;
+	return dsi_ctx.accum_err;
 }
 
 /*
@@ -270,8 +205,7 @@ static int ana6705_panel_bl_update_status(struct backlight_device *bl);
 
 /* Candela per backlight level 0..255 (downstream DTS
  * samsung,candela_map_table_revA scaled_level column; identical
- * in both ANA6705 DTSs). Levels above 255 are never mapped here:
- * see the normal-mode NOTE in bl_update_status.
+ * in both ANA6705 DTSs). The downstream table ends at 255.
  */
 static const u16 ana6705_cd_by_level[256] = {
 	3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36,
@@ -340,45 +274,8 @@ static int ana6705_panel_bl_update_status(struct backlight_device *bl)
 	if (backlight_is_blank(bl))
 		return 0;
 
-	/* Keep-flag display-on net: armed only when all .enable
-	 * attempts failed. Retried x3 here, cleared only on success
-	 * and retained on failure for the next brightness event;
-	 * dies at .disable/.unprepare. Blank returns above and
-	 * never fires it. Synchronous in this update, immediately
-	 * before the gamma packet below -- same context as routine
-	 * brightness writes, no timer/workqueue (the removed
-	 * 50 ms work hazard in s6e3fa9).
-	 */
-	if (ctx->wait_disp_on && ctx->panel.enabled) {
-		int attempt;
-		int on_ret = -EIO;
-
-		for (attempt = 0; attempt < 3; attempt++) {
-			on_ret = mipi_dsi_dcs_set_display_on(dsi);
-			if (on_ret >= 0)
-				break;
-		}
-		if (on_ret >= 0)
-			ctx->wait_disp_on = false;
-		else
-			dev_warn(&dsi->dev, "keep-flag display-on retry failed: %d (retained)\n", on_ret);
-	}
-
-	/* ponytail: ACL on-byte is 0x03 at every level here. Downstream
-	 * ANA-UK01 uses 0x01 above level 255, paired with its HBM gamma
-	 * (53 e8), which ML does not send yet (levels >255 clamp to the
-	 * normal gamma below); switch to 0x01 when HBM gamma lands.
-	 * TD01 downstream sends 0x03 unconditionally.
-	 */
-	if (brightness > 365)
-		brightness = 365;
-
-	/* NOTE(v1): normal-mode brightness only. Levels above 255
-	 * are clamped to the 255 candela entry and keep the normal
-	 * 53/B7 values below. HBM ELVSS (ANA-UK01 elvss_table),
-	 * AOD/ALPM packets (53 22/BB/D1 in its DTS, aod_candela_map)
-	 * and the B7 OTP elvss bytes 8/9 + temperature byte 46 read
-	 * (left at the DTS template 0x00) are all skipped in v1.
+	/* The candela table covers levels 0..255; clamp higher levels to
+	 * its last entry as downstream set_normal_br_values() does.
 	 */
 	cd_index = brightness > 255 ? 255 : brightness;
 	cd = ana6705_cd_by_level[cd_index];
@@ -433,11 +330,6 @@ static int ana6705_panel_bl_get_brightness(struct backlight_device *bl)
 	struct mipi_dsi_device *dsi = bl_get_data(bl);
 	struct ana6705_panel *ctx = mipi_dsi_get_drvdata(dsi);
 
-	/* ponytail: 0x51 now carries candela cd values (non-unique per
-	 * level), so readback cannot recover the level. Return the
-	 * last level sent; add reverse mapping only if a reader ever
-	 * needs the panel-side value.
-	 */
 	return ctx->brightness;
 }
 
@@ -466,76 +358,18 @@ static int ana6705_panel_enable(struct drm_panel *panel)
 	struct ana6705_panel *ctx = to_ana6705_panel(panel);
 	int ret;
 
-	/* A failed prepare leaves the link in LP; stock modes are HS. */
-	ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
-
 	/* Stock order: brightness packet, then display-on. No FFC
 	 * (fixed 1.2 Gbps, no dynamic clock) and no self-mask image
 	 * for ANA6705. drm_panel_enable replays the backlight update
-	 * afterwards; the duplicate packet is idempotent.
+	 * afterwards.
 	 */
 	if (ctx->panel.backlight) {
-		int attempt;
-
-		/* Bounded gamma retry (P3 residual): the sequential
-		 * packet aborts on its first NACK, consuming one burst
-		 * token per attempt, so a burst of 2+ kills both this
-		 * inner replay and the outer drm_panel_enable()
-		 * replay, leaving the panel enabled but dark until
-		 * the next brightness event. Three attempts here plus
-		 * the outer replay rescue bursts up to 3 tokens;
-		 * persistent failure stays non-fatal (P3). Safe here:
-		 * backlight update_lock is released between attempts.
-		 * Mirror of s6e3fa9_panel_enable().
-		 */
-		for (attempt = 0; attempt < 3; attempt++) {
-			ret = backlight_enable(ctx->panel.backlight);
-			if (ret >= 0)
-				break;
-		}
+		ret = backlight_enable(ctx->panel.backlight);
 		if (ret < 0)
-			dev_warn(&ctx->dsi->dev, "brightness gamma failed: %d (continuing)\n",
-				 ret);
+			return ret;
 	}
 
-	/* Display-on (0x29) synchronously here, still in HS: in the
-	 * DRM modeset path .enable runs before the first kickoff, so
-	 * no frame DMA can be in flight yet (see s6e3fa9).
-	 */
-	{
-		int attempt;
-		/* Bounded retry x3 (was x2): display-on is idempotent; a
-		 * NACK burst covering all attempts otherwise aborts
-		 * .enable (outer gamma replay never runs, panel->enabled
-		 * stays false; the commit still completes via the void
-		 * bridge .atomic_enable, DMAing to a dark panel). Mirrors
-		 * the gamma x3 retry above and s6e3fa9_panel_enable().
-		 * Persistent failure arms the keep-flag net below when a
-		 * backlight exists.
-		 */
-		for (attempt = 0; attempt < 3; attempt++) {
-			ret = mipi_dsi_dcs_set_display_on(ctx->dsi);
-			if (ret >= 0)
-				break;
-		}
-	}
-	if (ret < 0 && ctx->panel.backlight) {
-		/* Keep-flag safety net (followup to retry-x3): every
-		 * .enable attempt failed, but a backlight event source
-		 * exists. Arm instead of failing .enable: retried (x3,
-		 * cleared only on success) from bl_update_status on the
-		 * outer replay and each later brightness event until
-		 * .disable/.unprepare. No backlight => no event can ever
-		 * fire it => fatal below, unchanged. Persistent failure
-		 * now leaves panel->enabled true with the panel still
-		 * dark (the fatal path likewise DMAed to a dark panel
-		 * via the void bridge); this warn keeps the mask visible.
-		 */
-		dev_warn(&ctx->dsi->dev,
-			 "display-on failed: %d (keep-flag retry armed)\n", ret);
-		ctx->wait_disp_on = true;
-		ret = 0;
-	}
+	ret = mipi_dsi_dcs_set_display_on(ctx->dsi);
 	if (ret < 0) {
 		dev_err(&ctx->dsi->dev, "display-on failed: %d\n", ret);
 		return ret;
@@ -591,16 +425,12 @@ static int ana6705_panel_probe(struct mipi_dsi_device *dsi)
 
 	ctx->is_ana_uk01 = (bool)(uintptr_t)of_device_get_match_data(dev);
 	/* Stock bootloader reports the fitted panel on the cmdline;
-	 * prefer the full ANA6705 names over DT. Never test the bare
-	 * "AMS667UK01" substring here: it also matches the S6E3FA9
-	 * panel, which panel-samsung-s6e3fa9 handles (its probe now
-	 * guards the reverse direction too).
+	 * prefer the full ANA6705 names over DT.
 	 */
 	if (saved_command_line && strstr(saved_command_line, "ANA6705_AMS667UK01"))
 		ctx->is_ana_uk01 = true;
 	else if (saved_command_line && strstr(saved_command_line, "ANA6705_AMS670TD01"))
 		ctx->is_ana_uk01 = false;
-	dev_info(dev, "panel variant is_ana_uk01=%d\n", ctx->is_ana_uk01);
 
 	ctx->brightness = 255;
 	ctx->panel.backlight = ana6705_panel_create_backlight(ctx);

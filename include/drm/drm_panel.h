@@ -99,15 +99,6 @@ struct drm_panel_funcs {
 	int (*disable)(struct drm_panel *panel);
 
 	/**
-	 * @post_commit:
-	 *
-	 * Called after the display controller has completed a commit and
-	 * waited for the frame to be flushed to the panel. This function is
-	 * optional.
-	 */
-	void (*post_commit)(struct drm_panel *panel);
-
-	/**
 	 * @unprepare:
 	 *
 	 * Turn off panel.

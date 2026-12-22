@@ -2,10 +2,6 @@
 
 ccflags-y := $(call cc-disable-warning,fortify-source)
 ccflags-y += $(call cc-disable-warning,stringop-overread)
-# GCC 16 diagnoses the intentional overflow expressions as unused values
-# before the fortified helper is expanded; the harness checks the fortify
-# report, not -Wunused-value.
-ccflags-y += $(call cc-disable-warning,unused-value)
 
 quiet_cmd_test_fortify = TEST    $@
       cmd_test_fortify = $(CONFIG_SHELL) $(src)/test_fortify.sh \

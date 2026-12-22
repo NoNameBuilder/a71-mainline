@@ -9,7 +9,6 @@
 #include <linux/termios.h>	/* For TIOCINQ/OUTQ */
 #include <linux/spinlock.h>
 #include <linux/wait.h>
-#include <linux/slab.h>
 
 #include <net/sock.h>
 
@@ -154,13 +153,12 @@ struct qrtr_tx_flow {
 
 static int qrtr_local_enqueue(struct qrtr_node *node, struct sk_buff *skb,
 			      int type, struct sockaddr_qrtr *from,
-			      struct sockaddr_qrtr *to, unsigned int flags);
+			      struct sockaddr_qrtr *to);
 static int qrtr_bcast_enqueue(struct qrtr_node *node, struct sk_buff *skb,
 			      int type, struct sockaddr_qrtr *from,
-			      struct sockaddr_qrtr *to, unsigned int flags);
+			      struct sockaddr_qrtr *to);
 static struct qrtr_sock *qrtr_port_lookup(int port);
 static void qrtr_port_put(struct qrtr_sock *ipc);
-static void qrtr_reset_ports(void);
 
 /* Release node resources and free the node.
  *
@@ -192,11 +190,9 @@ static void __qrtr_node_release(struct kref *kref)
 	skb_queue_purge(&node->rx_queue);
 
 	/* Free tx flow counters */
-	mutex_lock(&node->qrtr_tx_lock);
 	xa_for_each(&node->qrtr_tx_flow, index, flow)
 		kfree(flow);
 	xa_destroy(&node->qrtr_tx_flow);
-	mutex_unlock(&node->qrtr_tx_lock);
 	kfree(node);
 }
 
@@ -231,9 +227,7 @@ static void qrtr_tx_resume(struct qrtr_node *node, struct sk_buff *skb)
 
 	key = remote_node << 32 | remote_port;
 
-	rcu_read_lock();
 	flow = xa_load(&node->qrtr_tx_flow, key);
-	rcu_read_unlock();
 	if (flow) {
 		spin_lock(&flow->resume_tx.lock);
 		flow->pending = 0;
@@ -260,14 +254,12 @@ static void qrtr_tx_resume(struct qrtr_node *node, struct sk_buff *skb)
  * Return: 1 if confirm_rx should be set, 0 otherwise or errno failure
  */
 static int qrtr_tx_wait(struct qrtr_node *node, int dest_node, int dest_port,
-			int type, struct sock *sk, unsigned int flags)
+			int type)
 {
 	unsigned long key = (u64)dest_node << 32 | dest_port;
 	struct qrtr_tx_flow *flow;
 	int confirm_rx = 0;
-	long timeo = sk ? sock_sndtimeo(sk, flags & MSG_DONTWAIT) :
-			  MAX_SCHEDULE_TIMEOUT;
-	long rc;
+	int ret;
 
 	/* Never set confirm_rx on non-data packets */
 	if (type != QRTR_TYPE_DATA)
@@ -292,40 +284,25 @@ static int qrtr_tx_wait(struct qrtr_node *node, int dest_node, int dest_port,
 	if (!flow)
 		return 1;
 
-	for (;;) {
-		spin_lock_irq(&flow->resume_tx.lock);
-		if (!node->ep) {
-			spin_unlock_irq(&flow->resume_tx.lock);
-			return -EPIPE;
-		}
-		if (sk && READ_ONCE(sk->sk_err)) {
-			spin_unlock_irq(&flow->resume_tx.lock);
-			return -ENETRESET; /* peek only; sendmsg consumes via sock_error if wanted */
-		}
-		if (flow->tx_failed) {
-			flow->tx_failed = 0;
-			spin_unlock_irq(&flow->resume_tx.lock);
-			return 1;
-		}
-		if (flow->pending < QRTR_TX_FLOW_HIGH) {
-			flow->pending++;
-			confirm_rx = flow->pending == QRTR_TX_FLOW_LOW;
-			spin_unlock_irq(&flow->resume_tx.lock);
-			return confirm_rx;
-		}
-		spin_unlock_irq(&flow->resume_tx.lock);
-
-		if (!timeo)
-			return -EAGAIN;
-		rc = wait_event_interruptible_timeout(flow->resume_tx,
-			flow->pending < QRTR_TX_FLOW_HIGH || flow->tx_failed ||
-			!node->ep || (sk && READ_ONCE(sk->sk_err)), timeo);
-		if (rc < 0)
-			return rc;
-		if (rc == 0)
-			return -EAGAIN;
-		timeo = MAX_SCHEDULE_TIMEOUT; /* woken by resume: re-loop */
+	spin_lock_irq(&flow->resume_tx.lock);
+	ret = wait_event_interruptible_locked_irq(flow->resume_tx,
+						  flow->pending < QRTR_TX_FLOW_HIGH ||
+						  flow->tx_failed ||
+						  !node->ep);
+	if (ret < 0) {
+		confirm_rx = ret;
+	} else if (!node->ep) {
+		confirm_rx = -EPIPE;
+	} else if (flow->tx_failed) {
+		flow->tx_failed = 0;
+		confirm_rx = 1;
+	} else {
+		flow->pending++;
+		confirm_rx = flow->pending == QRTR_TX_FLOW_LOW;
 	}
+	spin_unlock_irq(&flow->resume_tx.lock);
+
+	return confirm_rx;
 }
 
 /**
@@ -347,9 +324,7 @@ static void qrtr_tx_flow_failed(struct qrtr_node *node, int dest_node,
 	unsigned long key = (u64)dest_node << 32 | dest_port;
 	struct qrtr_tx_flow *flow;
 
-	rcu_read_lock();
 	flow = xa_load(&node->qrtr_tx_flow, key);
-	rcu_read_unlock();
 	if (flow) {
 		spin_lock_irq(&flow->resume_tx.lock);
 		flow->tx_failed = 1;
@@ -360,14 +335,13 @@ static void qrtr_tx_flow_failed(struct qrtr_node *node, int dest_node,
 /* Pass an outgoing packet socket buffer to the endpoint driver. */
 static int qrtr_node_enqueue(struct qrtr_node *node, struct sk_buff *skb,
 			     int type, struct sockaddr_qrtr *from,
-			     struct sockaddr_qrtr *to, unsigned int flags)
+			     struct sockaddr_qrtr *to)
 {
 	struct qrtr_hdr_v1 *hdr;
 	size_t len = skb->len;
 	int rc, confirm_rx;
 
-	confirm_rx = qrtr_tx_wait(node, to->sq_node, to->sq_port, type,
-				  skb->sk, flags);
+	confirm_rx = qrtr_tx_wait(node, to->sq_node, to->sq_port, type);
 	if (confirm_rx < 0) {
 		kfree_skb(skb);
 		return confirm_rx;
@@ -434,25 +408,15 @@ static struct qrtr_node *qrtr_node_lookup(unsigned int nid)
  */
 static void qrtr_node_assign(struct qrtr_node *node, unsigned int nid)
 {
-	struct qrtr_node *existing;
 	unsigned long flags;
 
 	if (nid == QRTR_EP_NID_AUTO)
 		return;
 
 	spin_lock_irqsave(&qrtr_nodes_lock, flags);
-	existing = radix_tree_lookup(&qrtr_nodes, nid);
-	if (!existing) {
-		if (node->nid == QRTR_EP_NID_AUTO)
-			node->nid = nid;
-		radix_tree_insert(&qrtr_nodes, nid, node);
-	} else if (existing != node) {
-		/* First claim wins (LOS behavior): never evict another
-		 * endpoint's nid slot. This endpoint stays unreachable
-		 * by that nid; bridged aliases (existing == node,
-		 * different nid) still insert above when slot is free. */
-		pr_err_ratelimited("qrtr: nid %u already claimed, ignoring claim\n", nid);
-	}
+	radix_tree_insert(&qrtr_nodes, nid, node);
+	if (node->nid == QRTR_EP_NID_AUTO)
+		node->nid = nid;
 	spin_unlock_irqrestore(&qrtr_nodes_lock, flags);
 }
 
@@ -482,13 +446,6 @@ int qrtr_endpoint_post(struct qrtr_endpoint *ep, const void *data, size_t len)
 	skb = __netdev_alloc_skb(NULL, len, GFP_ATOMIC | __GFP_NOWARN);
 	if (!skb)
 		return -ENOMEM;
-
-	/* Hold the node for the whole post: unregister may free it
-	 * (flows included) concurrently. NULL node => endpoint already
-	 * unregistered. qrtr_node_release() is NULL-safe. */
-	if (!node)
-		goto err;
-	qrtr_node_acquire(node);
 
 	cb = (struct qrtr_cb *)skb->cb;
 
@@ -578,12 +535,10 @@ int qrtr_endpoint_post(struct qrtr_endpoint *ep, const void *data, size_t len)
 		qrtr_port_put(ipc);
 	}
 
-	qrtr_node_release(node);
 	return 0;
 
 err:
 	kfree_skb(skb);
-	qrtr_node_release(node);
 	return -EINVAL;
 
 }
@@ -684,7 +639,7 @@ void qrtr_endpoint_unregister(struct qrtr_endpoint *ep)
 		skb = qrtr_alloc_ctrl_packet(&pkt, GFP_ATOMIC);
 		if (skb) {
 			pkt->cmd = cpu_to_le32(QRTR_TYPE_BYE);
-			qrtr_local_enqueue(NULL, skb, QRTR_TYPE_BYE, &src, &dst, 0);
+			qrtr_local_enqueue(NULL, skb, QRTR_TYPE_BYE, &src, &dst);
 		}
 	}
 	spin_unlock_irqrestore(&qrtr_nodes_lock, flags);
@@ -695,17 +650,8 @@ void qrtr_endpoint_unregister(struct qrtr_endpoint *ep)
 		wake_up_interruptible_all(&flow->resume_tx);
 	mutex_unlock(&node->qrtr_tx_lock);
 
-	/* Reset data sockets: endpoint loss must error-report clients
-	 * blocked in recvmsg/poll, not leave them hanging. Blanket
-	 * reset also hits sockets on surviving endpoints (spurious
-	 * ENETRESET); exact on A71's single SMD endpoint. */
-	qrtr_reset_ports();
-
-	/* Clear before dropping our reference: a racing post() either
-	 * sees NULL (-ENODEV path) or has already taken its own ref and
-	 * keeps the node alive past this release. */
-	ep->node = NULL;
 	qrtr_node_release(node);
+	ep->node = NULL;
 }
 EXPORT_SYMBOL_GPL(qrtr_endpoint_unregister);
 
@@ -755,7 +701,7 @@ static void qrtr_port_remove(struct qrtr_sock *ipc)
 
 		skb_set_owner_w(skb, &ipc->sk);
 		qrtr_bcast_enqueue(NULL, skb, QRTR_TYPE_DEL_CLIENT, &ipc->us,
-				   &to, 0);
+				   &to);
 	}
 
 	if (port == QRTR_PORT_CTRL)
@@ -896,7 +842,7 @@ static int qrtr_bind(struct socket *sock, struct sockaddr *saddr, int len)
 /* Queue packet to local peer socket. */
 static int qrtr_local_enqueue(struct qrtr_node *node, struct sk_buff *skb,
 			      int type, struct sockaddr_qrtr *from,
-			      struct sockaddr_qrtr *to, unsigned int flags)
+			      struct sockaddr_qrtr *to)
 {
 	struct qrtr_sock *ipc;
 	struct qrtr_cb *cb;
@@ -927,66 +873,21 @@ static int qrtr_local_enqueue(struct qrtr_node *node, struct sk_buff *skb,
 /* Queue packet for broadcast. */
 static int qrtr_bcast_enqueue(struct qrtr_node *node, struct sk_buff *skb,
 			      int type, struct sockaddr_qrtr *from,
-			      struct sockaddr_qrtr *to, unsigned int flags)
+			      struct sockaddr_qrtr *to)
 {
 	struct sk_buff *skbn;
-	struct qrtr_node **targets = NULL;
-	struct qrtr_node *tgt;
-	unsigned int cap = 0, count = 0, i;
 
-	/* Snapshot targets under qrtr_node_lock, enqueue unlocked:
-	 * qrtr_node_enqueue() takes ep_lock and blocks in endpoint xmit;
-	 * that must not stall node lookup/register/unregister behind the
-	 * global mutex. Each snapped target holds one kref until it is
-	 * enqueued or released by the cleanup loop below. The incoming
-	 * node argument is unused by design (all callers pass NULL); it
-	 * is reused here only as the list cursor, as in the old loop.
-	 *
-	 * Sizing is by total list length (cap), NOT by non-AUTO count:
-	 * qrtr_node_assign() publishes nid under qrtr_nodes_lock, not
-	 * qrtr_node_lock, so a node can flip AUTO -> assigned between a
-	 * count pass and a fill pass (it never flips back). cap >= count
-	 * therefore always holds. List membership itself is stable here:
-	 * add/del both require qrtr_node_lock. */
 	mutex_lock(&qrtr_node_lock);
-	list_for_each_entry(node, &qrtr_all_nodes, item)
-		cap++;
-
-	if (cap) {
-		targets = kcalloc(cap, sizeof(*targets), GFP_KERNEL);
-		if (!targets) {
-			mutex_unlock(&qrtr_node_lock);
-			goto local; /* no refs held yet; still deliver locally */
-		}
-		list_for_each_entry(node, &qrtr_all_nodes, item) {
-			if (READ_ONCE(node->nid) == QRTR_EP_NID_AUTO)
-				continue; /* N2b: dst would be 0xffffffff */
-			targets[count++] = qrtr_node_acquire(node);
-		}
+	list_for_each_entry(node, &qrtr_all_nodes, item) {
+		skbn = pskb_copy(skb, GFP_KERNEL);
+		if (!skbn)
+			break;
+		skb_set_owner_w(skbn, skb->sk);
+		qrtr_node_enqueue(node, skbn, type, from, to);
 	}
 	mutex_unlock(&qrtr_node_lock);
 
-	for (i = 0; i < count; i++) {
-		tgt = targets[i];
-		targets[i] = NULL; /* claim slot before any exit from this body */
-		skbn = pskb_copy(skb, GFP_KERNEL);
-		if (skbn) {
-			skb_set_owner_w(skbn, skb->sk);
-			qrtr_node_enqueue(tgt, skbn, type, from, to, flags);
-		}
-		qrtr_node_release(tgt);
-		if (!skbn)
-			break; /* preserve old stop-on-copy-fail behaviour */
-	}
-	/* Every slot is NULL (already released above) or holds exactly
-	 * one outstanding snapshot ref. qrtr_node_release() is NULL-safe,
-	 * so this single loop is the complete cleanup on every path. */
-	for (i = 0; i < count; i++)
-		qrtr_node_release(targets[i]);
-	kfree(targets);
-
-local:
-	qrtr_local_enqueue(NULL, skb, type, from, to, flags);
+	qrtr_local_enqueue(NULL, skb, type, from, to);
 
 	return 0;
 }
@@ -995,8 +896,7 @@ static int qrtr_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
 {
 	DECLARE_SOCKADDR(struct sockaddr_qrtr *, addr, msg->msg_name);
 	int (*enqueue_fn)(struct qrtr_node *, struct sk_buff *, int,
-			  struct sockaddr_qrtr *, struct sockaddr_qrtr *,
-			  unsigned int);
+			  struct sockaddr_qrtr *, struct sockaddr_qrtr *);
 	__le32 qrtr_type = cpu_to_le32(QRTR_TYPE_DATA);
 	struct qrtr_sock *ipc = qrtr_sk(sock->sk);
 	struct sock *sk = sock->sk;
@@ -1059,8 +959,10 @@ static int qrtr_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
 	plen = (len + 3) & ~3;
 	skb = sock_alloc_send_skb(sk, plen + QRTR_HDR_MAX_SIZE,
 				  msg->msg_flags & MSG_DONTWAIT, &rc);
-	if (!skb)
+	if (!skb) {
+		rc = -ENOMEM;
 		goto out_node;
+	}
 
 	skb_reserve(skb, QRTR_HDR_MAX_SIZE);
 
@@ -1082,7 +984,7 @@ static int qrtr_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
 	}
 
 	type = le32_to_cpu(qrtr_type);
-	rc = enqueue_fn(node, skb, type, &ipc->us, addr, msg->msg_flags);
+	rc = enqueue_fn(node, skb, type, &ipc->us, addr);
 	if (rc >= 0)
 		rc = len;
 
@@ -1116,7 +1018,7 @@ static int qrtr_send_resume_tx(struct qrtr_cb *cb)
 	pkt->client.node = cpu_to_le32(cb->dst_node);
 	pkt->client.port = cpu_to_le32(cb->dst_port);
 
-	ret = qrtr_node_enqueue(node, skb, QRTR_TYPE_RESUME_TX, &local, &remote, 0);
+	ret = qrtr_node_enqueue(node, skb, QRTR_TYPE_RESUME_TX, &local, &remote);
 
 	qrtr_node_release(node);
 
@@ -1130,8 +1032,6 @@ static int qrtr_recvmsg(struct socket *sock, struct msghdr *msg,
 	struct sock *sk = sock->sk;
 	struct sk_buff *skb;
 	struct qrtr_cb *cb;
-	struct qrtr_cb resume_cb;
-	bool do_resume = false;
 	int copied, rc;
 
 	lock_sock(sk);
@@ -1172,19 +1072,11 @@ static int qrtr_recvmsg(struct socket *sock, struct msghdr *msg,
 	}
 
 out:
-	/* Capture before free; send after release_sock(): the resume path
-	 * allocates (GFP_KERNEL) and may block in endpoint xmit up to
-	 * rpmsg_send timeout. Only resume on successful copy (rc >= 0) \u2014
-	 * a dropped packet must not release remote flow credit. */
-	do_resume = cb->confirm_rx && rc >= 0;
-	if (do_resume)
-		resume_cb = *cb;
+	if (cb->confirm_rx)
+		qrtr_send_resume_tx(cb);
 
 	skb_free_datagram(sk, skb);
 	release_sock(sk);
-
-	if (do_resume)
-		qrtr_send_resume_tx(&resume_cb);
 
 	return rc;
 }

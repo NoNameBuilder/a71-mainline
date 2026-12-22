@@ -653,6 +653,9 @@ static int component_bind(struct component *component, struct aggregate_device *
 		return -ENOMEM;
 	}
 
+	dev_dbg(adev->parent, "binding %s (ops %ps)\n",
+		dev_name(component->dev), component->ops);
+
 	ret = component->ops->bind(component->dev, adev->parent, data);
 	if (!ret) {
 		component->bound = true;

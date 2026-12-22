@@ -5,7 +5,6 @@
 #include <linux/cleanup.h>
 #include <linux/io.h>
 #include <linux/errno.h>
-#include <linux/jiffies.h>
 #include <linux/delay.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
@@ -31,7 +30,7 @@ struct arm_smccc_args {
 static DEFINE_MUTEX(qcom_scm_lock);
 
 #define QCOM_SCM_EBUSY_WAIT_MS 30
-#define QCOM_SCM_EBUSY_MAX_RETRY 67
+#define QCOM_SCM_EBUSY_MAX_RETRY 20
 
 #define SCM_SMC_N_REG_ARGS	4
 #define SCM_SMC_FIRST_EXT_IDX	(SCM_SMC_N_REG_ARGS - 1)
@@ -97,78 +96,28 @@ int scm_get_wq_ctx(u32 *wq_ctx, u32 *flags, u32 *more_pending)
 }
 
 static int __scm_smc_do_quirk_handle_waitq(struct device *dev, struct arm_smccc_args *waitq,
-					   struct arm_smccc_res *res,
-					   unsigned long deadline, bool *resumed)
+					   struct arm_smccc_res *res)
 {
 	int ret;
 	u32 wq_ctx, smc_call_ctx;
-	unsigned int remaining_ms;
-	unsigned int sleep_gen = 0;
 	struct arm_smccc_args resume;
 	struct arm_smccc_args *smc = waitq;
 
-	/* qcom_scm_lock is held across this whole loop (caller);
-	 * deadline (caller-set, 10000 ms aggregate) bounds the total
-	 * hold: each sleep gets only the remaining slice. Dropping
-	 * the lock across the wait still needs per-call state
-	 * plumbing + TZ interleaving checks; documented. */
-
-	*resumed = false;
-
 	do {
-		/* Re-check immediately before issuing: the
-		 * ORIG/EBUSY-retry issue reaches here after the
-		 * post-gate lock wait in __scm_smc_do, and a
-		 * RESUME after staging slop past the gate below.
-		 * Fail-stop only; no wake consumed for this
-		 * call is discarded on the ORIG/EBUSY path (TZ
-		 * has not accepted it yet). */
-		if (time_after_eq(jiffies, deadline))
-			return -ETIMEDOUT;
-
-		/* Clear latched wakes before every issue (orig and
-		 * each RESUME), not only at handle entry: a latch
-		 * present before this issue cannot belong to the
-		 * quantum this issue creates. Latches arriving
-		 * during the SMC execution are dropped at arm time
-		 * by the sleep_gen stamp check. */
-		qcom_scm_waitq_clear_pending(dev);
 		__scm_smc_do_quirk(smc, res);
 
 		if (res->a0 == QCOM_SCM_WAITQ_SLEEP) {
 			wq_ctx = res->a1;
 			smc_call_ctx = res->a2;
 
-			if (time_after_eq(jiffies, deadline))
-				return -ETIMEDOUT;
-			remaining_ms = jiffies_to_msecs(deadline - jiffies);
-			if (!remaining_ms)
-				return -ETIMEDOUT;
-
-			/* Stamp the latch epoch at SLEEP return,
-			 * before the preemptible arm window. */
-			ret = qcom_scm_waitq_snapshot_gen(dev, wq_ctx,
-							  &sleep_gen);
-			if (ret)
-				return ret;
-
 			trace_scm_waitq_sleep(wq_ctx, smc_call_ctx);
-			ret = qcom_scm_wait_for_wq_completion(dev, wq_ctx,
-							      remaining_ms,
-							      sleep_gen);
+			ret = qcom_scm_wait_for_wq_completion(dev, wq_ctx);
 			if (ret)
 				return ret;
-
-			/* Do not start a RESUME SMC past the
-			 * aggregate deadline: a synchronous SMC
-			 * started here is unbounded (C12). */
-			if (time_after_eq(jiffies, deadline))
-				return -ETIMEDOUT;
 
 			trace_scm_waitq_resume(smc_call_ctx);
 			fill_wq_resume_args(&resume, smc_call_ctx);
 			smc = &resume;
-			*resumed = true;
 		}
 	} while (res->a0 == QCOM_SCM_WAITQ_SLEEP);
 
@@ -179,32 +128,16 @@ static int __scm_smc_do(struct device *dev, struct arm_smccc_args *smc,
 			struct arm_smccc_res *res, bool atomic)
 {
 	int ret, retry_count = 0;
-	unsigned long deadline;
-	bool resumed = false;
 
 	if (atomic) {
 		__scm_smc_do_quirk(smc, res);
 		return 0;
 	}
 
-	/* Aggregate waitq deadline for this call (EBUSY retry time
-	 * included); handle_waitq slices each sleep from it. */
-	deadline = jiffies + msecs_to_jiffies(10000);
-
 	do {
 		mutex_lock(&qcom_scm_lock);
 
-		/* Post-lock re-check: the deadline was set
-		 * before the first lock, and the EBUSY gate
-		 * below ran before this reacquire; either wait
-		 * can cross it. Do not issue past the deadline. */
-		if (time_after_eq(jiffies, deadline)) {
-			mutex_unlock(&qcom_scm_lock);
-			return -ETIMEDOUT;
-		}
-
-		ret = __scm_smc_do_quirk_handle_waitq(dev, smc, res,
-						      deadline, &resumed);
+		ret = __scm_smc_do_quirk_handle_waitq(dev, smc, res);
 
 		mutex_unlock(&qcom_scm_lock);
 
@@ -212,31 +145,13 @@ static int __scm_smc_do(struct device *dev, struct arm_smccc_args *smc,
 			return ret;
 
 		if (res->a0 == QCOM_SCM_V2_EBUSY) {
-			/* TZ already accepted+resumed this call once:
-			 * replaying the original SMC would re-enter a
-			 * non-idempotent operation (e.g. PAS auth). */
-			if (resumed) {
-				ret = -EBUSY;
-				break;
-			}
 			if (retry_count++ > QCOM_SCM_EBUSY_MAX_RETRY)
 				break;
 			msleep(QCOM_SCM_EBUSY_WAIT_MS);
-			if (retry_count == 33)
-				dev_warn(dev, "scm: secure world has been busy for 1 second!\n");
-			/* Bound composed synchronous exec (C12):
-			 * EBUSY retries must not issue another
-			 * unbounded SMC once the aggregate
-			 * deadline has passed. One SMC already in
-			 * flight cannot be preempted (LOS parity). */
-			if (time_after_eq(jiffies, deadline)) {
-				ret = -ETIMEDOUT;
-				break;
-			}
 		}
 	}  while (res->a0 == QCOM_SCM_V2_EBUSY);
 
-	return ret;
+	return 0;
 }
 
 

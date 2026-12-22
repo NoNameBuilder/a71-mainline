@@ -2,22 +2,9 @@
 /*
  * drivers/mfd/s2mu106-irq.c - Interrupt controller for s2mu106
  *
- * Trimmed mainline import of downstream s2mu106_irq.c (526 lines):
- * charger group only (CHG_INT1..3, mask regs 0x08/0x09/0x0A,
- * source bit S2MU106_IRQSRC_CHG). MUIC/AFC/PM/MST/HAPTIC/HBST
- * groups dropped with their deferred cells (their register
- * headers are absent downstream-side anyway).
- *
- * Deliberate Tier-B deviation: top-level IPINT_MASK written 0xFF
- * (all groups masked). Downstream unmasks CHG here, but no child
- * consumes CHG IRQs in Tier-B (charger polls; downstream IVR
- * workqueue explicitly not ported), and unmasking before drain
- * semantics are hw-verified risks an IRQ storm on the level-low
- * TLMM68 line. The chip, threaded handler (IPINT drain +
- * CHG_INT1..3 bulk read) and per-source mask plumbing are all
- * registered; unmasking is a one-line change plus a consumer.
- * Legacy irq_alloc_descs() domain kept for import parity;
- * irq-domain conversion is separate cleanup.
+ * Handles the charger and flash LED interrupt groups. The top-level
+ * interrupt source register selects the active group, and the group
+ * status registers are read in the threaded handler to clear them.
  *
  * Copyright (C) 2018 Samsung Electronics
  */
@@ -29,6 +16,8 @@ static const u8 s2mu106_mask_reg[] = {
 	[CHG_INT1] = S2MU106_CHG_INT1M,
 	[CHG_INT2] = S2MU106_CHG_INT2M,
 	[CHG_INT3] = S2MU106_CHG_INT3M,
+	[FLED_INT1] = S2MU106_FLED_INT1_MASK,
+	[FLED_INT2] = S2MU106_FLED_INT2_MASK,
 };
 
 struct s2mu106_irq_data {
@@ -41,6 +30,7 @@ static struct i2c_client *get_i2c(struct s2mu106_dev *s2mu106,
 {
 	switch (src) {
 	case CHG_INT1 ... CHG_INT3:
+	case FLED_INT1 ... FLED_INT2:
 		return s2mu106->i2c;
 	default:
 		return ERR_PTR(-EINVAL);
@@ -76,6 +66,21 @@ static const struct s2mu106_irq_data s2mu106_irqs[] = {
 	DECLARE_IRQ(S2MU106_CHG3_IRQ_MaxDuty,	CHG_INT3,	1 << 4),
 	DECLARE_IRQ(S2MU106_CHG3_IRQ_PEdone,	CHG_INT3,	1 << 5),
 	DECLARE_IRQ(S2MU106_CHG3_IRQ_BAT_Contact_CK_Done, CHG_INT3, 1 << 6),
+
+	DECLARE_IRQ(S2MU106_FLED1_IRQ_C2F_Vbyp_ovp_prot, FLED_INT1, 1 << 0),
+	DECLARE_IRQ(S2MU106_FLED1_IRQ_C2F_Vbyp_OK_Warning, FLED_INT1, 1 << 1),
+	DECLARE_IRQ(S2MU106_FLED1_IRQ_OPEN_CH3, FLED_INT1, 1 << 2),
+	DECLARE_IRQ(S2MU106_FLED1_IRQ_OPEN_CH2, FLED_INT1, 1 << 3),
+	DECLARE_IRQ(S2MU106_FLED1_IRQ_OPEN_CH1, FLED_INT1, 1 << 4),
+	DECLARE_IRQ(S2MU106_FLED1_IRQ_SHORT_CH3, FLED_INT1, 1 << 5),
+	DECLARE_IRQ(S2MU106_FLED1_IRQ_SHORT_CH2, FLED_INT1, 1 << 6),
+	DECLARE_IRQ(S2MU106_FLED1_IRQ_SHORT_CH1, FLED_INT1, 1 << 7),
+
+	DECLARE_IRQ(S2MU106_FLED2_IRQ_CH3_ON, FLED_INT2, 1 << 2),
+	DECLARE_IRQ(S2MU106_FLED2_IRQ_CH2_ON, FLED_INT2, 1 << 3),
+	DECLARE_IRQ(S2MU106_FLED2_IRQ_CH1_ON, FLED_INT2, 1 << 4),
+	DECLARE_IRQ(S2MU106_FLED2_IRQ_TORCH_ON, FLED_INT2, 1 << 6),
+	DECLARE_IRQ(S2MU106_FLED2_IRQ_LED_ON_TA_Detach, FLED_INT2, 1 << 7),
 };
 
 static void s2mu106_irq_lock(struct irq_data *data)
@@ -189,6 +194,19 @@ static irqreturn_t s2mu106_irq_thread(int irq, void *data)
 			irq_reg[CHG_INT3]);
 	}
 
+	if (irq_src & S2MU106_IRQSRC_FLED) {
+		ret = s2mu106_bulk_read(s2mu106->i2c, S2MU106_FLED_INT1,
+			S2MU106_NUM_IRQ_LED_REGS, &irq_reg[FLED_INT1]);
+		if (ret) {
+			dev_err(s2mu106->dev,
+				"%s: Failed to read FLED interrupt: %d\n",
+				__func__, ret);
+			return IRQ_NONE;
+		}
+		dev_dbg(s2mu106->dev, "%s() FLED interrupt(0x%02x, 0x%02x)\n",
+			__func__, irq_reg[FLED_INT1], irq_reg[FLED_INT2]);
+	}
+
 	/* Apply masking */
 	for (i = 0; i < S2MU106_IRQ_GROUP_NR; i++)
 		irq_reg[i] &= ~s2mu106->irq_masks_cur[i];
@@ -206,6 +224,7 @@ int s2mu106_irq_init(struct s2mu106_dev *s2mu106)
 {
 	struct i2c_client *i2c = s2mu106->i2c;
 	int i, ret;
+	u8 ipint_mask;
 
 	if (!s2mu106->irq) {
 		dev_warn(s2mu106->dev, "No interrupt specified.\n");
@@ -239,12 +258,12 @@ int s2mu106_irq_init(struct s2mu106_dev *s2mu106)
 		irq_set_noprobe(cur_irq);
 	}
 
-	/* Top level: keep every group masked (see header comment).
-	 * Downstream unmasked CHG here (IPINT_MASK &= ~IRQSRC_CHG).
-	 */
-	s2mu106_write_reg(i2c, S2MU106_REG_IPINT_MASK, 0xff);
+	/* Unmask the charger and FLED interrupt groups. */
+	ipint_mask = 0xff;
+	ipint_mask &= ~(S2MU106_IRQSRC_CHG | S2MU106_IRQSRC_FLED);
+	s2mu106_write_reg(i2c, S2MU106_REG_IPINT_MASK, ipint_mask);
 	dev_info(s2mu106->dev, "%s: init top-irq mask(0x%02x)\n",
-		 __func__, 0xff);
+		 __func__, ipint_mask);
 
 	ret = request_threaded_irq(s2mu106->irq, NULL, s2mu106_irq_thread,
 				   IRQF_TRIGGER_LOW | IRQF_ONESHOT,

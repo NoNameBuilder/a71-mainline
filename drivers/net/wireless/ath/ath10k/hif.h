@@ -109,9 +109,6 @@ static inline int ath10k_hif_tx_sg(struct ath10k *ar, u8 pipe_id,
 static inline int ath10k_hif_diag_read(struct ath10k *ar, u32 address, void *buf,
 				       size_t buf_len)
 {
-	if (!ar->hif.ops->diag_read)
-		return -EOPNOTSUPP;
-
 	return ar->hif.ops->diag_read(ar, address, buf, buf_len);
 }
 
@@ -128,9 +125,6 @@ static inline int ath10k_hif_exchange_bmi_msg(struct ath10k *ar,
 					      void *request, u32 request_len,
 					      void *response, u32 *response_len)
 {
-	if (!ar->hif.ops->exchange_bmi_msg)
-		return -EOPNOTSUPP;
-
 	return ar->hif.ops->exchange_bmi_msg(ar, request, request_len,
 					     response, response_len);
 }

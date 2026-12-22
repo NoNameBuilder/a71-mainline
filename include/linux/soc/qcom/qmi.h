@@ -242,7 +242,6 @@ int qmi_add_lookup(struct qmi_handle *qmi, unsigned int service,
 int qmi_add_server(struct qmi_handle *qmi, unsigned int service,
 		   unsigned int version, unsigned int instance);
 
-void qmi_set_sndtimeo(struct qmi_handle *qmi, long timeo);
 int qmi_handle_init(struct qmi_handle *qmi, size_t max_msg_len,
 		    const struct qmi_ops *ops,
 		    const struct qmi_msg_handler *handlers);

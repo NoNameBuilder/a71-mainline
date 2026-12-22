@@ -412,12 +412,6 @@ void hci_send_to_monitor(struct hci_dev *hdev, struct sk_buff *skb)
 	case HCI_DIAG_PKT:
 		opcode = cpu_to_le16(HCI_MON_VENDOR_DIAG);
 		break;
-	case HCI_FM_COMMAND_PKT:
-		opcode = cpu_to_le16(HCI_MON_COMMAND_PKT);
-		break;
-	case HCI_FM_EVENT_PKT:
-		opcode = cpu_to_le16(HCI_MON_EVENT_PKT);
-		break;
 	default:
 		return;
 	}
@@ -1935,15 +1929,10 @@ static int hci_sock_sendmsg(struct socket *sock, struct msghdr *msg,
 
 		if (hci_skb_pkt_type(skb) != HCI_ACLDATA_PKT &&
 		    hci_skb_pkt_type(skb) != HCI_SCODATA_PKT &&
-		    hci_skb_pkt_type(skb) != HCI_ISODATA_PKT &&
-		    !(hci_skb_pkt_type(skb) == HCI_FM_COMMAND_PKT &&
-		      hci_sock_test_flag(sk, HCI_SOCK_FM_PASSTHROUGH))) {
+		    hci_skb_pkt_type(skb) != HCI_ISODATA_PKT) {
 			err = -EINVAL;
 			goto drop;
 		}
-
-		if (hci_skb_pkt_type(skb) == HCI_FM_COMMAND_PKT)
-			hci_skb_opcode(skb) = get_unaligned_le16(skb->data);
 
 		skb_queue_tail(&hdev->raw_q, skb);
 		queue_work(hdev->workqueue, &hdev->tx_work);
@@ -2027,17 +2016,6 @@ static int hci_sock_setsockopt_old(struct socket *sock, int level, int optname,
 			*((u32 *) f->event_mask + 0) = uf.event_mask[0];
 			*((u32 *) f->event_mask + 1) = uf.event_mask[1];
 		}
-		break;
-
-	case HCI_FM_PASSTHROUGH:
-		err = copy_safe_from_sockptr(&opt, sizeof(opt), optval, optlen);
-		if (err)
-			break;
-
-		if (opt)
-			hci_sock_set_flag(sk, HCI_SOCK_FM_PASSTHROUGH);
-		else
-			hci_sock_clear_flag(sk, HCI_SOCK_FM_PASSTHROUGH);
 		break;
 
 	default:

@@ -8,7 +8,6 @@
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
-#include <linux/overflow.h>
 #include <linux/string.h>
 #include <linux/soc/qcom/qmi.h>
 
@@ -448,13 +447,9 @@ static int qmi_encode(const struct qmi_elem_info *ei_array, void *out_buf,
  * Return: The total size of the decoded data elements, in bytes.
  */
 static int qmi_decode_basic_elem(void *buf_dst, const void *buf_src,
-				 u32 elem_len, u32 elem_size, u32 src_len)
+				 u32 elem_len, u32 elem_size)
 {
-	u32 i, rc = 0, needed;
-
-	if (check_mul_overflow(elem_len, elem_size, &needed) ||
-	    needed > src_len || needed > INT_MAX)
-		return -EINVAL;
+	u32 i, rc = 0;
 
 	for (i = 0; i < elem_len; i++) {
 		QMI_ENCDEC_DECODE_N_BYTES(buf_dst, buf_src, elem_size);
@@ -486,12 +481,9 @@ static int qmi_decode_basic_elem(void *buf_dst, const void *buf_src,
 static int qmi_decode_struct_elem(const struct qmi_elem_info *ei_array,
 				  void *buf_dst, const void *buf_src,
 				  u32 elem_len, u32 tlv_len,
-				  int dec_level, u32 src_len)
+				  int dec_level)
 {
 	int i, rc, decoded_bytes = 0;
-
-	if (tlv_len > src_len)
-		return -EINVAL;
 	const struct qmi_elem_info *temp_ei = ei_array;
 
 	for (i = 0; i < elem_len && decoded_bytes < tlv_len; i++) {
@@ -534,13 +526,12 @@ static int qmi_decode_struct_elem(const struct qmi_elem_info *ei_array,
  */
 static int qmi_decode_string_elem(const struct qmi_elem_info *ei_array,
 				  void *buf_dst, const void *buf_src,
-				  u32 tlv_len, int dec_level, u32 src_len)
+				  u32 tlv_len, int dec_level)
 {
 	int rc;
 	int decoded_bytes = 0;
 	u32 string_len = 0;
 	u32 string_len_sz = 0;
-	u32 payload_len;
 	const struct qmi_elem_info *temp_ei = ei_array;
 	u8 val8;
 	u16 val16;
@@ -550,19 +541,15 @@ static int qmi_decode_string_elem(const struct qmi_elem_info *ei_array,
 	} else {
 		string_len_sz = temp_ei->elem_len <= U8_MAX ?
 				sizeof(u8) : sizeof(u16);
-		if (string_len_sz > tlv_len || string_len_sz > src_len)
-			return -EFAULT;
 		if (string_len_sz == sizeof(u8)) {
 			rc = qmi_decode_basic_elem(&val8, buf_src,
-						   1, string_len_sz, src_len);
+						   1, string_len_sz);
 			string_len = (u32)val8;
 		} else {
 			rc = qmi_decode_basic_elem(&val16, buf_src,
-						   1, string_len_sz, src_len);
+						   1, string_len_sz);
 			string_len = (u32)val16;
 		}
-		if (rc < 0)
-			return rc;
 		decoded_bytes += rc;
 	}
 
@@ -570,17 +557,15 @@ static int qmi_decode_string_elem(const struct qmi_elem_info *ei_array,
 		pr_err("%s: String len %d >= Max Len %d\n",
 		       __func__, string_len, temp_ei->elem_len);
 		return -ETOOSMALL;
-	}
-	if (check_mul_overflow(string_len, temp_ei->elem_size, &payload_len) ||
-	    payload_len > tlv_len - decoded_bytes)
+	} else if (string_len > tlv_len) {
+		pr_err("%s: String len %d > Input Buffer Len %d\n",
+		       __func__, string_len, tlv_len);
 		return -EFAULT;
+	}
 
 	rc = qmi_decode_basic_elem(buf_dst, buf_src + decoded_bytes,
-				   string_len, temp_ei->elem_size,
-				   src_len - decoded_bytes);
-	if (rc < 0)
-		return rc;
-	*((char *)buf_dst + payload_len) = '\0';
+				   string_len, temp_ei->elem_size);
+	*((char *)buf_dst + string_len) = '\0';
 	decoded_bytes += rc;
 
 	return decoded_bytes;
@@ -631,7 +616,6 @@ static int qmi_decode(const struct qmi_elem_info *ei_array, void *out_c_struct,
 	const struct qmi_elem_info *temp_ei = ei_array;
 	u8 opt_flag_value = 1;
 	u32 data_len_value = 0, data_len_sz = 0;
-	bool data_len_seen = false;
 	u8 *buf_dst = out_c_struct;
 	const u8 *tlv_pointer;
 	u32 tlv_len = 0;
@@ -644,21 +628,15 @@ static int qmi_decode(const struct qmi_elem_info *ei_array, void *out_c_struct,
 	u32 val32;
 
 	while (decoded_bytes < in_buf_len) {
-		data_len_seen = false;
 		if (dec_level >= 2 && temp_ei->data_type == QMI_EOTI)
 			return decoded_bytes;
 
 		if (dec_level == 1) {
-			if (in_buf_len - decoded_bytes <
-			    TLV_TYPE_SIZE + TLV_LEN_SIZE)
-				return -EINVAL;
 			tlv_pointer = buf_src;
 			QMI_ENCDEC_DECODE_TLV(&tlv_type,
 					      &tlv_len, tlv_pointer);
 			buf_src += (TLV_TYPE_SIZE + TLV_LEN_SIZE);
 			decoded_bytes += (TLV_TYPE_SIZE + TLV_LEN_SIZE);
-			if (tlv_len > in_buf_len - decoded_bytes)
-				return -EINVAL;
 			temp_ei = find_ei(ei_array, tlv_type);
 			if (!temp_ei && tlv_type < OPTIONAL_TLV_TYPE_START) {
 				pr_err("%s: Inval element info\n", __func__);
@@ -686,23 +664,15 @@ static int qmi_decode(const struct qmi_elem_info *ei_array, void *out_c_struct,
 		if (temp_ei->data_type == QMI_DATA_LEN) {
 			data_len_sz = temp_ei->elem_size == sizeof(u8) ?
 					sizeof(u8) : sizeof(u16);
-			if (data_len_sz > tlv_len ||
-			    data_len_sz > in_buf_len - decoded_bytes)
-				return -EINVAL;
 			if (data_len_sz == sizeof(u8)) {
 				rc = qmi_decode_basic_elem(&val8, buf_src,
-							   1, data_len_sz,
-							   in_buf_len - decoded_bytes);
+							   1, data_len_sz);
 				data_len_value = (u32)val8;
 			} else {
 				rc = qmi_decode_basic_elem(&val16, buf_src,
-							   1, data_len_sz,
-							   in_buf_len - decoded_bytes);
+							   1, data_len_sz);
 				data_len_value = (u32)val16;
 			}
-			if (rc < 0)
-				return rc;
-			data_len_seen = true;
 			val32 = cpu_to_le32(data_len_value);
 			memcpy(buf_dst, &val32, sizeof(u32));
 			temp_ei = temp_ei + 1;
@@ -715,7 +685,7 @@ static int qmi_decode(const struct qmi_elem_info *ei_array, void *out_c_struct,
 			data_len_value = 1;
 		} else if (temp_ei->array_type == STATIC_ARRAY) {
 			data_len_value = temp_ei->elem_len;
-		} else if (!data_len_seen || data_len_value > temp_ei->elem_len) {
+		} else if (data_len_value > temp_ei->elem_len) {
 			pr_err("%s: Data len %d > max spec %d\n",
 			       __func__, data_len_value, temp_ei->elem_len);
 			return -ETOOSMALL;
@@ -730,18 +700,14 @@ static int qmi_decode(const struct qmi_elem_info *ei_array, void *out_c_struct,
 		case QMI_SIGNED_4_BYTE_ENUM:
 			rc = qmi_decode_basic_elem(buf_dst, buf_src,
 						   data_len_value,
-						   temp_ei->elem_size,
-						   in_buf_len - decoded_bytes);
-			if (rc < 0)
-				return rc;
+						   temp_ei->elem_size);
 			UPDATE_DECODE_VARIABLES(buf_src, decoded_bytes, rc);
 			break;
 
 		case QMI_STRUCT:
 			rc = qmi_decode_struct_elem(temp_ei, buf_dst, buf_src,
 						    data_len_value, tlv_len,
-						    dec_level + 1,
-						    in_buf_len - decoded_bytes);
+						    dec_level + 1);
 			if (rc < 0)
 				return rc;
 			UPDATE_DECODE_VARIABLES(buf_src, decoded_bytes, rc);
@@ -749,8 +715,7 @@ static int qmi_decode(const struct qmi_elem_info *ei_array, void *out_c_struct,
 
 		case QMI_STRING:
 			rc = qmi_decode_string_elem(temp_ei, buf_dst, buf_src,
-						    tlv_len, dec_level,
-						    in_buf_len - decoded_bytes);
+						    tlv_len, dec_level);
 			if (rc < 0)
 				return rc;
 			UPDATE_DECODE_VARIABLES(buf_src, decoded_bytes, rc);
@@ -838,9 +803,6 @@ int qmi_decode_message(const void *buf, size_t len,
 		return -EINVAL;
 
 	if (!c_struct || !buf || !len)
-		return -EINVAL;
-
-	if (len < sizeof(struct qmi_header))
 		return -EINVAL;
 
 	return qmi_decode(ei, c_struct, buf + sizeof(struct qmi_header),

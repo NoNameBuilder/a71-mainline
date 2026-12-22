@@ -239,9 +239,9 @@ static const struct regmap_irq_chip wcd937x_regmap_irq_chip = {
 
 static void wcd937x_reset(struct wcd937x_priv *wcd937x)
 {
-	gpiod_set_value(wcd937x->reset_gpio, 1);
+	gpiod_set_value_cansleep(wcd937x->reset_gpio, 1);
 	usleep_range(20, 30);
-	gpiod_set_value(wcd937x->reset_gpio, 0);
+	gpiod_set_value_cansleep(wcd937x->reset_gpio, 0);
 	usleep_range(20, 30);
 }
 
@@ -2628,9 +2628,11 @@ static bool wcd937x_swap_gnd_mic(struct snd_soc_component *component)
 	struct wcd937x_priv *wcd937x;
 
 	wcd937x = snd_soc_component_get_drvdata(component);
+	if (!wcd937x->us_euro_gpio)
+		return false;
 
-	value = gpiod_get_value(wcd937x->us_euro_gpio);
-	gpiod_set_value(wcd937x->us_euro_gpio, !value);
+	value = gpiod_get_value_cansleep(wcd937x->us_euro_gpio);
+	gpiod_set_value_cansleep(wcd937x->us_euro_gpio, !value);
 
 	return true;
 }
@@ -2922,7 +2924,8 @@ static int wcd937x_probe(struct platform_device *pdev)
 				"us-euro swap Control GPIO not found\n");
 
 	cfg = &wcd937x->mbhc_cfg;
-	cfg->swap_gnd_mic = wcd937x_swap_gnd_mic;
+	if (wcd937x->us_euro_gpio)
+		cfg->swap_gnd_mic = wcd937x_swap_gnd_mic;
 
 	ret = devm_regulator_bulk_get_enable(dev, ARRAY_SIZE(wcd937x_supplies),
 					     wcd937x_supplies);

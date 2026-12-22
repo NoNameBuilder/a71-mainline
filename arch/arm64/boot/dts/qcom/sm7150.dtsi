@@ -20,6 +20,7 @@
 #include <dt-bindings/interconnect/qcom,osm-l3.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/power/qcom,rpmhpd.h>
+#include <dt-bindings/firmware/qcom,scm.h>
 #include <dt-bindings/soc/qcom,apr.h>
 #include <dt-bindings/soc/qcom,rpmh-rsc.h>
 #include <dt-bindings/phy/phy-qcom-qmp.h>
@@ -379,6 +380,19 @@
 		pil_modem_mem: modem_mem: modem@8d000000 {
 			reg = <0 0x8d000000 0 0x8c00000>;
 			no-map;
+		};
+
+		/* Stock rmtfs is dynamically allocated with 4 KiB guard pages on
+		 * both sides of its 2 MiB payload. Reserve the same layout after
+		 * qseecom_ta_mem, with the modem allowed to map it read/write. */
+		rmtfs_mem: rmtfs@a0800000 {
+			compatible = "qcom,rmtfs-mem";
+			reg = <0 0xa0800000 0 0x202000>;
+			no-map;
+
+			qcom,client-id = <1>;
+			qcom,vmid = <QCOM_SCM_VMID_MSS_MSA>;
+			qcom,use-guard-pages;
 		};
 	};
 
@@ -2736,12 +2750,6 @@
 			sd-uhs-ddr50;
 			status = "disabled";
 
-			/*
-			 * Stock clk-rates top at 100/202 MHz (devfreq table);
-			 * OPP/BW values follow sc7180 (same SDCC2 generation).
-			 * Without this table sdhci-msm cannot set the core
-			 * clock via dev_pm_opp_set_rate().
-			 */
 			sdhc2_opp_table: opp-table {
 				compatible = "operating-points-v2";
 
@@ -2752,6 +2760,12 @@
 					opp-avg-kBps = <100000 0>;
 				};
 
+				opp-208000000 {
+					opp-hz = /bits/ 64 <208000000>;
+					required-opps = <&rpmhpd_opp_nom>;
+					opp-peak-kBps = <5400000 1600000>;
+					opp-avg-kBps = <200000 0>;
+				};
 			};
 		};
 
@@ -3591,6 +3605,7 @@
 						compatible = "qcom,q6afe";
 						reg = <APR_SVC_AFE>;
 						qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+						qcom,instance-id-support;
 						dai_mi2s1: q6afedai: dais {
 							compatible = "qcom,q6afe-dais";
 							#address-cells = <1>;
@@ -3999,16 +4014,12 @@
 		compatible = "qcom,sm7150-lpass-lpi-pinctrl";
 		reg = <0 0x62b40000 0 0x20000>;
 
-		/* gpiochip registration never returns on device so far; keep
-		 * the node as the overlay target but out of the probe path
-		 * until the hang is understood. Re-enable for audio. */
 		status = "disabled";
 
-		/* Downstream sm6150-lpi.dtsi: lpi pinctrl votes MACRO only;
-		 * DCODEC vote is bogged on bolero/soundcard, not pinctrl.
-		 * Driver uses devm_clk_bulk_get_optional: missing "audio"
-		 * leaves NULL clk, clk_prepare(NULL) is a no-op.
-		 */
+		/* The SM6150 LPI pin controller votes the LPASS macro
+		 * (core) clock while its TLMM is accessed; there is no
+		 * DCODEC vote on this controller. The shared driver gates
+		 * MMIO through runtime PM on this vote clock. */
 		clocks = <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
 		clock-names = "core";
 

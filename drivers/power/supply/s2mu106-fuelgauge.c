@@ -20,8 +20,6 @@
 
 #include <linux/delay.h>
 #include <linux/i2c.h>
-#include <linux/ktime.h>
-#include <linux/jiffies.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -29,11 +27,9 @@
 #include <linux/pm.h>
 #include <linux/power_supply.h>
 #include <linux/slab.h>
-#include <linux/timekeeping.h>
 #include <linux/workqueue.h>
 
 #define SINGLE_BYTE	1
-#define S2MU106_FG_I2C_TIMEOUT_MS	100
 #define TABLE_SIZE	22
 
 #define TEMP_COMPEN		1
@@ -137,7 +133,6 @@ struct s2mu106_fuelgauge_data {
 	unsigned int standard_capacity;
 	int raw_capacity;
 	int current_avg;
-	int factory_internal_resistance_uohm; /* -EINVAL if no battery info */
 
 	bool initial_update_of_soc;
 	bool sleep_initial_update_of_soc;
@@ -230,32 +225,16 @@ static int s2mu106_get_current(struct s2mu106_fuelgauge_data *fuelgauge);
 static int s2mu106_get_avgcurrent(struct s2mu106_fuelgauge_data *fuelgauge);
 static int s2mu106_get_avgvbat(struct s2mu106_fuelgauge_data *fuelgauge);
 
-/*
- * Deadline checked between attempts only (cnt<5 loop bound remains
- * the tick-independent fallback if jiffies is frozen); cannot abort
- * a txn already inside i2c_smbus_* (adapter timeout owns that).
- */
-static int s2mu106_read_reg_byte_until(struct i2c_client *client, int reg,
-				       void *data, unsigned long deadline)
+static int s2mu106_read_reg_byte(struct i2c_client *client, int reg, void *data)
 {
 	int ret = 0;
 	int cnt = 0;
 
-	if (time_after(jiffies, deadline)) {
-		*(u8 *)data = (u8)-ETIMEDOUT;
-		return -ETIMEDOUT;
-	}
 	ret = i2c_smbus_read_byte_data(client, reg);
 	if (ret < 0) {
 		while (ret < 0 && cnt < 5) {
-			if (time_after(jiffies, deadline)) {
-				ret = -ETIMEDOUT;
-				break;
-			}
 			ret = i2c_smbus_read_byte_data(client, reg);
 			cnt++;
-			/* dev_dbg (build144): per-retry dev_err flooded pstore
-			 * in build143 (2297 lines), eating the boot head. */
 			dev_dbg(&client->dev,
 					"%s: I2C read Incorrect! reg:0x%x, data:0x%x, cnt:%d\n",
 					__func__, reg, *(u8 *)data, cnt);
@@ -270,28 +249,15 @@ static int s2mu106_read_reg_byte_until(struct i2c_client *client, int reg,
 	return ret;
 }
 
-static int s2mu106_read_reg_byte(struct i2c_client *client, int reg, void *data)
-{
-	return s2mu106_read_reg_byte_until(client, reg, data,
-		jiffies + msecs_to_jiffies(S2MU106_FG_I2C_TIMEOUT_MS));
-}
-
 static int s2mu106_write_and_verify_reg_byte(struct i2c_client *client, int reg, u8 data)
 {
 	int ret, i = 0;
 	int i2c_corrupted_cnt = 0;
-	unsigned long deadline;
 	u8 temp = 0;
 
-	/* One deadline across write retries + verify loop below. */
-	deadline = jiffies + msecs_to_jiffies(S2MU106_FG_I2C_TIMEOUT_MS);
 	ret = i2c_smbus_write_byte_data(client, reg, data);
 	if (ret < 0) {
 		for (i = 0; i < 3; i++) {
-			if (time_after(jiffies, deadline)) {
-				ret = -ETIMEDOUT;
-				break;
-			}
 			ret = i2c_smbus_write_byte_data(client, reg, data);
 			if (ret >= 0)
 				break;
@@ -307,17 +273,13 @@ static int s2mu106_write_and_verify_reg_byte(struct i2c_client *client, int reg,
 		return ret;
 	}
 
-	s2mu106_read_reg_byte_until(client, reg, &temp, deadline);
+	s2mu106_read_reg_byte(client, reg, &temp);
 	while ((temp != data) && (i2c_corrupted_cnt < 5)) {
-		if (time_after(jiffies, deadline)) {
-			ret = -ETIMEDOUT;
-			break;
-		}
 		dev_dbg(&client->dev,
 			"%s: I2C write Incorrect! REG: 0x%x Expected: 0x%x Real-Value: 0x%x\n",
 			__func__, reg, data, temp);
 		ret = i2c_smbus_write_byte_data(client, reg, data);
-		s2mu106_read_reg_byte_until(client, reg, &temp, deadline);
+		s2mu106_read_reg_byte(client, reg, &temp);
 		i2c_corrupted_cnt++;
 	}
 
@@ -407,27 +369,6 @@ static int s2mu106_fg_check_current_level(struct s2mu106_fuelgauge_data *fuelgau
 	return ret_val;
 }
 
-/*
- * Tick-independent replacement for msleep(ms): sleep in <=10ms
- * hrtimer (usleep_range) chunks against a monotonic ktime
- * deadline (s6sy761_ktime_msleep landed pattern), so a stalled
- * jiffies tick cannot park the caller and the total sleep stays
- * >= ms even if a chunk returns early.
- */
-static void s2mu106_ktime_msleep(unsigned int ms)
-{
-	u64 deadline, now, remain_us;
-
-	deadline = ktime_get_mono_fast_ns() + (u64)ms * NSEC_PER_MSEC;
-	now = ktime_get_mono_fast_ns();
-	while ((s64)(deadline - now) > 0) {
-		remain_us = DIV_ROUND_UP(deadline - now, NSEC_PER_USEC);
-		usleep_range(min_t(u64, remain_us, 10000),
-			     min_t(u64, remain_us, 10000));
-		now = ktime_get_mono_fast_ns();
-	}
-}
-
 static void s2mu106_reset_fg(struct s2mu106_fuelgauge_data *fuelgauge)
 {
 	int i;
@@ -489,7 +430,7 @@ static void s2mu106_reset_fg(struct s2mu106_fuelgauge_data *fuelgauge)
 	 * under fg_lock after the wait.
 	 */
 	mutex_unlock(&fuelgauge->fg_lock);
-	s2mu106_ktime_msleep(300);
+	msleep(300);
 	mutex_lock(&fuelgauge->fg_lock);
 
 	/* If it was voltage mode, recover it */
@@ -614,7 +555,7 @@ static int s2mu106_get_soc_map(struct s2mu106_fuelgauge_data *fuelgauge,
 {
 	int soc_map = 0;
 	int curr = s2mu106_get_current(fuelgauge);
-	
+
 	if (bat_charging || (fuelgauge->is_charging && curr >= 30)) {
 		if (fuelgauge->soc0i >= 9950)
 			soc_map = 10000;
@@ -796,7 +737,7 @@ static int s2mu106_get_cycle(struct s2mu106_fuelgauge_data *fuelgauge)
 	/* fg_lock stays held across the settle: MONOUT_SEL is a shared
 	 * mux (0x16/0x17/0x18/0x27 getters); dropping it would let a
 	 * concurrent getter steal MONOUT and corrupt this read. */
-	s2mu106_ktime_msleep(50);
+	msleep(50);
 
 	if (s2mu106_read_reg(fuelgauge->i2c, S2MU106_REG_MONOUT, data) < 0)
 		goto err;
@@ -1014,20 +955,13 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 			"0x1F(%02x), 0x1E(%02x)\n", __func__, fuelgauge->reg_OTP_52, fuelgauge->reg_OTP_53,
 			reg_OTP_52, reg_OTP_53, por_state, reg_1E);
 
-	/* LOS probe-tail short-circuit: during probe the charger psy
-	 * may not exist yet; skip the full tail (avg reads etc.) that
-	 * mainline used to run unconditionally here. */
-	if (!fuelgauge->probe_done &&
-	    !power_supply_get_by_name("s2mu106-charger"))
-		return -EINVAL;
-
 	if(((por_state != 0x00) || (reg_1E != 0x03)) ||
 		(fuelgauge->probe_done == true &&
 		(fuelgauge->reg_OTP_52 != reg_OTP_52 || fuelgauge->reg_OTP_53 != reg_OTP_53))) {
 		if (fuelgauge->reg_OTP_52 != reg_OTP_52 || fuelgauge->reg_OTP_53 != reg_OTP_53) {
 
 			s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1F, 0x40);
-			s2mu106_ktime_msleep(50);
+			msleep(50);
 			s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1F, 0x01);
 
 			s2mu106_read_reg_byte(fuelgauge->i2c, 0x53, &reg_OTP_53);
@@ -1039,7 +973,7 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 
 			if (fuelgauge->reg_OTP_52 != reg_OTP_52 || fuelgauge->reg_OTP_53 != reg_OTP_53) {
 				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1F, 0x40);
-				s2mu106_ktime_msleep(50);
+				msleep(50);
 				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1F, 0x01);
 				dev_err(&fuelgauge->i2c->dev, "%s : 2nd reset\n", __func__);
 			}
@@ -1266,7 +1200,7 @@ batcap_learn_init:
 
 				/* Dumpdone. Re-calculate SOC */
 				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1E, 0x0F);
-				s2mu106_ktime_msleep(300);
+				msleep(300);
 
 				s2mu106_read_reg_byte(fuelgauge->i2c, 0x29, &temp);
 				temp &= 0xFE;
@@ -1275,7 +1209,7 @@ batcap_learn_init:
 
 				low_voltage_limit_cnt = 0;
 			}
-		} else { 
+		} else {
 			low_voltage_limit_cnt = 0;
 #if (TEMP_COMPEN)
 				fuelgauge->flag_mapping = false;
@@ -1490,7 +1424,7 @@ static int s2mu106_get_avgvbat(struct s2mu106_fuelgauge_data *fuelgauge)
 	/* fg_lock stays held across the settle: MONOUT_SEL is a shared
 	 * mux (0x16/0x17/0x18/0x27 getters); dropping it would let a
 	 * concurrent getter steal MONOUT and corrupt this read. */
-	s2mu106_ktime_msleep(50);
+	msleep(50);
 
 	if (s2mu106_read_reg(fuelgauge->i2c, S2MU106_REG_MONOUT, data) < 0)
 		goto err;
@@ -1741,11 +1675,6 @@ static int s2mu106_fg_get_property(struct power_supply *psy,
 		val->intval = 1;
 		break;
 	case POWER_SUPPLY_PROP_STATUS:
-		/* ponytail: cached-flag STATUS, zero extra I2C; is_charging/ui_soc
-		 * refresh on every get_rawsoc (probe + capacity reads). curr==0
-		 * reads DISCHARGING not NOT_CHARGING; taper reads CHARGING until
-		 * ui_soc hits 100. Refine only with a fresh read after a distinct
-		 * read-fail sentinel exists (-EINVAL == -22 mA legit today). */
 		if (fuelgauge->is_charging)
 			val->intval = fuelgauge->ui_soc >= 100 ?
 				POWER_SUPPLY_STATUS_FULL :
@@ -1978,7 +1907,6 @@ static int s2mu106_fuelgauge_probe(struct i2c_client *client)
 
 	mutex_init(&fuelgauge->fg_lock);
 	mutex_init(&fuelgauge->fg_reset_lock);
-	fuelgauge->factory_internal_resistance_uohm = -EINVAL;
 
 	fuelgauge->i2c = client;
 	fuelgauge->dev = &client->dev;
@@ -2000,7 +1928,7 @@ static int s2mu106_fuelgauge_probe(struct i2c_client *client)
 	fuelgauge->revision = 0;
 	ret = s2mu106_read_reg_byte(fuelgauge->i2c, 0x48, &temp);
 	if (ret < 0)
-		return ret; /* build150: chip NAKs (-ENXIO); fail fast, do not block deferred probe queue (display) for seconds */
+		return ret;
 	fuelgauge->revision = (temp & 0xF0) >> 4;
 
 	pr_debug("%s: S2MU106 Fuelgauge revision: 0x%x, reg 0x48 = 0x%x\n",
@@ -2041,27 +1969,10 @@ static int s2mu106_fuelgauge_probe(struct i2c_client *client)
 		return PTR_ERR(fuelgauge->psy_fg);
 	}
 
-	/* Cache optional monitored-battery info. Core already parsed
-	 * psy->battery_info at register (BATTERY type); this second
-	 * call follows the stc3117/bq27xxx idiom so the driver can
-	 * use charge/resistance directly. Absent phandle (-ENODEV)
-	 * keeps parse_dt defaults; hub name-string link untouched.
-	 */
 	ret = power_supply_get_battery_info(fuelgauge->psy_fg, &bat_info);
-	if (!ret && bat_info) {
-		if (bat_info->charge_full_design_uah > 0)
-			fuelgauge->pdata->capacity_full =
-				bat_info->charge_full_design_uah / 1000;
-		if (bat_info->factory_internal_resistance_uohm >= 0)
-			fuelgauge->factory_internal_resistance_uohm =
-				bat_info->factory_internal_resistance_uohm;
-		dev_info(&client->dev,
-			 "battery info: charge_full_design=%d uAh, "
-			 "voltage_max_design=%d uV, factory_resistance=%d uohm\n",
-			 bat_info->charge_full_design_uah,
-			 bat_info->voltage_max_design_uv,
-			 fuelgauge->factory_internal_resistance_uohm);
-	}
+	if (!ret && bat_info && bat_info->charge_full_design_uah > 0)
+		fuelgauge->pdata->capacity_full =
+			bat_info->charge_full_design_uah / 1000;
 
 	fuelgauge->is_fuel_alerted = false;
 	if (fuelgauge->pdata->fuel_alert_soc >= 0) {
@@ -2140,4 +2051,3 @@ module_i2c_driver(s2mu106_fuelgauge_driver);
 MODULE_DESCRIPTION("Samsung S2MU106 Fuel Gauge Driver");
 MODULE_AUTHOR("Samsung Electronics");
 MODULE_LICENSE("GPL");
-

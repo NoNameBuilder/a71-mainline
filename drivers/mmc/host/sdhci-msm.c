@@ -8,7 +8,6 @@
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/mmc/mmc.h>
-#include <linux/mmc/slot-gpio.h>
 #include <linux/pm_runtime.h>
 #include <linux/pm_opp.h>
 #include <linux/slab.h>
@@ -301,7 +300,6 @@ struct sdhci_msm_host {
 	u32 dll_config;
 	u32 ddr_config;
 	bool vqmmc_enabled;
-	struct delayed_work cd_recheck_work;
 };
 
 static const struct sdhci_msm_offset *sdhci_priv_msm_offset(struct sdhci_host *host)
@@ -1559,22 +1557,9 @@ static int sdhci_msm_set_vqmmc(struct sdhci_msm_host *msm_host,
 	return ret;
 }
 
-static void sdhci_msm_cd_recheck_work(struct work_struct *work)
-{
-	struct sdhci_msm_host *msm_host =
-		container_of(work, struct sdhci_msm_host, cd_recheck_work.work);
-	int cd;
-
-	cd = mmc_gpio_get_cd(msm_host->mmc);
-	if (cd >= 0 && (!!cd) != (!!msm_host->mmc->card))
-		mmc_detect_change(msm_host->mmc, msecs_to_jiffies(200));
-}
-
 static inline void sdhci_msm_init_pwr_irq_wait(struct sdhci_msm_host *msm_host)
 {
 	init_waitqueue_head(&msm_host->pwr_irq_wait);
-	INIT_DELAYED_WORK(&msm_host->cd_recheck_work,
-			    sdhci_msm_cd_recheck_work);
 }
 
 static inline void sdhci_msm_complete_pwr_irq_wait(
@@ -2406,8 +2391,8 @@ static int sdhci_msm_start_signal_voltage_switch(struct mmc_host *mmc,
 		}
 	}
 
-	/* Wait for 5ms (tick-independent; was usleep_range) */
-	mdelay(5);
+	/* Wait for 5ms */
+	usleep_range(5000, 5500);
 
 	/* regulator output should be stable within 5 ms */
 	status = ctrl & SDHCI_CTRL_VDD_180;
@@ -2561,7 +2546,7 @@ static int sdhci_msm_gcc_reset(struct device *dev, struct sdhci_host *host)
 	 * is at least 3-4 sleep clock (32.7KHz) cycles, which comes to
 	 * ~125us (4/32768). To be on the safe side add 200us delay.
 	 */
-	udelay(200);
+	usleep_range(200, 210);
 
 	ret = reset_control_deassert(reset);
 	if (ret) {
@@ -2569,7 +2554,7 @@ static int sdhci_msm_gcc_reset(struct device *dev, struct sdhci_host *host)
 		return dev_err_probe(dev, ret, "core_reset deassert failed\n");
 	}
 
-	udelay(200);
+	usleep_range(200, 210);
 	reset_control_put(reset);
 
 	return ret;
@@ -2671,26 +2656,10 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 		goto bus_clk_disable;
 	}
 
-	/*
-	 * Vote for maximum clock rate for maximum performance. Clamp the
-	 * vote to the highest OPP entry: the clock may round INT_MAX up to
-	 * a rate the OPP table does not cover (e.g. a parent PLL that is
-	 * not usable), which would make dev_pm_opp_set_rate() fail and
-	 * skip the boost.
-	 */
-	{
-		struct dev_pm_opp *opp;
-		unsigned long boost_rate = ULONG_MAX;
-
-		opp = dev_pm_opp_find_freq_floor(&pdev->dev, &boost_rate);
-		if (!IS_ERR(opp)) {
-			dev_pm_opp_put(opp);
-			ret = dev_pm_opp_set_rate(&pdev->dev, boost_rate);
-			if (ret)
-				dev_warn(&pdev->dev,
-					 "core clock boost failed\n");
-		}
-	}
+	/* Vote for maximum clock rate for maximum performance */
+	ret = dev_pm_opp_set_rate(&pdev->dev, INT_MAX);
+	if (ret)
+		dev_warn(&pdev->dev, "core clock boost failed\n");
 
 	clk = devm_clk_get(&pdev->dev, "cal");
 	if (IS_ERR(clk))
@@ -2824,20 +2793,6 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	}
 
 	msm_host->mmc->caps |= MMC_CAP_WAIT_WHILE_BUSY | MMC_CAP_NEED_RSP_BUSY;
-	msm_host->mmc->caps2 |= MMC_CAP2_DETECT_ON_ERR;
-	if (of_property_present(node, "cd-gpios")) {
-		msm_host->mmc->caps2 |= MMC_CAP2_NO_PRESCAN_POWERUP;
-		/*
-		 * Let the CD pin settle after pinctrl muxing it as a GPIO
-		 * before sdhci_add_host() requests the CD GPIO and its IRQ
-		 * (LOS sdhci-msm setup_pins + usleep_range parity). An
-		 * unsettled level at the first mmc_rescan sample, with the
-		 * settling edge landing before the IRQ is requested, would
-		 * otherwise leave the slot in the wrong state until the
-		 * next physical transition.
-		 */
-		mdelay(10); /* tick-independent CD settle (was usleep_range) */
-	}
 
 	/* Set the timeout value to max possible */
 	host->max_timeout_count = 0xF;
@@ -2885,8 +2840,6 @@ static void sdhci_msm_remove(struct platform_device *pdev)
 	int dead = (readl_relaxed(host->ioaddr + SDHCI_INT_STATUS) ==
 		    0xffffffff);
 
-	cancel_delayed_work_sync(&msm_host->cd_recheck_work);
-
 	sdhci_remove_host(host, dead);
 
 	pm_runtime_get_sync(&pdev->dev);
@@ -2926,18 +2879,6 @@ static int sdhci_msm_runtime_resume(struct device *dev)
 	unsigned long flags;
 	int ret;
 
-	/* Resample CD before any early return (error paths below
-	 * must not skip it; LOS notifier is unconditional). */
-	{
-		int cd = mmc_gpio_get_cd(host->mmc);
-
-		if (cd < 0 || (!!cd) != (!!host->mmc->card))
-			mmc_detect_change(host->mmc, 0);
-		queue_delayed_work(system_freezable_wq,
-				   &msm_host->cd_recheck_work,
-				   msecs_to_jiffies(60));
-	}
-
 	ret = clk_bulk_prepare_enable(ARRAY_SIZE(msm_host->bulk_clks),
 				       msm_host->bulk_clks);
 	if (ret)
@@ -2965,29 +2906,8 @@ static int sdhci_msm_runtime_resume(struct device *dev)
 	return ret;
 }
 
-static int sdhci_msm_suspend(struct device *dev)
-{
-	pm_runtime_force_suspend(dev);
-	return 0;
-}
-
-static int sdhci_msm_resume(struct device *dev)
-{
-	struct sdhci_host *host = dev_get_drvdata(dev);
-	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
-	int cd = mmc_gpio_get_cd(host->mmc);
-	int ret = pm_runtime_force_resume(dev);
-
-	if (cd < 0 || (!!cd) != (!!host->mmc->card))
-		mmc_detect_change(host->mmc, 0);
-	queue_delayed_work(system_freezable_wq, &msm_host->cd_recheck_work,
-			   msecs_to_jiffies(60));
-	return ret;
-}
-
 static const struct dev_pm_ops sdhci_msm_pm_ops = {
-	SYSTEM_SLEEP_PM_OPS(sdhci_msm_suspend, sdhci_msm_resume)
+	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
 	RUNTIME_PM_OPS(sdhci_msm_runtime_suspend, sdhci_msm_runtime_resume, NULL)
 };
 

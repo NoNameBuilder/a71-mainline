@@ -578,12 +578,8 @@ static void __init psci_init_system_suspend(void)
 
 	ret = psci_features(PSCI_FN_NATIVE(1_0, SYSTEM_SUSPEND));
 
-	if (ret != PSCI_RET_NOT_SUPPORTED) {
-		pr_info("PSCI SYSTEM_SUSPEND supported (ret=%d), mem suspend registered\n", ret);
+	if (ret != PSCI_RET_NOT_SUPPORTED)
 		suspend_set_ops(&psci_suspend_ops);
-	} else {
-		pr_info("PSCI SYSTEM_SUSPEND NOT supported (ret=%d), mem falls back to s2idle\n", ret);
-	}
 }
 
 static void __init psci_init_cpu_suspend(void)

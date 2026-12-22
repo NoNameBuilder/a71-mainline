@@ -411,7 +411,6 @@ enum {
 	HCI_MGMT_LOCAL_NAME_EVENTS,
 	HCI_MGMT_OOB_DATA_EVENTS,
 	HCI_MGMT_EXP_FEATURE_EVENTS,
-	HCI_SOCK_FM_PASSTHROUGH,
 };
 
 /*
@@ -501,11 +500,6 @@ enum {
 #define HCI_DIAG_PKT		0xf0
 #define HCI_DRV_PKT		0xf1
 #define HCI_VENDOR_PKT		0xff
-/* FM vendor pkt types (radio-iris.h RADIO_HCI_COMMAND_PKT/_EVENT_PKT);
- * bench passthrough only, gated by HCI_FM_PASSTHROUGH (hci_sock.h).
- */
-#define HCI_FM_COMMAND_PKT	0x11
-#define HCI_FM_EVENT_PKT	0x14
 
 /* HCI packet types */
 #define HCI_DM1		0x0008

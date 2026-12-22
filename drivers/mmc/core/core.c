@@ -24,6 +24,7 @@
 #include <linux/random.h>
 #include <linux/slab.h>
 #include <linux/of.h>
+#include <linux/overflow.h>
 
 #include <linux/mmc/card.h>
 #include <linux/mmc/host.h>
@@ -1183,9 +1184,6 @@ void mmc_set_initial_signal_voltage(struct mmc_host *host)
 		dev_dbg(mmc_dev(host), "Initial signal voltage of 1.8v\n");
 	else if (!mmc_set_signal_voltage(host, MMC_SIGNAL_VOLTAGE_120))
 		dev_dbg(mmc_dev(host), "Initial signal voltage of 1.2v\n");
-	else
-		dev_warn(mmc_dev(host), "Initial signal voltage: all levels failed, keeping %u\n",
-			 host->ios.signal_voltage);
 }
 
 int mmc_host_set_uhs_voltage(struct mmc_host *host)
@@ -1571,13 +1569,21 @@ static unsigned int mmc_mmc_erase_timeout(struct mmc_card *card,
 
 	/* Multiplier for secure operations */
 	if (arg & MMC_SECURE_ARGS) {
-		if (arg == MMC_SECURE_ERASE_ARG)
-			erase_timeout *= card->ext_csd.sec_erase_mult;
-		else
-			erase_timeout *= card->ext_csd.sec_trim_mult;
+		unsigned int mult = arg == MMC_SECURE_ERASE_ARG ?
+				    card->ext_csd.sec_erase_mult :
+				    card->ext_csd.sec_trim_mult;
+
+		if (check_mul_overflow(erase_timeout, mult, &erase_timeout))
+			erase_timeout = UINT_MAX;
 	}
 
-	erase_timeout *= qty;
+	/*
+	 * With MMC_QUIRK_FIXED_SECURE_ERASE_TRIM_TIME, qty is no longer bound
+	 * by max_busy_timeout, so the product can exceed 32 bits. Saturate
+	 * instead of wrapping to a too short timeout.
+	 */
+	if (check_mul_overflow(erase_timeout, qty, &erase_timeout))
+		erase_timeout = UINT_MAX;
 
 	/*
 	 * Ensure at least a 1 second timeout for SPI as per
@@ -2197,29 +2203,20 @@ int mmc_detect_card_removed(struct mmc_host *host)
 	 * The card will be considered unchanged unless we have been asked to
 	 * detect a change or host requires polling to provide card detection.
 	 */
-	if (!host->detect_change && !(host->caps & MMC_CAP_NEEDS_POLL) &&
-			!(host->caps2 & MMC_CAP2_DETECT_ON_ERR))
+	if (!host->detect_change && !(host->caps & MMC_CAP_NEEDS_POLL))
 		return ret;
 
 	host->detect_change = 0;
-	if (!ret)
+	if (!ret) {
 		ret = _mmc_detect_card_removed(host);
-
-	/*
-	 * Also schedule a rescan when the card was already marked
-	 * removed on entry (ret=1 above): without this, a pre-removed
-	 * entry never queues detect work from this path and the
-	 * removal is left unrescanned until the next detect cycle.
-	 */
-	if (ret && ((host->caps & MMC_CAP_NEEDS_POLL) ||
-			mmc_card_removed(card) ||
-			(host->caps2 & MMC_CAP2_DETECT_ON_ERR))) {
-		/*
-		 * Schedule a detect work as soon as possible to let a
-		 * rescan handle the card removal.
-		 */
-		cancel_delayed_work(&host->detect);
-		_mmc_detect_change(host, 0, false);
+		if (ret && (host->caps & MMC_CAP_NEEDS_POLL)) {
+			/*
+			 * Schedule a detect work as soon as possible to let a
+			 * rescan handle the card removal.
+			 */
+			cancel_delayed_work(&host->detect);
+			_mmc_detect_change(host, 0, false);
+		}
 	}
 
 	return ret;

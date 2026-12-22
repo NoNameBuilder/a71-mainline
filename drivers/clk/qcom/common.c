@@ -371,7 +371,6 @@ int qcom_cc_really_probe(struct device *dev,
 	if (ret)
 		goto put_rpm;
 
-
 	if (desc->gdscs && desc->num_gdscs) {
 		scd = devm_kzalloc(dev, sizeof(*scd), GFP_KERNEL);
 		if (!scd) {

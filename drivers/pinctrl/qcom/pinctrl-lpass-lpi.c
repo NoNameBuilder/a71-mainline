@@ -5,11 +5,13 @@
  */
 
 #include <linux/bitfield.h>
-#include <linux/clk.h>
 #include <linux/gpio/driver.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/pm_clock.h>
+#include <linux/pm_domain.h>
+#include <linux/pm_runtime.h>
 #include <linux/seq_file.h>
 
 #include <linux/pinctrl/pinconf-generic.h>
@@ -22,7 +24,6 @@
 
 #define MAX_NR_GPIO		32
 #define GPIO_FUNC		0
-#define MAX_LPI_NUM_CLKS	2
 
 struct lpi_pinctrl {
 	struct device *dev;
@@ -31,26 +32,11 @@ struct lpi_pinctrl {
 	struct pinctrl_desc desc;
 	char __iomem *tlmm_base;
 	char __iomem *slew_base;
-	struct clk_bulk_data clks[MAX_LPI_NUM_CLKS];
-	bool clks_on;
 	/* Protects from concurrent register updates */
 	struct mutex lock;
 	DECLARE_BITMAP(ever_gpio, MAX_NR_GPIO);
 	const struct lpi_pinctrl_variant_data *data;
 };
-
-/* Lazy vote: pin ops must never touch unvoted LPASS TLMM MMIO. */
-static int lpi_ensure_clks(struct lpi_pinctrl *pctrl)
-{
-	int ret;
-
-	if (pctrl->clks_on)
-		return 0;
-	ret = clk_bulk_prepare_enable(MAX_LPI_NUM_CLKS, pctrl->clks);
-	if (!ret)
-		pctrl->clks_on = true;
-	return ret;
-}
 
 static int lpi_gpio_read(struct lpi_pinctrl *state, unsigned int pin,
 			 unsigned int addr)
@@ -122,10 +108,6 @@ static int lpi_gpio_set_mux(struct pinctrl_dev *pctldev, unsigned int function,
 	struct lpi_pinctrl *pctrl = pinctrl_dev_get_drvdata(pctldev);
 	const struct lpi_pingroup *g = &pctrl->data->groups[group];
 	int ret;
-
-	ret = lpi_ensure_clks(pctrl);
-	if (ret)
-		return ret;
 	u32 val;
 	int i, pin = g->pin;
 
@@ -136,6 +118,10 @@ static int lpi_gpio_set_mux(struct pinctrl_dev *pctldev, unsigned int function,
 
 	if (WARN_ON(i == g->nfuncs))
 		return -EINVAL;
+
+	ret = pm_runtime_resume_and_get(pctrl->dev);
+	if (ret)
+		return ret;
 
 	mutex_lock(&pctrl->lock);
 	val = lpi_gpio_read(pctrl, pin, LPI_GPIO_CFG_REG);
@@ -164,6 +150,7 @@ static int lpi_gpio_set_mux(struct pinctrl_dev *pctldev, unsigned int function,
 	u32p_replace_bits(&val, i, LPI_GPIO_FUNCTION_MASK);
 	lpi_gpio_write(pctrl, pin, LPI_GPIO_CFG_REG, val);
 	mutex_unlock(&pctrl->lock);
+	pm_runtime_put_autosuspend(pctrl->dev);
 
 	return 0;
 }
@@ -181,14 +168,14 @@ static int lpi_config_get(struct pinctrl_dev *pctldev,
 	unsigned int param = pinconf_to_config_param(*config);
 	struct lpi_pinctrl *state = dev_get_drvdata(pctldev->dev);
 	unsigned int arg = 0;
-	int ret;
-
-	ret = lpi_ensure_clks(state);
-	if (ret)
-		return ret;
 	int is_out;
 	int pull;
+	int ret;
 	u32 ctl_reg;
+
+	ret = pm_runtime_resume_and_get(state->dev);
+	if (ret)
+		return ret;
 
 	ctl_reg = lpi_gpio_read(state, pin, LPI_GPIO_CFG_REG);
 	is_out = ctl_reg & LPI_GPIO_OE_MASK;
@@ -217,10 +204,12 @@ static int lpi_config_get(struct pinctrl_dev *pctldev,
 			arg = 1;
 		break;
 	default:
+		pm_runtime_put_autosuspend(state->dev);
 		return -EINVAL;
 	}
 
 	*config = pinconf_to_config_packed(param, arg);
+	pm_runtime_put_autosuspend(state->dev);
 	return 0;
 }
 
@@ -264,15 +253,14 @@ static int lpi_config_set(struct pinctrl_dev *pctldev, unsigned int group,
 {
 	struct lpi_pinctrl *pctrl = dev_get_drvdata(pctldev->dev);
 	unsigned int param, arg, pullup = LPI_GPIO_BIAS_DISABLE, strength = 2;
-	int eret;
-
-	eret = lpi_ensure_clks(pctrl);
-	if (eret)
-		return eret;
 	bool value, output_enabled = false;
 	const struct lpi_pingroup *g;
 	int i, ret;
 	u32 val;
+
+	ret = pm_runtime_resume_and_get(pctrl->dev);
+	if (ret)
+		return ret;
 
 	g = &pctrl->data->groups[group];
 	for (i = 0; i < nconfs; i++) {
@@ -305,10 +293,11 @@ static int lpi_config_set(struct pinctrl_dev *pctldev, unsigned int group,
 		case PIN_CONFIG_SLEW_RATE:
 			ret = lpi_config_set_slew_rate(pctrl, g, group, arg);
 			if (ret)
-				return ret;
+				goto out_pm_put;
 			break;
 		default:
-			return -EINVAL;
+			ret = -EINVAL;
+			goto out_pm_put;
 		}
 	}
 
@@ -331,8 +320,11 @@ static int lpi_config_set(struct pinctrl_dev *pctldev, unsigned int group,
 
 	lpi_gpio_write(pctrl, group, LPI_GPIO_CFG_REG, val);
 	mutex_unlock(&pctrl->lock);
+	ret = 0;
 
-	return 0;
+out_pm_put:
+	pm_runtime_put_autosuspend(pctrl->dev);
+	return ret;
 }
 
 static const struct pinconf_ops lpi_gpio_pinconf_ops = {
@@ -381,11 +373,17 @@ static int lpi_gpio_direction_output(struct gpio_chip *chip,
 static int lpi_gpio_get(struct gpio_chip *chip, unsigned int pin)
 {
 	struct lpi_pinctrl *state = gpiochip_get_data(chip);
+	int ret;
+	int value;
 
-	if (lpi_ensure_clks(state))
-		return 0;
-	return lpi_gpio_read(state, pin, LPI_GPIO_VALUE_REG) &
+	ret = pm_runtime_resume_and_get(state->dev);
+	if (ret)
+		return ret;
+	value = lpi_gpio_read(state, pin, LPI_GPIO_VALUE_REG) &
 		LPI_GPIO_VALUE_IN_MASK;
+	pm_runtime_put_autosuspend(state->dev);
+
+	return value;
 }
 
 static int lpi_gpio_set(struct gpio_chip *chip, unsigned int pin, int value)
@@ -442,13 +440,18 @@ static void lpi_gpio_dbg_show_one(struct seq_file *s,
 
 static void lpi_gpio_dbg_show(struct seq_file *s, struct gpio_chip *chip)
 {
+	struct lpi_pinctrl *state = gpiochip_get_data(chip);
 	unsigned int gpio = chip->base;
 	unsigned int i;
+
+	if (pm_runtime_resume_and_get(state->dev))
+		return;
 
 	for (i = 0; i < chip->ngpio; i++, gpio++) {
 		lpi_gpio_dbg_show_one(s, NULL, chip, i, gpio);
 		seq_puts(s, "\n");
 	}
+	pm_runtime_put_autosuspend(state->dev);
 }
 
 #else
@@ -511,9 +514,6 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 	pctrl->data = data;
 	pctrl->dev = &pdev->dev;
 
-	pctrl->clks[0].id = "core";
-	pctrl->clks[1].id = "audio";
-
 	pctrl->tlmm_base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(pctrl->tlmm_base))
 		return dev_err_probe(dev, PTR_ERR(pctrl->tlmm_base),
@@ -526,22 +526,36 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 					     "Slew resource not provided\n");
 	}
 
-	/* Fetch (no vote) before registration: defer only here when
-	 * the q6afecc provider is missing; vote stays lazy (below). */
-	pctrl->clks[0].id = "core";
-	pctrl->clks[1].id = "audio";
-	ret = devm_clk_bulk_get_optional(dev, MAX_LPI_NUM_CLKS, pctrl->clks);
-	if (ret == -EPROBE_DEFER)
-		return ret;
-	if (ret)
-		dev_warn(dev, "lpi vote clocks unavailable (%d), lazy vote only\n",
-			 ret);
+	/* Attach all the power domains when the LPASS is not handled by the ADSP */
+	if (!dev->pm_domain) {
+		struct dev_pm_domain_list *pd_list;
 
-	/* Register pinctrl/gpiochip BEFORE the APR clock vote (LOS
-	 * pinctrl-lpi.c shape): gating registration on the q6afe vote
-	 * left supplier 62b40000.pinctrl never-ready on device, parking
-	 * the whole audio cluster in deferred probe. Vote is best-effort
-	 * after registration; failure is tolerated. */
+		ret = devm_pm_domain_attach_list(dev, NULL, &pd_list);
+		if (ret < 0)
+			return dev_err_probe(dev, ret,
+					     "failed to attach power domains\n");
+	}
+
+	ret = devm_pm_clk_create(dev);
+	if (ret)
+		return ret;
+
+	ret = of_pm_clk_add_clks(dev);
+	if (ret < 0 && ret != -ENODEV)
+		return ret;
+
+	/*
+	 * Pin accesses vote the LPASS core through runtime PM and drop the
+	 * vote after a short idle period. Enable runtime PM before exposing
+	 * the pinctrl and GPIO providers so the first consumer access never
+	 * runs against a disabled PM domain.
+	 */
+	pm_runtime_set_autosuspend_delay(dev, 100);
+	pm_runtime_use_autosuspend(dev);
+	ret = devm_pm_runtime_enable(dev);
+	if (ret)
+		return ret;
+
 	pctrl->desc.pctlops = &lpi_gpio_pinctrl_ops;
 	pctrl->desc.pmxops = &lpi_gpio_pinmux_ops;
 	pctrl->desc.confops = &lpi_gpio_pinconf_ops;
@@ -575,10 +589,6 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 		goto err_pinctrl;
 	}
 
-	/* No eager clock vote here: the vote talks to the ADSP over APR and
-	 * must not be part of the probe critical path. Pin ops vote lazily
-	 * through lpi_ensure_clks() on first use.
-	 */
 	return 0;
 
 err_pinctrl:
@@ -588,14 +598,17 @@ err_pinctrl:
 }
 EXPORT_SYMBOL_GPL(lpi_pinctrl_probe);
 
+EXPORT_GPL_DEV_PM_OPS(lpi_pinctrl_pm_ops) = {
+	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+	RUNTIME_PM_OPS(pm_clk_suspend, pm_clk_resume, NULL)
+};
+
 void lpi_pinctrl_remove(struct platform_device *pdev)
 {
 	struct lpi_pinctrl *pctrl = platform_get_drvdata(pdev);
 	int i;
 
 	mutex_destroy(&pctrl->lock);
-	if (pctrl->clks_on)
-		clk_bulk_disable_unprepare(MAX_LPI_NUM_CLKS, pctrl->clks);
 
 	for (i = 0; i < pctrl->data->npins; i++)
 		pinctrl_generic_remove_group(pctrl->ctrl, i);

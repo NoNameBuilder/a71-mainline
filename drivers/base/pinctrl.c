@@ -12,7 +12,6 @@
 #include <linux/device.h>
 #include <linux/pinctrl/devinfo.h>
 #include <linux/pinctrl/consumer.h>
-#include <linux/of.h>
 #include <linux/slab.h>
 
 /**
@@ -24,11 +23,6 @@ int pinctrl_bind_pins(struct device *dev)
 	int ret;
 
 	if (dev->of_node_reused)
-		return 0;
-
-	/* Stateless DT device: identical outcome to the -ENODEV path
-	 * below, without allocation or pinctrl_list_mutex traffic. */
-	if (dev->of_node && !of_find_property(dev->of_node, "pinctrl-0", NULL))
 		return 0;
 
 	dev->pins = devm_kzalloc(dev, sizeof(*(dev->pins)), GFP_KERNEL);

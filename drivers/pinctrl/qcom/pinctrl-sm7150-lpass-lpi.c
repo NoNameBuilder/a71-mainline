@@ -145,6 +145,7 @@ static struct platform_driver lpi_pinctrl_driver = {
 	.driver = {
 		.name = "qcom-sm7150-lpass-lpi-pinctrl",
 		.of_match_table = lpi_pinctrl_of_match,
+		.pm = &lpi_pinctrl_pm_ops,
 		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 	.probe = lpi_pinctrl_probe,

@@ -2044,13 +2044,6 @@ int ath10k_core_fetch_firmware_api_n(struct ath10k *ar, const char *name,
 	/* jump over the padding */
 	magic_len = ALIGN(magic_len, 4);
 
-	if (len < magic_len) {
-		ath10k_err(ar, "firmware file '%s/%s' too small to contain magic: %zu\n",
-			   ar->hw_params.fw.dir, name, len);
-		ret = -EINVAL;
-		goto err;
-	}
-
 	len -= magic_len;
 	data += magic_len;
 
@@ -2064,7 +2057,7 @@ int ath10k_core_fetch_firmware_api_n(struct ath10k *ar, const char *name,
 		len -= sizeof(*hdr);
 		data += sizeof(*hdr);
 
-		if (len < ALIGN(ie_len, 4)) {
+		if (len < ie_len) {
 			ath10k_err(ar, "invalid length for FW IE %d (%zu < %zu)\n",
 				   ie_id, len, ie_len);
 			ret = -EINVAL;

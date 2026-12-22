@@ -112,10 +112,11 @@ config LEDS_S2MU106_FLASH
 	help
 	  This option enables support for the flash LED controller in the
 	  Samsung S2MU106: platform child of the S2MU106 MFD core (shared
-	  @0x3D parent i2c client), same GPIO-mode register model as the
-	  S2MU107 driver. The shared leds-s2mu107 object registers both
-	  the standalone i2c driver and this platform driver; DT enables
-	  exactly one fled node. Set this to the same value (y/m) as
+	  @0x3D parent i2c client), using the S2MU106 0x53..0x67 FLED
+	  register block selected by the qcom,s2mu106-fled compatible.
+	  The shared leds-s2mu107 object registers both the standalone
+	  i2c driver and this platform driver; DT enables exactly one
+	  fled node. Set this to the same value (y/m) as
 	  LEDS_S2MU107_FLASH: both symbols build the same object, and
 	  divergent y/m values would register the drivers twice.
 

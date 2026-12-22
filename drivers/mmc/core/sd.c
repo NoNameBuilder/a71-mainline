@@ -1044,7 +1044,7 @@ static int sd_write_ext_reg(struct mmc_card *card, u8 fno, u8 page, u16 offset,
 	struct scatterlist sg;
 	u8 *reg_buf;
 
-	reg_buf = kzalloc(512, GFP_KERNEL);
+	reg_buf = kzalloc(512, GFP_NOIO);
 	if (!reg_buf)
 		return -ENOMEM;
 
@@ -1338,7 +1338,7 @@ static int sd_flush_cache(struct mmc_host *host)
 	if (!sd_cache_enabled(host))
 		return 0;
 
-	reg_buf = kzalloc(512, GFP_KERNEL);
+	reg_buf = kzalloc(512, GFP_NOIO);
 	if (!reg_buf)
 		return -ENOMEM;
 
@@ -1479,16 +1479,6 @@ retry:
 			goto free_card;
 
 		mmc_decode_cid(card);
-	} else {
-		u32 csd[4];
-
-		err = mmc_send_csd(card, csd);
-		if (err)
-			goto free_card;
-		if (memcmp(csd, card->raw_csd, sizeof(csd)) != 0) {
-			err = -ENOENT;
-			goto free_card;
-		}
 	}
 
 	/*
@@ -1741,8 +1731,6 @@ static int _mmc_sd_suspend(struct mmc_host *host)
 	if (!err) {
 		mmc_power_off(host);
 		mmc_card_set_suspended(card);
-	} else {
-		mmc_card_set_revalidate(card);
 	}
 
 out:
@@ -1786,31 +1774,14 @@ static int mmc_sd_suspend(struct mmc_host *host)
 static int _mmc_sd_resume(struct mmc_host *host)
 {
 	int err = 0;
-	int i;
 
 	mmc_claim_host(host);
 
-	if (!mmc_card_suspended(host->card) &&
-	    !mmc_card_needs_revalidate(host->card))
+	if (!mmc_card_suspended(host->card))
 		goto out;
 
 	mmc_power_up(host, host->card->ocr);
-	/* Paranoid retry: transient CID timeouts must not strand card. */
-	for (i = 0; i < 3; i++) {
-		err = mmc_sd_init_card(host, host->card->ocr, host->card);
-		if (!err || err == -ENOENT)
-			break;
-		mmc_power_off(host);
-		mmc_power_up(host, host->card->ocr);
-	}
-	if (!err || err == -ENOENT)
-		mmc_card_clr_revalidate(host->card);
-	if (err) {
-		pr_debug("%s: found a different card, do detect change\n",
-			 mmc_hostname(host));
-		mmc_card_set_removed(host->card);
-		mmc_detect_change(host, msecs_to_jiffies(200));
-	}
+	err = mmc_sd_init_card(host, host->card->ocr, host->card);
 	mmc_card_clr_suspended(host->card);
 
 out:

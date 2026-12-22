@@ -15,7 +15,7 @@
  * Templates (in-tree, cited):
  *   probe skeleton: drivers/regulator/qcom_usb_vbus-regulator.c
  *     (single SPMI-PMIC child block, compatible qcom,pm8150b-vbus-reg;
- *     reg base read, dev_get_regmap(dev->parent), 
+ *     reg base read, dev_get_regmap(dev->parent),
  *     of_get_regulator_init_data, PROBE_PREFER_ASYNCHRONOUS)
  *     and drivers/regulator/qcom_spmi-regulator.c:2527 (same parent
  *     regmap + platform_driver shape for SPMI children).
