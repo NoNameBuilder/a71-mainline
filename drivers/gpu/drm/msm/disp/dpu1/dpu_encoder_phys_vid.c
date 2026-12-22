@@ -26,8 +26,6 @@
 		(e) && (e)->hw_intf ? \
 		(e)->hw_intf->idx - INTF_0 : -1, ##__VA_ARGS__)
 
-#define to_dpu_encoder_phys_vid(x) \
-	container_of(x, struct dpu_encoder_phys_vid, base)
 
 static bool dpu_encoder_phys_vid_is_master(
 		struct dpu_encoder_phys *phys_enc)

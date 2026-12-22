@@ -30,17 +30,137 @@
 				};
 			};
 		};
+
+		/*
+		 * IBAT/VBAT sensors are read-only here: their raw values are in
+		 * microamps/millivolts, while the thermal framework treats
+		 * temperatures as millidegrees Celsius. The per-level sensors
+		 * below carry trips in the framework's own units and drive the
+		 * cooling maps in the board DTS.
+		 */
+		pm6150-ibat-lvl0 {
+			polling-delay = <1000>;
+			thermal-sensors = <&pm6150_bcl 0>;
+
+			trips {
+				ibat_lvl0: ibat-lvl0 {
+					temperature = <5500>;
+					hysteresis = <200>;
+					type = "passive";
+				};
+			};
+		};
+		pm6150-ibat-lvl1 {
+			polling-delay = <1000>;
+			thermal-sensors = <&pm6150_bcl 1>;
+
+			trips {
+				ibat_lvl1: ibat-lvl1 {
+					temperature = <6000>;
+					hysteresis = <200>;
+					type = "passive";
+				};
+			};
+		};
+		pm6150-vbat-lvl0 {
+			polling-delay = <1000>;
+			thermal-sensors = <&pm6150_bcl 2>;
+
+			trips {
+				vbat_lvl0: vbat-lvl0 {
+					temperature = <3000>;
+					hysteresis = <200>;
+					type = "passive";
+				};
+			};
+		};
+		pm6150-vbat-lvl1 {
+			polling-delay = <1000>;
+			thermal-sensors = <&pm6150_bcl 3>;
+
+			trips {
+				vbat_lvl1: vbat-lvl1 {
+					temperature = <2800>;
+					hysteresis = <200>;
+					type = "passive";
+				};
+			};
+		};
+		pm6150-vbat-lvl2 {
+			polling-delay = <1000>;
+			thermal-sensors = <&pm6150_bcl 4>;
+
+			trips {
+				vbat_lvl2: vbat-lvl2 {
+					temperature = <2600>;
+					hysteresis = <200>;
+					type = "passive";
+				};
+			};
+		};
+
+		pm6150-bcl-lvl0 {
+			polling-delay = <1000>;
+			thermal-sensors = <&pm6150_bcl 5>;
+
+			trips {
+				bcl_lvl0: bcl-lvl0 {
+					temperature = <1>;
+					hysteresis = <1>;
+					type = "passive";
+				};
+			};
+		};
+
+		pm6150-bcl-lvl1 {
+			polling-delay = <1000>;
+			thermal-sensors = <&pm6150_bcl 6>;
+
+			trips {
+				bcl_lvl1: bcl-lvl1 {
+					temperature = <1>;
+					hysteresis = <1>;
+					type = "passive";
+				};
+			};
+		};
+
+		pm6150-bcl-lvl2 {
+			polling-delay = <1000>;
+			thermal-sensors = <&pm6150_bcl 7>;
+
+			trips {
+				bcl_lvl2: bcl-lvl2 {
+					temperature = <1>;
+					hysteresis = <1>;
+					type = "passive";
+				};
+			};
+		};
+
+		soc {
+			polling-delay = <1000>;
+			thermal-sensors = <&pm6150_bcl_soc>;
+
+			trips {
+				pm6150_bcl_soc_trip: soc-trip {
+					temperature = <10>;
+					hysteresis = <0>;
+					type = "passive";
+				};
+			};
+		};
 	};
 };
 
 &spmi_bus {
-	pm6150_lsid0: pmic@0 {
+	pm6150_lsid0: qcom,pm6150@0 {
 		compatible = "qcom,pm6150", "qcom,spmi-pmic";
 		reg = <0x0 SPMI_USID>;
 		#address-cells = <1>;
 		#size-cells = <0>;
 
-		pm6150_pon: pon@800 {
+		pm6150_pon: qcom,power-on@800 {
 			compatible = "qcom,pm8998-pon";
 			reg = <0x800>;
 			mode-bootloader = <0x2>;
@@ -118,7 +238,24 @@
 			#thermal-sensor-cells = <0>;
 		};
 
-		pm6150_adc: adc@3100 {
+		pm6150_bcl: bcl@1d00 {
+			compatible = "qcom,bcl-v5";
+			reg = <0x1d00>;
+			interrupts = <0x0 0x1d 0x0 IRQ_TYPE_NONE>,
+				     <0x0 0x1d 0x1 IRQ_TYPE_NONE>,
+				     <0x0 0x1d 0x2 IRQ_TYPE_NONE>;
+			interrupt-names = "bcl-lvl0",
+					  "bcl-lvl1",
+					  "bcl-lvl2";
+			#thermal-sensor-cells = <1>;
+		};
+
+		pm6150_bcl_soc: bcl-soc {
+			compatible = "qcom,msm-bcl-soc";
+			#thermal-sensor-cells = <0>;
+		};
+
+		pm6150_vadc: pm6150_adc: adc@3100 {
 			compatible = "qcom,spmi-adc5";
 			reg = <0x3100>;
 			interrupts = <0x0 0x31 0x0 IRQ_TYPE_EDGE_RISING>;

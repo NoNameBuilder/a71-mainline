@@ -741,7 +741,15 @@ void dpu_crtc_frame_event_cb(struct drm_crtc *crtc, u32 event)
 	fevent->event = event;
 	fevent->crtc = crtc;
 	fevent->ts = ktime_get();
-	kthread_queue_work(priv->kms->event_thread[crtc_id].worker, &fevent->work);
+	if (!kthread_queue_work(priv->kms->event_thread[crtc_id].worker,
+				&fevent->work)) {
+		/* Worker gone: return the slot instead of leaking it. */
+		pr_err_ratelimited("crtc%d event %u queue failed\n",
+				   crtc->base.id, event);
+		spin_lock_irqsave(&dpu_crtc->spin_lock, flags);
+		list_add_tail(&fevent->list, &dpu_crtc->frame_event_list);
+		spin_unlock_irqrestore(&dpu_crtc->spin_lock, flags);
+	}
 }
 
 /**
@@ -1221,10 +1229,14 @@ static void dpu_crtc_enable(struct drm_crtc *crtc,
 	struct drm_encoder *encoder;
 	bool request_bandwidth = false;
 	struct drm_crtc_state *old_crtc_state;
+	int pm_ret;
 
 	old_crtc_state = drm_atomic_get_old_crtc_state(state, crtc);
 
-	pm_runtime_get_sync(crtc->dev->dev);
+	pm_ret = pm_runtime_get_sync(crtc->dev->dev);
+	if (pm_ret < 0)
+		dev_warn(crtc->dev->dev, "dpu_crtc_enable: pm_runtime_get_sync failed (%d), skipping early autorefresh stop\n",
+			 pm_ret);
 
 	DRM_DEBUG_KMS("crtc%d\n", crtc->base.id);
 
@@ -1246,6 +1258,18 @@ static void dpu_crtc_enable(struct drm_crtc *crtc,
 	if (!old_crtc_state->self_refresh_active) {
 		drm_for_each_encoder_mask(encoder, crtc->dev, crtc->state->encoder_mask)
 			dpu_encoder_assign_crtc(encoder, crtc);
+
+		/* Stop LK PP/INTF autorefresh before bridge pre_enable
+		 * panel prepare reads the panel over DSI (PP contention
+		 * corrupts reads). Late stops in phys enable stay. */
+		/* pm_runtime_get_sync returns 1 when the device was already
+		 * active; only a negative value means it did not resume.
+		 */
+		if (pm_ret >= 0) {
+			drm_for_each_encoder_mask(encoder, crtc->dev,
+						  crtc->state->encoder_mask)
+				dpu_encoder_stop_bootloader_autorefresh(encoder);
+		}
 	}
 
 	/* Enable/restore vblank irq handling */

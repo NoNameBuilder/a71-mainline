@@ -7,6 +7,7 @@
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/iopoll.h>
+#include <linux/pm_runtime.h>
 
 #include "dsi_phy.h"
 #include "dsi.xml.h"
@@ -202,6 +203,9 @@ static void dsi_pll_ssc_commit(struct dsi_pll_10nm *pll, struct dsi_pll_config *
 		       base + REG_DSI_10nm_PHY_PLL_SSC_DIV_ADJPER_HIGH_1);
 		writel(SSC_EN | (config->ssc_center ? SSC_CENTER : 0),
 		       base + REG_DSI_10nm_PHY_PLL_SSC_CONTROL);
+	} else {
+		/* SSC disabled: clear any LK-left SSC_EN (stale stepsize). */
+		writel(0, base + REG_DSI_10nm_PHY_PLL_SSC_CONTROL);
 	}
 }
 
@@ -227,6 +231,52 @@ static void dsi_pll_config_hzindep_reg(struct dsi_pll_10nm *pll)
 	writel(0x80, base + REG_DSI_10nm_PHY_PLL_PLL_LOCK_OVERRIDE);
 	writel(0x29, base + REG_DSI_10nm_PHY_PLL_PFILT);
 	writel(0x3f, base + REG_DSI_10nm_PHY_PLL_IFILT);
+}
+
+/* DS dsi_pll_init_val(): band-sel/gain/fastlock defaults; init before
+ * commit (commit overwrites CORE_INPUT_OVERRIDE 0x10 -> 0x12 as in DS).
+ */
+static void dsi_pll_init_val(struct dsi_pll_10nm *pll)
+{
+	void __iomem *base = pll->phy->pll_base;
+
+	writel(0x10, base + REG_DSI_10nm_PHY_PLL_CORE_INPUT_OVERRIDE);
+	writel(0x3f, base + REG_DSI_10nm_PHY_PLL_INT_LOOP_SETTINGS);
+	writel(0x0, base + REG_DSI_10nm_PHY_PLL_INT_LOOP_SETTINGS_TWO);
+	writel(0x0, base + REG_DSI_10nm_PHY_PLL_ANALOG_CONTROLS_FOUR);
+	writel(0x80, base + REG_DSI_10nm_PHY_PLL_INT_LOOP_CONTROLS);
+	writel(0x0, base + REG_DSI_10nm_PHY_PLL_FREQ_UPDATE_CONTROL_OVERRIDES);
+	writel(0x0, base + REG_DSI_10nm_PHY_PLL_BAND_SEL_CAL_TIMER_LOW);
+	writel(0x02, base + REG_DSI_10nm_PHY_PLL_BAND_SEL_CAL_TIMER_HIGH);
+	writel(0x82, base + REG_DSI_10nm_PHY_PLL_BAND_SEL_CAL_SETTINGS);
+	writel(0x00, base + REG_DSI_10nm_PHY_PLL_BAND_SEL_MIN);
+	writel(0xff, base + REG_DSI_10nm_PHY_PLL_BAND_SEL_MAX);
+	writel(0x00, base + REG_DSI_10nm_PHY_PLL_BAND_SEL_PFILT);
+	writel(0x00, base + REG_DSI_10nm_PHY_PLL_BAND_SEL_IFILT);
+	writel(0x25, base + REG_DSI_10nm_PHY_PLL_BAND_SEL_CAL_SETTINGS_TWO);
+	writel(0x4f, base + REG_DSI_10nm_PHY_PLL_BAND_SEL_CAL_SETTINGS_FOUR);
+	writel(0x0a, base + REG_DSI_10nm_PHY_PLL_BAND_SEL_ICODE_HIGH);
+	writel(0x0, base + REG_DSI_10nm_PHY_PLL_BAND_SEL_ICODE_LOW);
+	writel(0x42, base + REG_DSI_10nm_PHY_PLL_GAIN);
+	writel(0x00, base + REG_DSI_10nm_PHY_PLL_ICODE_LOW);
+	writel(0x00, base + REG_DSI_10nm_PHY_PLL_ICODE_HIGH);
+	writel(0x30, base + REG_DSI_10nm_PHY_PLL_LOCKDET);
+	writel(0x04, base + REG_DSI_10nm_PHY_PLL_FASTLOCK_CONTROL);
+	writel(0x00, base + REG_DSI_10nm_PHY_PLL_PASS_OUT_OVERRIDE_ONE);
+	writel(0x00, base + REG_DSI_10nm_PHY_PLL_PASS_OUT_OVERRIDE_TWO);
+	writel(0x01, base + REG_DSI_10nm_PHY_PLL_RATE_CHANGE);
+	writel(0x08, base + REG_DSI_10nm_PHY_PLL_PLL_DIGITAL_TIMERS);
+	writel(0x00, base + REG_DSI_10nm_PHY_PLL_DEC_FRAC_MUXES);
+	writel(0x03, base + REG_DSI_10nm_PHY_PLL_MASH_CONTROL);
+	writel(0x0, base + REG_DSI_10nm_PHY_PLL_SSC_MUX_CONTROL);
+	writel(0x0, base + REG_DSI_10nm_PHY_PLL_SSC_CONTROL);
+	writel(0x03, base + REG_DSI_10nm_PHY_PLL_FASTLOCK_EN_BAND);
+	writel(0x0, base + REG_DSI_10nm_PHY_PLL_FREQ_TUNE_ACCUM_INIT_MUX);
+	writel(0x19, base + REG_DSI_10nm_PHY_PLL_PLL_LOCK_MIN_DELAY);
+	writel(0x0, base + REG_DSI_10nm_PHY_PLL_SPARE_AND_JPC_OVERRIDES);
+	writel(0x40, base + REG_DSI_10nm_PHY_PLL_BIAS_CONTROL_1);
+	writel(0x20, base + REG_DSI_10nm_PHY_PLL_BIAS_CONTROL_2);
+	writel(0x0, base + REG_DSI_10nm_PHY_PLL_ALOG_OBSV_BUS_CTRL_1);
 }
 
 static void dsi_pll_commit(struct dsi_pll_10nm *pll, struct dsi_pll_config *config)
@@ -264,6 +314,8 @@ static int dsi_pll_10nm_vco_set_rate(struct clk_hw *hw, unsigned long rate,
 	dsi_pll_calc_dec_frac(pll_10nm, &config);
 
 	dsi_pll_calc_ssc(pll_10nm, &config);
+
+	dsi_pll_init_val(pll_10nm);
 
 	dsi_pll_commit(pll_10nm, &config);
 
@@ -700,6 +752,10 @@ static int dsi_pll_10nm_init(struct msm_dsi_phy *phy)
 	phy->vco_hw = &pll_10nm->clk_hw;
 
 	/* TODO: Remove this when we have proper display handover support */
+	ret = pm_runtime_resume_and_get(&pdev->dev);
+	if (ret)
+		return ret;
+
 	msm_dsi_phy_pll_save_state(phy);
 
 	/*
@@ -708,6 +764,8 @@ static int dsi_pll_10nm_init(struct msm_dsi_phy *phy)
 	 */
 	if (!dsi_pll_10nm_vco_recalc_rate(&pll_10nm->clk_hw, VCO_REF_CLK_RATE))
 		pll_10nm->vco_current_rate = pll_10nm->phy->cfg->min_pll_rate;
+
+	pm_runtime_put_sync(&pdev->dev);
 
 	return 0;
 }
@@ -805,6 +863,20 @@ static int dsi_10nm_phy_enable(struct msm_dsi_phy *phy,
 		DRM_DEV_ERROR(&phy->pdev->dev,
 			"%s: D-PHY timing calculation failed\n", __func__);
 		return -EINVAL;
+	}
+
+	/* Samsung S6E3FA9 stock training at 1.1765 Gbps uses
+	 * clk_trail=10, clk_pre=59 (v3 formula gives 12/63). */
+	if ((clk_req->bitclk_rate > 1176400000 &&
+	     clk_req->bitclk_rate < 1176600000) ||
+	    (clk_req->bitclk_rate > 1199900000 &&
+	     clk_req->bitclk_rate < 1200100000)) {
+		timing->clk_trail = 10;
+		timing->clk_zero = 39;
+		timing->hs_zero = 37;
+		timing->shared_timings.clk_pre = 59;
+		timing->shared_timings.clk_pre_inc_by_2 = 0;
+		timing->ta_go = 2;
 	}
 
 	if (dsi_phy_hw_v3_0_is_pll_on(phy))

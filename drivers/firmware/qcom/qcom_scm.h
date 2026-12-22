@@ -157,6 +157,9 @@ int qcom_scm_shm_bridge_enable(struct device *scm_dev);
 #define QCOM_SCM_SVC_GPU			0x28
 #define QCOM_SCM_SVC_GPU_INIT_REGS		0x01
 
+#define QCOM_SCM_SVC_TSENS			0x1e
+#define QCOM_SCM_TSENS_INIT			0x05
+
 /* ARM_SMCCC_OWNER_TRUSTED_OS calls */
 
 #define QCOM_SCM_SVC_SMCINVOKE			0x06

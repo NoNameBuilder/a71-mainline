@@ -36,6 +36,9 @@ struct nxp_nci_i2c_phy {
 
 	struct gpio_desc *gpiod_en;
 	struct gpio_desc *gpiod_fw;
+	struct gpio_desc *gpiod_pvdd;
+	struct gpio_desc *gpiod_clkreq;
+	int clkreq_irq;
 
 	int hard_fault; /*
 			 * < 0 if hardware error occurred (e.g. i2c err)
@@ -87,6 +90,15 @@ static int nxp_nci_i2c_write(void *phy_id, struct sk_buff *skb)
 	}
 
 	return r;
+}
+
+/*
+ * CLKREQ is a wake-only signal; the normal interrupt line still carries
+ * NCI traffic. The handler only acknowledges the wakeup interrupt.
+ */
+static irqreturn_t nxp_nci_i2c_clkreq_thread_fn(int irq, void *phy_id)
+{
+	return IRQ_HANDLED;
 }
 
 static const struct nxp_nci_phy_ops i2c_phy_ops = {
@@ -300,6 +312,45 @@ static int nxp_nci_i2c_probe(struct i2c_client *client)
 		return PTR_ERR(phy->gpiod_fw);
 	}
 
+	/* NFCC PVDD rail, asserted high for the device lifetime. */
+	phy->gpiod_pvdd = devm_gpiod_get_optional(dev, "pvdd", GPIOD_OUT_HIGH);
+	if (IS_ERR(phy->gpiod_pvdd)) {
+		nfc_err(dev, "Failed to get PVDD gpio\n");
+		return PTR_ERR(phy->gpiod_pvdd);
+	}
+
+	/* Optional CLKREQ wake line; absent on most boards. */
+	phy->gpiod_clkreq = devm_gpiod_get_optional(dev, "clkreq", GPIOD_IN);
+	if (IS_ERR(phy->gpiod_clkreq)) {
+		nfc_err(dev, "Failed to get CLKREQ gpio\n");
+		return PTR_ERR(phy->gpiod_clkreq);
+	}
+
+	/* Verify that an NFCC is present at the probed address. */
+	{
+		u8 probe_cmd[4] = { 0x20, 0x00, 0x01, 0x01 };
+		int tries, pret = -ENODEV;
+
+		gpiod_set_value_cansleep(phy->gpiod_en, 1);
+		usleep_range(4900, 5000);
+		gpiod_set_value_cansleep(phy->gpiod_en, 0);
+		usleep_range(4900, 5000);
+		gpiod_set_value_cansleep(phy->gpiod_en, 1);
+		usleep_range(4900, 5000);
+		for (tries = 0; tries < 3; tries++) {
+			pret = i2c_master_send(client, probe_cmd,
+					       sizeof(probe_cmd));
+			if (pret > 0)
+				break;
+		}
+		gpiod_set_value_cansleep(phy->gpiod_en, 0);
+		if (pret <= 0) {
+			nfc_err(dev, "NFCC not present at 0x%02x\n",
+				client->addr);
+			return -ENODEV;
+		}
+	}
+
 	r = nxp_nci_probe(phy, &client->dev, &i2c_phy_ops,
 			  NXP_NCI_I2C_MAX_PAYLOAD, &phy->ndev);
 	if (r < 0)
@@ -329,9 +380,29 @@ static int nxp_nci_i2c_probe(struct i2c_client *client)
 	if (r < 0) {
 		nfc_err(&client->dev, "Unable to register IRQ handler\n");
 		nxp_nci_remove(phy->ndev);
+		return r;
 	}
 
-	return r;
+	if (phy->gpiod_clkreq) {
+		phy->clkreq_irq = gpiod_to_irq(phy->gpiod_clkreq);
+		if (phy->clkreq_irq < 0) {
+			dev_warn(dev, "CLKREQ gpio has no IRQ, wake disabled\n");
+			phy->clkreq_irq = 0;
+		} else {
+			r = request_threaded_irq(phy->clkreq_irq, NULL,
+						 nxp_nci_i2c_clkreq_thread_fn,
+						 IRQF_TRIGGER_RISING | IRQF_ONESHOT,
+						 "nxp-nci_clkreq", phy);
+			if (r < 0) {
+				dev_warn(dev, "Unable to register CLKREQ IRQ, wake disabled\n");
+				phy->clkreq_irq = 0;
+			} else if (enable_irq_wake(phy->clkreq_irq)) {
+				dev_warn(dev, "CLKREQ IRQ cannot wake, wake disabled\n");
+			}
+		}
+	}
+
+	return 0;
 }
 
 static void nxp_nci_i2c_remove(struct i2c_client *client)
@@ -340,6 +411,10 @@ static void nxp_nci_i2c_remove(struct i2c_client *client)
 
 	nxp_nci_remove(phy->ndev);
 	free_irq(client->irq, phy);
+	if (phy->clkreq_irq > 0) {
+		disable_irq_wake(phy->clkreq_irq);
+		free_irq(phy->clkreq_irq, phy);
+	}
 }
 
 static const struct i2c_device_id nxp_nci_i2c_id_table[] = {

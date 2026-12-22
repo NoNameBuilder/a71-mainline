@@ -135,6 +135,7 @@ static int a6xx_hfi_wait_for_ack(struct a6xx_gmu *gmu, u32 id, u32 seqnum,
 {
 	struct a6xx_hfi_queue *queue = &gmu->queues[HFI_RESPONSE_QUEUE];
 	int ret;
+	unsigned int retries = 0;
 
 	ret = a6xx_hfi_wait_for_msg_interrupt(gmu, id, seqnum);
 	if (ret)
@@ -167,6 +168,8 @@ static int a6xx_hfi_wait_for_ack(struct a6xx_gmu *gmu, u32 id, u32 seqnum,
 
 			DRM_DEV_ERROR(gmu->dev, "GMU firmware error %d\n",
 				error->code);
+			if (++retries > 16)
+				return -ETIMEDOUT;
 			continue;
 		}
 
@@ -174,6 +177,8 @@ static int a6xx_hfi_wait_for_ack(struct a6xx_gmu *gmu, u32 id, u32 seqnum,
 			DRM_DEV_ERROR(gmu->dev,
 				"Unexpected message id %d on the response queue\n",
 				HFI_HEADER_SEQNUM(resp.ret_header));
+			if (++retries > 16)
+				return -ETIMEDOUT;
 			continue;
 		}
 

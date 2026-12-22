@@ -1100,6 +1100,17 @@ config REGULATOR_QCOM_PM8008
 	  Select this option to enable support for the voltage regulators in
 	  Qualcomm PM8008 PMICs.
 
+config REGULATOR_QCOM_PM6150_VIB
+	tristate "Qualcomm PM6150 vibrator LDO regulator"
+	depends on SPMI || COMPILE_TEST
+	help
+	  Regulator for the PM6150 SID1 vibrator LDO block @0x5300
+	  (raw-mV VSET at 0x40/0x41, enable BIT(7) at 0x46).
+
+	  Say M here if you want to include support for the regulator
+	  as a module. The module will be named
+	  "qcom-pm6150-vib-regulator".
+
 config REGULATOR_QCOM_REFGEN
 	tristate "Qualcomm REFGEN regulator driver"
 	depends on ARCH_QCOM || COMPILE_TEST
@@ -1417,6 +1428,14 @@ config REGULATOR_S2MPS11
 	 output regulator via I2C bus. The chip is comprised of high efficient
 	 Buck converters including Dual-Phase Buck converter, Buck-Boost
 	 converter, various LDOs.
+
+config REGULATOR_S2MPB03
+	tristate "Samsung S2MPB03 voltage regulator"
+	depends on I2C
+	select REGMAP_I2C
+	help
+	  This driver controls Samsung S2MPB03 voltage output regulator
+	  via I2C bus. S2MPB03 has 7 LDO outputs.
 
 config REGULATOR_S5M8767
 	tristate "Samsung S5M8767A voltage regulator"

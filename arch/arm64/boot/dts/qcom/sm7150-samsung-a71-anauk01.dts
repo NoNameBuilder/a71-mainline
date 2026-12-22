@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Samsung Galaxy A71 (SM-A715F), board revision r01.
+ *
+ * Identical to sm7150-samsung-a71.dts except the panel: rev r01
+ * carries the ANA6705 AMS667UK01 panel (same glass code as the
+ * S6E3FA9 AMS667UK01 of r02/r03, but a different DDI; stock ABL
+ * selects the matching overlay by board-id). The panel driver
+ * branches the init sequence on this compatible.
+ */
+
+#include "sm7150-samsung-a71.dts"
+
+/* UK01-style disables copied from sm7150-samsung-a71-uk01.dts:
+ * no S2MU106 fuel gauge/charger on i2c-gpio in this DTS model.
+ */
+&fuelgauge_i2c {
+	status = "disabled";
+};
+
+&charger_i2c {
+	status = "disabled";
+};
+
+&dsi0 {
+	panel@0 {
+		compatible = "samsung,ana6705-ams667uk01";
+	};
+};
+
+/*
+ * sde_te_active/suspend ABL fixup stubs live in sm7150-samsung-a71.dts.
+ */

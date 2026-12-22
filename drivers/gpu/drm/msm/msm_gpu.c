@@ -882,12 +882,13 @@ void msm_gpu_submit(struct msm_gpu *gpu, struct msm_gem_submit *submit)
 {
 	struct msm_ringbuffer *ring = submit->ring;
 	unsigned long flags;
+	int ret;
 
 	WARN_ON(!mutex_is_locked(&gpu->lock));
 
-	pm_runtime_get_sync(&gpu->pdev->dev);
-
-	msm_gpu_hw_init(gpu);
+	ret = pm_runtime_get_sync(&gpu->pdev->dev);
+	if (ret >= 0)
+		ret = msm_gpu_hw_init(gpu);
 
 	submit->seqno = submit->hw_fence->seqno;
 
@@ -912,7 +913,14 @@ void msm_gpu_submit(struct msm_gpu *gpu, struct msm_gem_submit *submit)
 	gpu->active_submits++;
 	mutex_unlock(&gpu->active_lock);
 
-	gpu->funcs->submit(gpu, submit);
+	if (ret) {
+		DRM_DEV_ERROR(&gpu->pdev->dev, "GPU hw init failed: %d\n", ret);
+		dma_fence_set_error(submit->hw_fence, ret);
+		msm_update_fence(ring->fctx, submit->hw_fence->seqno);
+		dma_fence_signal(submit->hw_fence);
+	} else {
+		gpu->funcs->submit(gpu, submit);
+	}
 	submit->ring->cur_ctx_seqno = submit->queue->ctx->seqno;
 
 	pm_runtime_put(&gpu->pdev->dev);
@@ -1052,12 +1060,12 @@ int msm_gpu_init(struct drm_device *drm, struct platform_device *pdev,
 		gpu->ebi1_clk = NULL;
 
 	/* Acquire regulators: */
-	gpu->gpu_reg = devm_regulator_get(&pdev->dev, "vdd");
+	gpu->gpu_reg = devm_regulator_get_optional(&pdev->dev, "vdd");
 	DBG("gpu_reg: %p", gpu->gpu_reg);
 	if (IS_ERR(gpu->gpu_reg))
 		gpu->gpu_reg = NULL;
 
-	gpu->gpu_cx = devm_regulator_get(&pdev->dev, "vddcx");
+	gpu->gpu_cx = devm_regulator_get_optional(&pdev->dev, "vddcx");
 	DBG("gpu_cx: %p", gpu->gpu_cx);
 	if (IS_ERR(gpu->gpu_cx))
 		gpu->gpu_cx = NULL;

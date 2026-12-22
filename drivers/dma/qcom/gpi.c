@@ -515,7 +515,6 @@ struct gpii {
 	struct completion cmd_completion;
 	enum gpi_cmd gpi_cmd;
 	u32 cntxt_type_irq_msk;
-	bool ieob_set;
 };
 
 #define MAX_TRE 3
@@ -681,9 +680,6 @@ static int gpi_send_cmd(struct gpii *gpii, struct gchan *gchan,
 	if (IS_CHAN_CMD(gpi_cmd))
 		chid = gchan->chid;
 
-	dev_dbg(gpii->gpi_dev->dev,
-		"sending cmd: %s:%u\n", TO_GPI_CMD_STR(gpi_cmd), chid);
-
 	/* send opcode and wait for completion */
 	reinit_completion(&gpii->cmd_completion);
 	gpii->gpi_cmd = gpi_cmd;
@@ -826,6 +822,7 @@ static irqreturn_t gpi_handle_irq(int irq, void *data)
 	u32 gpii_id = gpii->gpii_id;
 	u32 type, offset;
 	unsigned long flags;
+	unsigned int loops = 0;
 
 	read_lock_irqsave(&gpii->pm_lock, flags);
 
@@ -902,7 +899,11 @@ static irqreturn_t gpi_handle_irq(int irq, void *data)
 
 		offset = GPII_n_CNTXT_TYPE_IRQ_OFFS(gpii->gpii_id);
 		type = gpi_read_reg(gpii, gpii->regs + offset);
-	} while (type);
+		/* ponytail: bound loop. Stuck type bit wedged CPU in
+		 * hardirq (RCU stall/hard lockup, boot hang at deferred
+		 * probe). Ceiling 10 passes, then bail; transfers time
+		 * out cleanly instead. */
+	} while (type && ++loops < 10);
 
 exit_irq:
 	read_unlock_irqrestore(&gpii->pm_lock, flags);
@@ -968,13 +969,6 @@ static void gpi_process_imed_data_event(struct gchan *gchan,
 	smp_wmb();
 
 	chid = imed_event->chid;
-	if (imed_event->code == MSM_GPI_TCE_EOT && gpii->ieob_set) {
-		if (chid == GPI_RX_CHAN)
-			goto gpi_free_desc;
-		else
-			return;
-	}
-
 	if (imed_event->code == MSM_GPI_TCE_UNEXP_ERR)
 		result.result = DMA_TRANS_ABORTED;
 	else
@@ -984,7 +978,7 @@ static void gpi_process_imed_data_event(struct gchan *gchan,
 	dma_cookie_complete(&vd->tx);
 	dmaengine_desc_get_callback_invoke(&vd->tx, &result);
 
-gpi_free_desc:
+
 	spin_lock_irqsave(&gchan->vc.lock, flags);
 	list_del(&vd->node);
 	spin_unlock_irqrestore(&gchan->vc.lock, flags);
@@ -1043,13 +1037,6 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 	smp_wmb();
 
 	chid = compl_event->chid;
-	if (compl_event->code == MSM_GPI_TCE_EOT && gpii->ieob_set) {
-		if (chid == GPI_RX_CHAN)
-			goto gpi_free_desc;
-		else
-			return;
-	}
-
 	if (compl_event->code == MSM_GPI_TCE_UNEXP_ERR) {
 		dev_err(gpii->gpi_dev->dev, "Error in Transaction\n");
 		result.result = DMA_TRANS_ABORTED;
@@ -1063,7 +1050,7 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 	dma_cookie_complete(&vd->tx);
 	dmaengine_desc_get_callback_invoke(&vd->tx, &result);
 
-gpi_free_desc:
+
 	spin_lock_irqsave(&gchan->vc.lock, flags);
 	list_del(&vd->node);
 	spin_unlock_irqrestore(&gchan->vc.lock, flags);
@@ -1080,12 +1067,24 @@ static void gpi_process_events(struct gpii *gpii)
 	union gpi_event *gpi_event;
 	struct gchan *gchan;
 	u32 chid, type;
+	unsigned int count = 0, max_count;
 
 	cntxt_rp = gpi_read_reg(gpii, gpii->ev_ring_rp_lsb_reg);
 	rp = to_virtual(ev_ring, cntxt_rp);
 
+	/* ponytail: bound by ring size. Garbage RP register (wrong
+	 * EE window) spun this tasklet forever holding pm_lock read,
+	 * wedging deferred probe. One ring pass max, then bail. */
+	max_count = ev_ring->len / ev_ring->el_size;
+
 	do {
 		while (rp != ev_ring->rp) {
+			if (++count > max_count) {
+				dev_err_ratelimited(gpii->gpi_dev->dev,
+					"ev ring rp out of sync, bail cntxt_rp=0x%llx\n",
+					(unsigned long long)cntxt_rp);
+				return;
+			}
 			gpi_event = ev_ring->rp;
 			chid = gpi_event->xfer_compl_event.chid;
 			type = gpi_event->xfer_compl_event.type;
@@ -1158,12 +1157,19 @@ static void gpi_mark_stale_events(struct gchan *gchan)
 	struct gpi_ring *ev_ring = &gpii->ev_ring;
 	u32 cntxt_rp, local_rp;
 	void *ev_rp;
+	unsigned int count = 0, max_count;
 
 	cntxt_rp = gpi_read_reg(gpii, gpii->ev_ring_rp_lsb_reg);
+
+	/* ponytail: bound by ring size, same garbage-RP hang as
+	 * gpi_process_events. */
+	max_count = ev_ring->len / ev_ring->el_size;
 
 	ev_rp = ev_ring->rp;
 	local_rp = (u32)to_physical(ev_ring, ev_rp);
 	while (local_rp != cntxt_rp) {
+		if (++count > max_count)
+			break;
 		union gpi_event *gpi_event = ev_rp;
 		u32 chid = gpi_event->xfer_compl_event.chid;
 
@@ -1610,7 +1616,7 @@ gpi_peripheral_config(struct dma_chan *chan, struct dma_slave_config *config)
 	if (!config->peripheral_config)
 		return -EINVAL;
 
-	new_config = krealloc(gchan->config, config->peripheral_size, GFP_NOWAIT);
+	new_config = krealloc(gchan->config, config->peripheral_size, GFP_KERNEL);
 	if (!new_config)
 		return -ENOMEM;
 
@@ -1667,8 +1673,12 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 
 		tre->dword[3] = u32_encode_bits(TRE_TYPE_GO, TRE_FLAGS_TYPE);
 
-		if (i2c->multi_msg)
+		if (i2c->multi_msg) {
 			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_LINK);
+			/* IEOB: TX GO must complete its descriptor (LOS
+			 * write-then-read parity; else TX desc leaks). */
+			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_IEOB);
+		}
 		else
 			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_CHAIN);
 	}
@@ -1732,7 +1742,8 @@ static int gpi_create_spi_tre(struct gchan *chan, struct gpi_desc *desc,
 		tre = &desc->tre[tre_idx];
 		tre_idx++;
 
-		tre->dword[0] = u32_encode_bits(spi->fragmentation, TRE_SPI_GO_FRAG);
+		tre->dword[0] = u32_encode_bits(spi->fragmentation >> 2,
+						TRE_SPI_GO_FRAG);
 		tre->dword[0] |= u32_encode_bits(spi->cs, TRE_SPI_GO_CS);
 		tre->dword[0] |= u32_encode_bits(spi->cmd, TRE_SPI_GO_CMD);
 
@@ -1804,7 +1815,6 @@ gpi_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 	u8 set_config;
 	int i;
 
-	gpii->ieob_set = false;
 	if (!is_slave_direction(direction)) {
 		dev_err(gpii->gpi_dev->dev, "invalid dma direction: %d\n", direction);
 		return NULL;
@@ -1812,6 +1822,11 @@ gpi_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 
 	if (sg_len > 1) {
 		dev_err(dev, "Multi sg sent, we support only one atm: %d\n", sg_len);
+		return NULL;
+	}
+
+	if (!gchan->config) {
+		dev_err(dev, "prep before slave_config: no config\n");
 		return NULL;
 	}
 
@@ -2004,6 +2019,7 @@ static void gpi_free_chan_resources(struct dma_chan *chan)
 	gpi_free_ring(&gchan->ch_ring, gpii);
 	vchan_free_chan_resources(&gchan->vc);
 	kfree(gchan->config);
+	gchan->config = NULL;
 
 	write_lock_irq(&gpii->pm_lock);
 	gchan->pm_state = DISABLE_STATE;

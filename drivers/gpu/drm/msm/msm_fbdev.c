@@ -142,6 +142,13 @@ int msm_fbdev_driver_fbdev_probe(struct drm_fb_helper *helper,
 		ret = PTR_ERR(fbi->screen_buffer);
 		goto fail;
 	}
+	/* screen_buffer is a system-memory GEM vaddr used by the sysmem
+	 * deferred ops above, so declare FBINFO_VIRTFB like other DRM
+	 * fbdevs based on a vaddr (shmem/dma/ttm/omap) do. Without it the
+	 * sys_* draw ops warn "not in virtual address space" on every
+	 * fbcon draw type even though this buffer is CPU-addressable.
+	 */
+	fbi->flags |= FBINFO_VIRTFB;
 	fbi->screen_size = bo->size;
 	fbi->fix.smem_start = paddr;
 	fbi->fix.smem_len = bo->size;

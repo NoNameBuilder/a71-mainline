@@ -63,6 +63,19 @@ config TYPEC_FUSB302
 	  Type-C Port Controller Manager to provide USB PD and USB
 	  Type-C functionalities.
 
+config TYPEC_S2MU106
+	tristate "Samsung S2MU106 USB-PD controller probe driver"
+	depends on I2C
+	help
+	  Phase-1 probe driver for the Samsung S2MU106 USB-PD
+	  controller. It only reads the interrupt status registers
+	  and logs IRQ activity: it performs no register writes and
+	  does not register with the Type-C Port Controller Manager.
+	  The PM6150 Type-C block remains the sole CC owner.
+
+	  To compile this driver as module, choose M here: the module
+	  will be called s2mu106.ko
+
 config TYPEC_WCOVE
 	tristate "Intel WhiskeyCove PMIC USB Type-C PHY driver"
 	depends on ACPI

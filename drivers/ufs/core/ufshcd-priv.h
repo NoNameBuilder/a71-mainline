@@ -250,6 +250,14 @@ static inline int ufshcd_vops_device_reset(struct ufs_hba *hba)
 	return -EOPNOTSUPP;
 }
 
+static inline int ufshcd_vops_full_reset(struct ufs_hba *hba)
+{
+	if (hba->vops && hba->vops->full_reset)
+		return hba->vops->full_reset(hba);
+
+	return -EOPNOTSUPP;
+}
+
 static inline void ufshcd_vops_config_scaling_param(struct ufs_hba *hba,
 		struct devfreq_dev_profile *p,
 		struct devfreq_simple_ondemand_data *data)

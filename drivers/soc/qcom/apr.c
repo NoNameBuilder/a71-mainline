@@ -592,6 +592,7 @@ static void apr_pd_status(int state, char *svc_path, void *priv)
 
 	switch (state) {
 	case SERVREG_SERVICE_STATE_UP:
+		dev_info(apr->dev, "protection domain up: %s\n", svc_path ?: "?");
 		of_register_apr_devices(apr->dev, svc_path);
 		break;
 	case SERVREG_SERVICE_STATE_DOWN:
@@ -653,6 +654,7 @@ static int apr_probe(struct rpmsg_device *rpdev)
 		goto handle_release;
 
 	of_register_apr_devices(dev, NULL);
+	dev_info(dev, "apr probed, domain %u, services pending PDR\n", apr->dest_domain_id);
 
 	return 0;
 

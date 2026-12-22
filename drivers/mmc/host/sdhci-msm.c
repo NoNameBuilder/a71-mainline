@@ -2332,6 +2332,7 @@ static int sdhci_msm_start_signal_voltage_switch(struct mmc_host *mmc,
 {
 	struct sdhci_host *host = mmc_priv(mmc);
 	u16 ctrl, status;
+	int ret;
 
 	/*
 	 * Signal Voltage Switching is only applicable for Host Controllers
@@ -2354,6 +2355,22 @@ static int sdhci_msm_start_signal_voltage_switch(struct mmc_host *mmc,
 		if (!(host->flags & SDHCI_SIGNALING_180))
 			return -EINVAL;
 
+		/*
+		 * Set vqmmc synchronously, before enabling 1.8V signalling,
+		 * like sdhci_start_signal_voltage_switch(). The pwr_irq
+		 * handler re-set can be skipped (done shortcut in
+		 * sdhci_msm_check_power_status, !pwr_state guard in the
+		 * handler), leaving the pads at 3.3V silently.
+		 */
+		if (!IS_ERR(mmc->supply.vqmmc)) {
+			ret = mmc_regulator_set_vqmmc(mmc, ios);
+			if (ret < 0) {
+				pr_warn("%s: Switching to 1.8V signalling voltage failed\n",
+					mmc_hostname(mmc));
+				return -EIO;
+			}
+		}
+
 		/* Enable 1.8V Signal Enable in the Host Control2 register */
 		ctrl |= SDHCI_CTRL_VDD_180;
 		break;
@@ -2363,6 +2380,16 @@ static int sdhci_msm_start_signal_voltage_switch(struct mmc_host *mmc,
 	}
 
 	sdhci_writew(host, ctrl, SDHCI_HOST_CONTROL2);
+
+	if (ios->signal_voltage == MMC_SIGNAL_VOLTAGE_330 &&
+	    !IS_ERR(mmc->supply.vqmmc)) {
+		ret = mmc_regulator_set_vqmmc(mmc, ios);
+		if (ret < 0) {
+			pr_warn("%s: Switching to 3.3V signalling voltage failed\n",
+				mmc_hostname(mmc));
+			return -EIO;
+		}
+	}
 
 	/* Wait for 5ms */
 	usleep_range(5000, 5500);
@@ -2446,6 +2473,7 @@ static const struct of_device_id sdhci_msm_dt_match[] = {
 	{.compatible = "qcom,sdhci-msm-v5", .data = &sdhci_msm_v5_var},
 	{.compatible = "qcom,sdm670-sdhci", .data = &sdm845_sdhci_var},
 	{.compatible = "qcom,sdm845-sdhci", .data = &sdm845_sdhci_var},
+	{.compatible = "qcom,sm7150-sdhci", .data = &sdm845_sdhci_var},
 	{.compatible = "qcom,sc7180-sdhci", .data = &sdm845_sdhci_var},
 	{},
 };
@@ -2704,13 +2732,21 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	if (core_major == 1 && core_minor < 0x34)
 		msm_host->use_cdclp533 = true;
 
+	ret = sdhci_msm_register_vreg(msm_host);
+	if (ret)
+		goto clk_disable;
+
 	/*
 	 * Support for some capabilities is not advertised by newer
 	 * controller versions and must be explicitly enabled.
 	 */
 	if (core_major >= 1 && core_minor != 0x11 && core_minor != 0x12) {
 		config = readl_relaxed(host->ioaddr + SDHCI_CAPABILITIES);
-		config |= SDHCI_CAN_VDD_300 | SDHCI_CAN_DO_8BIT;
+		config |= SDHCI_CAN_VDD_300;
+		if (msm_host->caps_0 & CORE_1_8V_SUPPORT)
+			config |= SDHCI_CAN_VDD_180;
+		if (host->mmc->caps & MMC_CAP_8_BIT_DATA)
+			config |= SDHCI_CAN_DO_8BIT;
 		writel_relaxed(config, host->ioaddr +
 				msm_offset->core_vendor_spec_capabilities0);
 	}
@@ -2720,10 +2756,6 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 
 	if (core_major == 1 && core_minor >= 0x71)
 		msm_host->uses_tassadar_dll = true;
-
-	ret = sdhci_msm_register_vreg(msm_host);
-	if (ret)
-		goto clk_disable;
 
 	/*
 	 * Power on reset state may trigger power irq if previous status of
@@ -2777,8 +2809,9 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	host->mmc_host_ops.execute_tuning = sdhci_msm_execute_tuning;
 	if (of_property_read_bool(node, "supports-cqe"))
 		ret = sdhci_msm_cqe_add_host(host, pdev);
-	else
+	else {
 		ret = sdhci_add_host(host);
+	}
 	if (ret)
 		goto pm_runtime_disable;
 

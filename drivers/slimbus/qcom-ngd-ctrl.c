@@ -100,7 +100,6 @@
 #define SAT_MAGIC_MSB	0xC5
 #define SAT_MSG_VER	0x1
 #define SAT_MSG_PROT	0x1
-#define to_ngd(d)	container_of(d, struct qcom_slim_ngd, dev)
 
 struct ngd_reg_offset_data {
 	u32 offset, size;
@@ -164,6 +163,9 @@ struct qcom_slim_ngd_ctrl {
 	spinlock_t tx_buf_lock;
 	struct mutex tx_lock;
 	struct mutex ssr_lock;
+	bool shutting_down;
+	bool probe_done;
+	unsigned int up_gen;
 	struct notifier_block nb;
 	void *notifier;
 	struct pdr_handle *pdr;
@@ -1351,9 +1353,14 @@ static int qcom_slim_ngd_enable(struct qcom_slim_ngd_ctrl *ctrl, bool enable)
 		complete(&ctrl->qmi.qmi_comp);
 		if (!pm_runtime_enabled(ctrl->ctrl.dev) ||
 			 !pm_runtime_suspended(ctrl->ctrl.dev))
-			qcom_slim_ngd_runtime_resume(ctrl->ctrl.dev);
+			ret = qcom_slim_ngd_runtime_resume(ctrl->ctrl.dev);
 		else
-			pm_runtime_resume(ctrl->ctrl.dev);
+			ret = pm_runtime_resume(ctrl->ctrl.dev);
+		if (ret) {
+			dev_err(ctrl->dev, "runtime resume fail, ret:%d\n", ret);
+			qcom_slim_qmi_exit(ctrl);
+			return ret;
+		}
 
 		pm_runtime_mark_last_busy(ctrl->ctrl.dev);
 		pm_runtime_put(ctrl->ctrl.dev);
@@ -1361,6 +1368,13 @@ static int qcom_slim_ngd_enable(struct qcom_slim_ngd_ctrl *ctrl, bool enable)
 		ret = slim_register_controller(&ctrl->ctrl);
 		if (ret) {
 			dev_err(ctrl->dev, "error adding slim controller\n");
+			/* Roll back resume side effects so the retry loop
+			 * re-runs power_up from DOWN (perf B5). */
+			ctrl->state = QCOM_SLIM_NGD_CTRL_DOWN;
+			reinit_completion(&ctrl->qmi.qmi_comp);
+			/* Clear handle so a later UP notification retries
+			 * instead of wedging on the dup-UP guard. */
+			qcom_slim_qmi_exit(ctrl);
 			return ret;
 		}
 
@@ -1386,6 +1400,7 @@ static int qcom_slim_ngd_qmi_new_server(struct qmi_handle *hdl,
 	qmi->svc_info.sq_port = service->port;
 
 	complete(&ctrl->qmi_up);
+	schedule_work(&ctrl->ngd_up_work);
 
 	return 0;
 }
@@ -1453,6 +1468,7 @@ MODULE_DEVICE_TABLE(of, qcom_slim_ngd_dt_match);
 static void qcom_slim_ngd_down(struct qcom_slim_ngd_ctrl *ctrl)
 {
 	mutex_lock(&ctrl->ssr_lock);
+	ctrl->up_gen++;
 	device_for_each_child(ctrl->ctrl.dev, NULL,
 			      qcom_slim_ngd_update_device_status);
 	qcom_slim_ngd_enable(ctrl, false);
@@ -1462,19 +1478,50 @@ static void qcom_slim_ngd_down(struct qcom_slim_ngd_ctrl *ctrl)
 static void qcom_slim_ngd_up_worker(struct work_struct *work)
 {
 	struct qcom_slim_ngd_ctrl *ctrl;
+	unsigned int gen;
+	int retries = 0, ret = 0;
 
 	ctrl = container_of(work, struct qcom_slim_ngd_ctrl, ngd_up_work);
 
-	/* Make sure qmi service is up before continuing */
+	/*
+	 * QMI service may appear more than 1s after SSR/PDR up.
+	 * On timeout just return: qmi_new_server() schedules this
+	 * worker again when the service actually arrives.
+	 */
 	if (!wait_for_completion_interruptible_timeout(&ctrl->qmi_up,
-						       msecs_to_jiffies(MSEC_PER_SEC))) {
-		dev_err(ctrl->dev, "QMI wait timeout\n");
+						msecs_to_jiffies(MSEC_PER_SEC))) {
+		dev_info(ctrl->dev, "QMI not up yet, waiting for new-server\n");
 		return;
 	}
 
+	/* Lock per attempt only: holding ssr_lock across retries stalls
+	 * the SSR-down path for seconds (perf B2). Re-check dup-UP,
+	 * shutting_down and generation under the lock at each attempt:
+	 * a DOWN mid-loop bumps up_gen and aborts retries (perf B3). */
 	mutex_lock(&ctrl->ssr_lock);
-	qcom_slim_ngd_enable(ctrl, true);
+	gen = ctrl->up_gen;
 	mutex_unlock(&ctrl->ssr_lock);
+	do {
+		mutex_lock(&ctrl->ssr_lock);
+		/* !probe_done: scheduled mid-probe, before enable_irq.
+		 * ctrl_probe tail re-schedules once probed (perf B6). */
+		if (!ctrl->probe_done || ctrl->shutting_down ||
+		    ctrl->qmi.handle || ctrl->up_gen != gen) {
+			mutex_unlock(&ctrl->ssr_lock);
+			return;
+		}
+		ret = qcom_slim_ngd_enable(ctrl, true);
+		mutex_unlock(&ctrl->ssr_lock);
+		if (!ret)
+			break;
+		if (++retries >= INIT_MX_RETRIES)
+			break;
+		msleep(DEF_RETRY_MS);
+	} while (true);
+
+	if (ret)
+		dev_err(ctrl->dev, "ngd up failed after %d retries: %d\n",
+			retries, ret);
 }
 
 static int qcom_slim_ngd_ssr_pdr_notify(struct qcom_slim_ngd_ctrl *ctrl,
@@ -1487,7 +1534,9 @@ static int qcom_slim_ngd_ssr_pdr_notify(struct qcom_slim_ngd_ctrl *ctrl,
 			pm_runtime_get_noresume(ctrl->ctrl.dev);
 			ctrl->state = QCOM_SLIM_NGD_CTRL_DOWN;
 			qcom_slim_ngd_down(ctrl);
+			mutex_lock(&ctrl->ssr_lock);
 			qcom_slim_ngd_exit_dma(ctrl);
+			mutex_unlock(&ctrl->ssr_lock);
 		}
 		break;
 	case QCOM_SSR_AFTER_POWERUP:
@@ -1566,8 +1615,14 @@ static int of_qcom_slim_ngd_register(struct device *parent,
 			of_node_put(node);
 			return ret;
 		}
-		ngd->base = ctrl->base + ngd->id * data->offset +
-					(ngd->id - 1) * data->size;
+		/* V2 NGD base is per-parent-window and parity based:
+		 * odd cell id -> +offset, even cell id -> +offset+size.
+		 * Keeps id=1 at +0x1000 (all in-tree users); id=3
+		 * (sm7150 slim_qca) also +0x1000, not +0x5000.
+		 * ngd->id stays = DT reg for QMI instance (id >> 1).
+		 */
+		ngd->base = ctrl->base + data->offset +
+			    ((ngd->id % 2) ? 0 : data->size);
 
 		return 0;
 	}
@@ -1686,9 +1741,18 @@ static int qcom_slim_ngd_ctrl_probe(struct platform_device *pdev)
 
 	enable_irq(irq);
 
+	/* After enable_irq: worker power_up waits on reconf/IRQ (B6). */
+	mutex_lock(&ctrl->ssr_lock);
+	ctrl->probe_done = true;
+	mutex_unlock(&ctrl->ssr_lock);
+
+	if (completion_done(&ctrl->qmi_up))
+		schedule_work(&ctrl->ngd_up_work);
+
 	return 0;
 
 err_unregister_ngd:
+	cancel_work_sync(&ctrl->ngd_up_work);
 	qcom_slim_ngd_unregister(ctrl);
 err_pdr_release:
 	pdr_handle_release(ctrl->pdr);
@@ -1705,6 +1769,7 @@ static void qcom_slim_ngd_ctrl_remove(struct platform_device *pdev)
 	pdr_handle_release(ctrl->pdr);
 	qcom_unregister_ssr_notifier(ctrl->notifier, &ctrl->nb);
 
+	cancel_work_sync(&ctrl->ngd_up_work);
 	qcom_slim_ngd_unregister(ctrl);
 
 	destroy_workqueue(ctrl->mwq);
@@ -1716,9 +1781,17 @@ static void qcom_slim_ngd_remove(struct platform_device *pdev)
 
 	pm_runtime_dont_use_autosuspend(&pdev->dev);
 	pm_runtime_disable(&pdev->dev);
+	mutex_lock(&ctrl->ssr_lock);
+	ctrl->shutting_down = true;
+	mutex_unlock(&ctrl->ssr_lock);
+	/* Deinit QMI lookup before cancel: a new-server callback between
+	 * cancel and deinit would reschedule the worker after teardown
+	 * (UAF on ctrl->ngd). Cancel again after as belt-and-braces. */
+	qcom_slim_ngd_qmi_svc_event_deinit(&ctrl->qmi);
+	cancel_work_sync(&ctrl->ngd_up_work);
 	qcom_slim_ngd_enable(ctrl, false);
 	qcom_slim_ngd_exit_dma(ctrl);
-	qcom_slim_ngd_qmi_svc_event_deinit(&ctrl->qmi);
+	cancel_work_sync(&ctrl->ngd_up_work);
 
 	kfree(ctrl->ngd);
 	ctrl->ngd = NULL;

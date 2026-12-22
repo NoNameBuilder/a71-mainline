@@ -507,9 +507,10 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 	if (ret)
 		return ret;
 
-	if (phy->power_count)
+	if (phy->power_count) {
 		phy_power_off(phy);
-
+		host->is_phy_pwr_on = false;
+	}
 
 	/* phy initialization - calibrate the phy */
 	ret = phy_init(phy);
@@ -530,6 +531,7 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 			__func__, ret);
 		goto out_disable_phy;
 	}
+	host->is_phy_pwr_on = true;
 
 	ret = phy_calibrate(phy);
 	if (ret) {
@@ -542,6 +544,10 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 	return 0;
 
 out_disable_phy:
+	if (host->is_phy_pwr_on) {
+		phy_power_off(phy);
+		host->is_phy_pwr_on = false;
+	}
 	phy_exit(phy);
 
 	return ret;
@@ -716,15 +722,16 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 	return err;
 }
 
-static void ufs_qcom_device_reset_ctrl(struct ufs_hba *hba, bool asserted)
+static int ufs_qcom_device_reset_ctrl(struct ufs_hba *hba, bool asserted)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 
 	/* reset gpio is optional */
 	if (!host->device_reset)
-		return;
+		return -EOPNOTSUPP;
 
 	gpiod_set_value_cansleep(host->device_reset, asserted);
+	return 0;
 }
 
 static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
@@ -1218,19 +1225,25 @@ static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 				ufs_qcom_dev_ref_clk_ctrl(host, false);
 			}
 
-			err = phy_power_off(phy);
-			if (err) {
-				dev_err(hba->dev, "phy power off failed, ret=%d\n", err);
-				return err;
+			if (host->is_phy_pwr_on) {
+				err = phy_power_off(phy);
+				if (err) {
+					dev_err(hba->dev, "phy power off failed, ret=%d\n", err);
+					return err;
+				}
+				host->is_phy_pwr_on = false;
 			}
 		}
 		break;
 	case POST_CHANGE:
 		if (on) {
-			err = phy_power_on(phy);
-			if (err) {
-				dev_err(hba->dev, "phy power on failed, ret = %d\n", err);
-				return err;
+			if (!host->is_phy_pwr_on) {
+				err = phy_power_on(phy);
+				if (err) {
+					dev_err(hba->dev, "phy power on failed, ret = %d\n", err);
+					return err;
+				}
+				host->is_phy_pwr_on = true;
 			}
 
 			/* enable the device ref clock for HS mode*/
@@ -1396,7 +1409,19 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	if (err)
 		goto out_variant_clear;
 
-	ufs_qcom_setup_clocks(hba, true, POST_CHANGE);
+	/*
+	 * phy_init must precede setup_clocks(POST_CHANGE), which powers the
+	 * PHY on. Otherwise phy_power_on runs before phy_init.
+	 */
+	err = phy_init(host->generic_phy);
+	if (err)
+		goto out_variant_clear;
+
+	err = ufs_qcom_setup_clocks(hba, true, POST_CHANGE);
+	if (err) {
+		phy_exit(host->generic_phy);
+		goto out_variant_clear;
+	}
 
 	ufs_qcom_get_default_testbus_cfg(host);
 	err = ufs_qcom_testbus_config(host);
@@ -1421,7 +1446,10 @@ static void ufs_qcom_exit(struct ufs_hba *hba)
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 
 	ufs_qcom_disable_lane_clks(host);
-	phy_power_off(host->generic_phy);
+	if (host->is_phy_pwr_on) {
+		phy_power_off(host->generic_phy);
+		host->is_phy_pwr_on = false;
+	}
 	phy_exit(host->generic_phy);
 }
 
@@ -1938,6 +1966,7 @@ static void ufs_qcom_dump_dbg_regs(struct ufs_hba *hba)
 static int ufs_qcom_device_reset(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	int err;
 
 	/* reset gpio is optional */
 	if (!host->device_reset)
@@ -1947,13 +1976,15 @@ static int ufs_qcom_device_reset(struct ufs_hba *hba)
 	 * The UFS device shall detect reset pulses of 1us, sleep for 10us to
 	 * be on the safe side.
 	 */
-	ufs_qcom_device_reset_ctrl(hba, true);
+	err = ufs_qcom_device_reset_ctrl(hba, true);
+	if (err)
+		return err;
 	usleep_range(10, 15);
 
-	ufs_qcom_device_reset_ctrl(hba, false);
+	err = ufs_qcom_device_reset_ctrl(hba, false);
 	usleep_range(10, 15);
 
-	return 0;
+	return err;
 }
 
 static void ufs_qcom_config_scaling_param(struct ufs_hba *hba,
@@ -2185,7 +2216,9 @@ static u32 ufs_qcom_freq_to_gear_speed(struct ufs_hba *hba, unsigned long freq)
 	case 300000000:
 		gear = UFS_HS_G4;
 		break;
+	case 240000000:
 	case 201500000:
+	case 200000000:
 		gear = UFS_HS_G3;
 		break;
 	case 150000000:
@@ -2193,6 +2226,7 @@ static u32 ufs_qcom_freq_to_gear_speed(struct ufs_hba *hba, unsigned long freq)
 		gear = UFS_HS_G2;
 		break;
 	case 75000000:
+	case 50000000:
 	case 37500000:
 		gear = UFS_HS_G1;
 		break;
@@ -2227,6 +2261,7 @@ static const struct ufs_hba_variant_ops ufs_hba_qcom_vops = {
 	.resume			= ufs_qcom_resume,
 	.dbg_register_dump	= ufs_qcom_dump_dbg_regs,
 	.device_reset		= ufs_qcom_device_reset,
+	.full_reset		= ufs_qcom_host_reset,
 	.config_scaling_param = ufs_qcom_config_scaling_param,
 	.mcq_config_resource	= ufs_qcom_mcq_config_resource,
 	.get_hba_mac		= ufs_qcom_get_hba_mac,

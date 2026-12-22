@@ -168,11 +168,13 @@ static irqreturn_t cci_isr(int irq, void *dev)
 
 	if (unlikely(val & CCI_IRQ_STATUS_0_I2C_M0_Q0Q1_HALT_ACK)) {
 		reset |= CCI_RESET_CMD_M0_MASK;
+		complete(&cci->master[0].irq_complete);
 		ret = IRQ_HANDLED;
 	}
 
 	if (unlikely(val & CCI_IRQ_STATUS_0_I2C_M1_Q0Q1_HALT_ACK)) {
 		reset |= CCI_RESET_CMD_M1_MASK;
+		complete(&cci->master[1].irq_complete);
 		ret = IRQ_HANDLED;
 	}
 
@@ -186,6 +188,7 @@ static irqreturn_t cci_isr(int irq, void *dev)
 		else
 			cci->master[0].status = -EIO;
 
+		complete(&cci->master[0].irq_complete);
 		writel(CCI_HALT_REQ_I2C_M0_Q0Q1, cci->base + CCI_HALT_REQ);
 		ret = IRQ_HANDLED;
 	}
@@ -197,6 +200,7 @@ static irqreturn_t cci_isr(int irq, void *dev)
 		else
 			cci->master[1].status = -EIO;
 
+		complete(&cci->master[1].irq_complete);
 		writel(CCI_HALT_REQ_I2C_M1_Q0Q1, cci->base + CCI_HALT_REQ);
 		ret = IRQ_HANDLED;
 	}
@@ -304,9 +308,10 @@ static int cci_run_queue(struct cci *cci, u8 master, u8 queue)
 					 CCI_TIMEOUT)) {
 		dev_err(cci->dev, "master %d queue %d timeout\n",
 			master, queue);
-		cci_reset(cci);
-		cci_init(cci);
-		return -ETIMEDOUT;
+		if (cci_reset(cci) == 0)
+			cci_init(cci);
+		/* Preserve the real NACK/EIO instead of masking as timeout. */
+		return cci->master[master].status ?: -ETIMEDOUT;
 	}
 
 	return cci->master[master].status;

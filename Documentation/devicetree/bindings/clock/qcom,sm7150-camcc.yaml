@@ -32,6 +32,9 @@ properties:
     description:
       CX power domain.
 
+  required-opps:
+    description: Operating point of the CX power domain.
+
 required:
   - compatible
   - clocks

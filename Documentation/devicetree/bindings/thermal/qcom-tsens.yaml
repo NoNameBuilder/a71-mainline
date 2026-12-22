@@ -68,6 +68,7 @@ properties:
               - qcom,sm6115-tsens
               - qcom,sm6350-tsens
               - qcom,sm6375-tsens
+              - qcom,sm7150-tsens
               - qcom,sm8150-tsens
               - qcom,sm8250-tsens
               - qcom,sm8350-tsens
@@ -237,6 +238,14 @@ properties:
     $ref: /schemas/types.yaml#/definitions/uint32
     minimum: 1
     maximum: 16
+
+  tsens-reinit-wa:
+    type: boolean
+    description:
+      TSENS controller-reset workaround. If the first conversion round
+      never completes (TM_TRDY bit 3 clear), reinitialise the TSENS
+      controller through the SCM TSENS service instead of reporting
+      stale temperatures forever. Only valid for qcom,tsens-v2.
 
   "#thermal-sensor-cells":
     const: 1

@@ -5,6 +5,7 @@
 // Copyright (c) 2017 Andi Shyti <andi@etezian.org>
 
 #include <linux/delay.h>
+#include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/input/mt.h>
 #include <linux/input/touchscreen.h>
@@ -83,6 +84,8 @@ struct stmfts_data {
 	struct touchscreen_properties prop;
 
 	struct regulator_bulk_data regulators[2];
+
+	struct gpio_desc *reset_gpio;
 
 	/*
 	 * Presence of ledvdd will be used also to check
@@ -182,8 +185,10 @@ static void stmfts_report_contact_event(struct stmfts_data *sdata,
 	input_mt_slot(sdata->input, slot_id);
 
 	input_mt_report_slot_state(sdata->input, MT_TOOL_FINGER, true);
-	input_report_abs(sdata->input, ABS_MT_POSITION_X, x);
-	input_report_abs(sdata->input, ABS_MT_POSITION_Y, y);
+	/* Apply touchscreen-inverted-x/y parsed from DT (stock flips
+	 * both axes); raw reporting ignored them, mirroring touch.
+	 */
+	touchscreen_report_pos(sdata->input, &sdata->prop, x, y, true);
 	input_report_abs(sdata->input, ABS_MT_TOUCH_MAJOR, maj);
 	input_report_abs(sdata->input, ABS_MT_TOUCH_MINOR, min);
 	input_report_abs(sdata->input, ABS_MT_PRESSURE, area);
@@ -529,6 +534,12 @@ static int stmfts_power_on(struct stmfts_data *sdata)
 	if (err)
 		return err;
 
+	if (sdata->reset_gpio) {
+		gpiod_set_value_cansleep(sdata->reset_gpio, 0);
+		msleep(10);
+		gpiod_set_value_cansleep(sdata->reset_gpio, 1);
+	}
+
 	/*
 	 * The datasheet does not specify the power on time, but considering
 	 * that the reset time is < 10ms, I sleep 20ms to be sure
@@ -590,6 +601,8 @@ static void stmfts_power_off(void *data)
 	struct stmfts_data *sdata = data;
 
 	disable_irq(sdata->client->irq);
+	if (sdata->reset_gpio)
+		gpiod_set_value_cansleep(sdata->reset_gpio, 0);
 	regulator_bulk_disable(ARRAY_SIZE(sdata->regulators),
 						sdata->regulators);
 }
@@ -649,6 +662,12 @@ static int stmfts_probe(struct i2c_client *client)
 	if (err)
 		return err;
 
+	sdata->reset_gpio = devm_gpiod_get_optional(&client->dev, "reset",
+						    GPIOD_OUT_LOW);
+	if (IS_ERR(sdata->reset_gpio))
+		return dev_err_probe(&client->dev, PTR_ERR(sdata->reset_gpio),
+				     "failed to get reset GPIO\n");
+
 	sdata->input = devm_input_allocate_device(&client->dev);
 	if (!sdata->input)
 		return -ENOMEM;
@@ -698,13 +717,15 @@ static int stmfts_probe(struct i2c_client *client)
 
 	dev_dbg(&client->dev, "initializing ST-Microelectronics FTS...\n");
 
-	err = stmfts_power_on(sdata);
-	if (err)
-		return err;
-
+	/* Register cleanup first so a failed power-on does not leak power. */
 	err = devm_add_action_or_reset(&client->dev, stmfts_power_off, sdata);
 	if (err)
 		return err;
+
+	err = stmfts_power_on(sdata);
+	if (err)
+		return dev_err_probe(&client->dev, err,
+				     "stmfts power_on failed: %d\n", err);
 
 	err = input_register_device(sdata->input);
 	if (err)

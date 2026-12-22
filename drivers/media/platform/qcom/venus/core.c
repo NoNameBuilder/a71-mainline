@@ -552,10 +552,11 @@ static int venus_probe(struct platform_device *pdev)
 		goto err_of_depopulate;
 
 	ret = pm_runtime_put_sync(dev);
-	if (ret) {
+	if (ret && ret != -EAGAIN) {
 		pm_runtime_get_noresume(dev);
 		goto err_of_depopulate;
 	}
+	/* -EAGAIN: FW busy at probe; device stays ACTIVE, later put retries. */
 
 	venus_dbgfs_init(core);
 
@@ -641,6 +642,8 @@ static __maybe_unused int venus_runtime_suspend(struct device *dev)
 	int ret;
 
 	ret = hfi_core_suspend(core);
+	if (ret == -EAGAIN)
+		pm_runtime_mark_last_busy(dev);
 	if (ret)
 		return ret;
 
@@ -712,8 +715,23 @@ static __maybe_unused int venus_runtime_resume(struct device *dev)
 	return hfi_core_resume(core, false);
 }
 
+static int venus_system_suspend(struct device *dev)
+{
+	struct venus_core *core = dev_get_drvdata(dev);
+	int ret;
+
+	/* LOS system suspend falls through to power_off after PC polls
+	 * expire instead of aborting suspend on -EAGAIN (see
+	 * venus_suspend_3xx). Flag selects that path; runtime suspend
+	 * keeps -EAGAIN skip semantics. */
+	core->in_system_suspend = true;
+	ret = pm_runtime_force_suspend(dev);
+	core->in_system_suspend = false;
+	return ret;
+}
+
 static const struct dev_pm_ops venus_pm_ops = {
-	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
+	SET_SYSTEM_SLEEP_PM_OPS(venus_system_suspend,
 				pm_runtime_force_resume)
 	SET_RUNTIME_PM_OPS(venus_runtime_suspend, venus_runtime_resume, NULL)
 };
@@ -1011,6 +1029,41 @@ static const struct venus_resources sc7180_res = {
 	.enc_nodename = "video-encoder",
 };
 
+/* cp_size must equal this SoC's NS virtual-addr-pool[0]
+ * (sdmmagpie-vidc.dtsi <0x25800000 ...>); sc7180's 0x70800000 is
+ * sm6150/atoll's pool and overlaps the nonpixel region here.
+ */
+static const struct venus_resources sm7150_res = {
+	.freq_tbl = sc7180_freq_table,
+	.freq_tbl_size = ARRAY_SIZE(sc7180_freq_table),
+	.bw_tbl_enc = sc7180_bw_table_enc,
+	.bw_tbl_enc_size = ARRAY_SIZE(sc7180_bw_table_enc),
+	.bw_tbl_dec = sc7180_bw_table_dec,
+	.bw_tbl_dec_size = ARRAY_SIZE(sc7180_bw_table_dec),
+	.clks = {"core", "iface", "bus" },
+	.clks_num = 3,
+	.vcodec0_clks = { "vcodec0_core", "vcodec0_bus" },
+	.vcodec_clks_num = 2,
+	.vcodec_pmdomains = (const char *[]) { "venus", "vcodec0" },
+	.vcodec_pmdomains_num = 2,
+	.opp_pmdomain = (const char *[]) { "cx" },
+	.opp_pmdomain_num = 1,
+	.vcodec_num = 1,
+	.hfi_version = HFI_VERSION_4XX,
+	.vpu_version = VPU_VERSION_AR50,
+	.vmem_id = VIDC_RESOURCE_NONE,
+	.vmem_size = 0,
+	.vmem_addr = 0,
+	.dma_mask = 0xe0000000 - 1,
+	.cp_start = 0,
+	.cp_size = 0x25800000,
+	.cp_nonpixel_start = 0x1000000,
+	.cp_nonpixel_size = 0x24800000,
+	.fwname = "qcom/venus-5.4/venus.mbn",
+	.dec_nodename = "video-decoder",
+	.enc_nodename = "video-encoder",
+};
+
 static const struct freq_tbl sm8250_freq_table[] = {
 	{ 0, 444000000 },
 	{ 0, 366000000 },
@@ -1190,6 +1243,7 @@ static const struct of_device_id venus_dt_match[] = {
 	{ .compatible = "qcom,msm8998-venus", .data = &msm8998_res, },
 	{ .compatible = "qcom,qcm2290-venus", .data = &qcm2290_res, },
 	{ .compatible = "qcom,sc7180-venus", .data = &sc7180_res, },
+	{ .compatible = "qcom,sm7150-venus", .data = &sm7150_res, },
 	{ .compatible = "qcom,sc7280-venus", .data = &sc7280_res, },
 	{ .compatible = "qcom,sdm660-venus", .data = &sdm660_res, },
 	{ .compatible = "qcom,sdm845-venus", .data = &sdm845_res, },
@@ -1205,6 +1259,7 @@ static struct platform_driver qcom_venus_driver = {
 	.driver = {
 		.name = "qcom-venus",
 		.of_match_table = venus_dt_match,
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.pm = &venus_pm_ops,
 	},
 	.shutdown = venus_core_shutdown,

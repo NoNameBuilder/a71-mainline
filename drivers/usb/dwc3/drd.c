@@ -381,18 +381,18 @@ void dwc3_otg_update(struct dwc3 *dwc, bool ignore_idstatus)
 		dwc3_otgregs_init(dwc);
 		dwc3_otg_host_init(dwc);
 		spin_unlock_irqrestore(&dwc->lock, flags);
+		for (i = 0; i < dwc->num_usb2_ports; i++) {
+			if (dwc->usb2_generic_phy[i]) {
+				phy_set_mode(dwc->usb2_generic_phy[i],
+					     PHY_MODE_USB_HOST);
+			}
+		}
 		ret = dwc3_host_init(dwc);
 		if (ret) {
 			dev_err(dwc->dev, "failed to initialize host\n");
 		} else {
 			if (dwc->usb2_phy)
 				otg_set_vbus(dwc->usb2_phy->otg, true);
-			for (i = 0; i < dwc->num_usb2_ports; i++) {
-				if (dwc->usb2_generic_phy[i]) {
-					phy_set_mode(dwc->usb2_generic_phy[i],
-						     PHY_MODE_USB_HOST);
-				}
-			}
 		}
 		break;
 	case DWC3_OTG_ROLE_DEVICE:

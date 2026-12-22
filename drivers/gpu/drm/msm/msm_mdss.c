@@ -92,7 +92,6 @@ static void msm_mdss_irq(struct irq_desc *desc)
 		if (rc < 0) {
 			dev_err(msm_mdss->dev, "handle irq fail: irq=%lu rc=%d\n",
 				  hwirq, rc);
-			break;
 		}
 
 		interrupts &= ~(1 << hwirq);

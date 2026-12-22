@@ -272,6 +272,15 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sm6350-sony-xperia-lena-pdx213.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= sm6375-sony-xperia-murray-pdx225.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= sm7125-xiaomi-curtana.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= sm7125-xiaomi-joyeuse.dtb
+# Samsung ABL applies dtbo overlays onto this DTB: emit __symbols__.
+DTC_FLAGS_sm7150-samsung-a71 = -@
+dtb-$(CONFIG_ARCH_QCOM)	+= sm7150-samsung-a71.dtb
+DTC_FLAGS_sm7150-samsung-a71-uk01 = -@
+dtb-$(CONFIG_ARCH_QCOM)	+= sm7150-samsung-a71-uk01.dtb
+DTC_FLAGS_sm7150-samsung-a71-td01 = -@
+dtb-$(CONFIG_ARCH_QCOM)	+= sm7150-samsung-a71-td01.dtb
+DTC_FLAGS_sm7150-samsung-a71-anauk01 = -@
+dtb-$(CONFIG_ARCH_QCOM)	+= sm7150-samsung-a71-anauk01.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= sm7225-fairphone-fp4.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= sm7325-nothing-spacewar.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= sm8150-hdk.dtb

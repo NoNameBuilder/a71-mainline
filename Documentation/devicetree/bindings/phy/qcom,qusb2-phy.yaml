@@ -36,6 +36,7 @@ properties:
               - qcom,sdm670-qusb2-phy
               - qcom,sdm845-qusb2-phy
               - qcom,sm6350-qusb2-phy
+              - qcom,sm7150-qusb2-phy
           - const: qcom,qusb2-v2-phy
   reg:
     maxItems: 1
@@ -154,6 +155,24 @@ properties:
     maximum: 3
     default: 0
 
+  qcom,diff-tune-host:
+    description:
+      Offset added to the fused HSTX trim in the TUNE1 high nibble
+      in HOST mode; HOST mode also sets TUNE1 BIT(7).
+    $ref: /schemas/types.yaml#/definitions/uint32
+    minimum: 0
+    maximum: 7
+    default: 0
+
+  qcom,diff-tune-device:
+    description:
+      Offset added to the fused HSTX trim in the TUNE1 high nibble
+      in DEVICE mode.
+    $ref: /schemas/types.yaml#/definitions/uint32
+    minimum: 0
+    maximum: 7
+    default: 0
+
 required:
   - compatible
   - reg
@@ -181,6 +200,8 @@ allOf:
         qcom,preemphasis-level: false
         qcom,preemphasis-width: false
         qcom,hsdisc-trim-value: false
+        qcom,diff-tune-host: false
+        qcom,diff-tune-device: false
 
 additionalProperties: false
 

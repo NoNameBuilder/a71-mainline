@@ -182,3 +182,12 @@ sphinx_*/
 
 # Rust analyzer configuration
 /rust-project.json
+
+# A71 local-only (not tracked)
+/tmp/
+/logs/
+/linux-android/
+/boot-a71-mainline.img
+/stock-a71.dts
+/README-a71-mainline.md
+/cleanup.sh

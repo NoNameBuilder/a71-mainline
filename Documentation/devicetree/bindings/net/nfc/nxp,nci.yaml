@@ -16,6 +16,7 @@ properties:
       - items:
           - enum:
               - nxp,nq310
+              - nxp,nq210
               - nxp,pn547
               - nxp,pn553
           - const: nxp,nxp-nci-i2c
@@ -25,6 +26,12 @@ properties:
 
   firmware-gpios:
     description: Output GPIO pin used to enter firmware download mode
+
+  pvdd-gpios:
+    description: Output GPIO pin switching the controller PVDD supply
+
+  clkreq-gpios:
+    description: Input GPIO pin asserted by the controller to wake the AP from suspend in listen/emulation mode
 
   interrupts:
     maxItems: 1

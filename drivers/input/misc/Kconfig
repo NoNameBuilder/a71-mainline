@@ -40,6 +40,17 @@ config INPUT_88PM886_ONKEY
 	  Support the onkey of Marvell 88PM886 PMIC as an input device
 	  reporting power button status.
 
+config INPUT_A96T356
+	tristate "ABOV A96T356 grip sensor"
+	depends on I2C
+	help
+	  Say Y here if you want to support the ABOV A96T356 capacitive
+	  grip sensor (Samsung Galaxy A71). The driver reports grip
+	  press/release as REL_MISC input events (1 = press, 2 = release).
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called a96t356.
+
 config INPUT_AB8500_PONKEY
 	tristate "AB8500 Pon (PowerOn) Key"
 	depends on AB8500_CORE
@@ -167,6 +178,15 @@ config INPUT_CS40L50_VIBRA
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called cs40l50-vibra.
+
+config INPUT_EGIS_ET713
+	tristate "Egis ET713 fingerprint sensor support"
+	depends on SPI
+	help
+	  Say Y here to get support for the Egistec ET713 (ET7xx family)
+	  optical fingerprint sensor over SPI, exposed as /dev/esfp0.
+	  Non-SECURE build only: register/image transfer ioctls, no
+	  template matching (that lives in the TZ applet / HAL).
 
 config INPUT_E3X0_BUTTON
 	tristate "NI Ettus Research USRP E3xx Button support."

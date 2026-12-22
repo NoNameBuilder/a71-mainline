@@ -101,6 +101,24 @@ struct dpu_kms {
 	atomic_t bandwidth_ref;
 	struct icc_path *path[2];
 	u32 num_paths;
+
+	/*
+	 * Bootloader splash framebuffer, 1:1-mapped into the MDP SMMU
+	 * domain at MMU init so the ABL-programmed scanout stays
+	 * valid. Kept mapped for KMS lifetime; unmapped only in
+	 * _dpu_kms_mmu_destroy(). The iova reservation in the managed
+	 * VM is already held until destroy, so keeping the mapping
+	 * reclaims nothing. Mainline lacks stock's cont-splash HW
+	 * adoption (sde_rm_cont_splash_res_init), so unmapping at
+	 * first complete_commit races the fbcon takeover (probe's
+	 * 1st commit precedes register_framebuffer) and any fetch
+	 * still referencing the splash IOVA.
+	 */
+	phys_addr_t splash_base;
+	size_t splash_size;
+	bool splash_mapped;
+	struct drm_mm_node splash_node;
+	bool splash_node_reserved;
 };
 
 struct vsync_info {
@@ -113,6 +131,7 @@ struct vsync_info {
 #define DPU_ENC_MAX_POLL_TIMEOUT_US	2000
 
 #define to_dpu_kms(x) container_of(x, struct dpu_kms, base)
+
 
 #define to_dpu_global_state(x) container_of(x, struct dpu_global_state, base)
 

@@ -73,8 +73,6 @@
 #define DMA_CURSOR_SDM845_MASK_SDMA \
 	(DMA_CURSOR_SDM845_MASK_NO_SDMA | BIT(DPU_SSPP_SMART_DMA_V2))
 
-#define DMA_CURSOR_MSM8996_MASK \
-	(DMA_MSM8996_MASK | BIT(DPU_SSPP_CURSOR))
 
 #define DMA_CURSOR_MSM8998_MASK \
 	(DMA_MSM8998_MASK | BIT(DPU_SSPP_CURSOR))
@@ -105,7 +103,28 @@
 #define MAX_HORZ_DECIMATION	4
 #define MAX_VERT_DECIMATION	4
 
-#define STRCAT(X, Y) (X Y)
+
+#define DPU_PLANE_FORMATS_RGB4444_COMMON \
+	DRM_FORMAT_RGB888, \
+	DRM_FORMAT_BGR888, \
+	DRM_FORMAT_RGB565, \
+	DRM_FORMAT_BGR565, \
+	DRM_FORMAT_ARGB1555, \
+	DRM_FORMAT_ABGR1555, \
+	DRM_FORMAT_RGBA5551, \
+	DRM_FORMAT_BGRA5551, \
+	DRM_FORMAT_XRGB1555, \
+	DRM_FORMAT_XBGR1555, \
+	DRM_FORMAT_RGBX5551, \
+	DRM_FORMAT_BGRX5551, \
+	DRM_FORMAT_ARGB4444, \
+	DRM_FORMAT_ABGR4444, \
+	DRM_FORMAT_RGBA4444, \
+	DRM_FORMAT_BGRA4444, \
+	DRM_FORMAT_XRGB4444, \
+	DRM_FORMAT_XBGR4444, \
+	DRM_FORMAT_RGBX4444, \
+	DRM_FORMAT_BGRX4444,
 
 static const uint32_t plane_formats[] = {
 	DRM_FORMAT_ARGB8888,
@@ -118,26 +137,7 @@ static const uint32_t plane_formats[] = {
 	DRM_FORMAT_XBGR8888,
 	DRM_FORMAT_ARGB2101010,
 	DRM_FORMAT_XRGB2101010,
-	DRM_FORMAT_RGB888,
-	DRM_FORMAT_BGR888,
-	DRM_FORMAT_RGB565,
-	DRM_FORMAT_BGR565,
-	DRM_FORMAT_ARGB1555,
-	DRM_FORMAT_ABGR1555,
-	DRM_FORMAT_RGBA5551,
-	DRM_FORMAT_BGRA5551,
-	DRM_FORMAT_XRGB1555,
-	DRM_FORMAT_XBGR1555,
-	DRM_FORMAT_RGBX5551,
-	DRM_FORMAT_BGRX5551,
-	DRM_FORMAT_ARGB4444,
-	DRM_FORMAT_ABGR4444,
-	DRM_FORMAT_RGBA4444,
-	DRM_FORMAT_BGRA4444,
-	DRM_FORMAT_XRGB4444,
-	DRM_FORMAT_XBGR4444,
-	DRM_FORMAT_RGBX4444,
-	DRM_FORMAT_BGRX4444,
+	DPU_PLANE_FORMATS_RGB4444_COMMON
 };
 
 static const uint32_t plane_formats_yuv[] = {
@@ -151,26 +151,7 @@ static const uint32_t plane_formats_yuv[] = {
 	DRM_FORMAT_XRGB8888,
 	DRM_FORMAT_XBGR8888,
 	DRM_FORMAT_RGBX8888,
-	DRM_FORMAT_RGB888,
-	DRM_FORMAT_BGR888,
-	DRM_FORMAT_RGB565,
-	DRM_FORMAT_BGR565,
-	DRM_FORMAT_ARGB1555,
-	DRM_FORMAT_ABGR1555,
-	DRM_FORMAT_RGBA5551,
-	DRM_FORMAT_BGRA5551,
-	DRM_FORMAT_XRGB1555,
-	DRM_FORMAT_XBGR1555,
-	DRM_FORMAT_RGBX5551,
-	DRM_FORMAT_BGRX5551,
-	DRM_FORMAT_ARGB4444,
-	DRM_FORMAT_ABGR4444,
-	DRM_FORMAT_RGBA4444,
-	DRM_FORMAT_BGRA4444,
-	DRM_FORMAT_XRGB4444,
-	DRM_FORMAT_XBGR4444,
-	DRM_FORMAT_RGBX4444,
-	DRM_FORMAT_BGRX4444,
+	DPU_PLANE_FORMATS_RGB4444_COMMON
 
 	DRM_FORMAT_P010,
 	DRM_FORMAT_NV12,
@@ -477,31 +458,34 @@ static const struct dpu_vbif_dynamic_ot_cfg msm8998_ot_rdwr_cfg[] = {
 	},
 };
 
+#define DPU_VBIF_8996_8998_COMMON \
+	.features = BIT(DPU_VBIF_QOS_REMAP) | BIT(DPU_VBIF_QOS_OTLIM), \
+	.xin_halt_timeout = 0x4000, \
+	.qos_rp_remap_size = 0x20, \
+	.dynamic_ot_rd_tbl = { \
+		.count = ARRAY_SIZE(msm8998_ot_rdwr_cfg), \
+		.cfg = msm8998_ot_rdwr_cfg, \
+		}, \
+	.dynamic_ot_wr_tbl = { \
+		.count = ARRAY_SIZE(msm8998_ot_rdwr_cfg), \
+		.cfg = msm8998_ot_rdwr_cfg, \
+		}, \
+	.qos_rt_tbl = { \
+		.npriority_lvl = ARRAY_SIZE(msm8998_rt_pri_lvl), \
+		.priority_lvl = msm8998_rt_pri_lvl, \
+		}, \
+	.qos_nrt_tbl = { \
+		.npriority_lvl = ARRAY_SIZE(msm8998_nrt_pri_lvl), \
+		.priority_lvl = msm8998_nrt_pri_lvl, \
+		},
+
 static const struct dpu_vbif_cfg msm8996_vbif[] = {
 	{
 	.name = "vbif_rt", .id = VBIF_RT,
 	.base = 0, .len = 0x1040,
 	.default_ot_rd_limit = 32,
 	.default_ot_wr_limit = 16,
-	.features = BIT(DPU_VBIF_QOS_REMAP) | BIT(DPU_VBIF_QOS_OTLIM),
-	.xin_halt_timeout = 0x4000,
-	.qos_rp_remap_size = 0x20,
-	.dynamic_ot_rd_tbl = {
-		.count = ARRAY_SIZE(msm8998_ot_rdwr_cfg),
-		.cfg = msm8998_ot_rdwr_cfg,
-		},
-	.dynamic_ot_wr_tbl = {
-		.count = ARRAY_SIZE(msm8998_ot_rdwr_cfg),
-		.cfg = msm8998_ot_rdwr_cfg,
-		},
-	.qos_rt_tbl = {
-		.npriority_lvl = ARRAY_SIZE(msm8998_rt_pri_lvl),
-		.priority_lvl = msm8998_rt_pri_lvl,
-		},
-	.qos_nrt_tbl = {
-		.npriority_lvl = ARRAY_SIZE(msm8998_nrt_pri_lvl),
-		.priority_lvl = msm8998_nrt_pri_lvl,
-		},
+	DPU_VBIF_8996_8998_COMMON
 	},
 };
 
@@ -511,25 +495,7 @@ static const struct dpu_vbif_cfg msm8998_vbif[] = {
 	.base = 0, .len = 0x1040,
 	.default_ot_rd_limit = 32,
 	.default_ot_wr_limit = 32,
-	.features = BIT(DPU_VBIF_QOS_REMAP) | BIT(DPU_VBIF_QOS_OTLIM),
-	.xin_halt_timeout = 0x4000,
-	.qos_rp_remap_size = 0x20,
-	.dynamic_ot_rd_tbl = {
-		.count = ARRAY_SIZE(msm8998_ot_rdwr_cfg),
-		.cfg = msm8998_ot_rdwr_cfg,
-		},
-	.dynamic_ot_wr_tbl = {
-		.count = ARRAY_SIZE(msm8998_ot_rdwr_cfg),
-		.cfg = msm8998_ot_rdwr_cfg,
-		},
-	.qos_rt_tbl = {
-		.npriority_lvl = ARRAY_SIZE(msm8998_rt_pri_lvl),
-		.priority_lvl = msm8998_rt_pri_lvl,
-		},
-	.qos_nrt_tbl = {
-		.npriority_lvl = ARRAY_SIZE(msm8998_nrt_pri_lvl),
-		.priority_lvl = msm8998_nrt_pri_lvl,
-		},
+	DPU_VBIF_8996_8998_COMMON
 	.memtype_count = 14,
 	.memtype = {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2},
 	},

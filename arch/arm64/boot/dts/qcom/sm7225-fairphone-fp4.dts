@@ -134,7 +134,7 @@
 		};
 
 		pa0-thermal {
-			thermal-sensors = <&pm6150l_adc_tm 1>;
+			thermal-sensors = <&pm6150l_adc_tm_real 1>;
 
 			trips {
 				active-config0 {
@@ -146,7 +146,7 @@
 		};
 
 		pa1-thermal {
-			thermal-sensors = <&pm6150l_adc_tm 0>;
+			thermal-sensors = <&pm6150l_adc_tm_real 0>;
 
 			trips {
 				active-config0 {
@@ -177,7 +177,7 @@
 		};
 
 		quiet-thermal {
-			thermal-sensors = <&pm6150l_adc_tm 3>;
+			thermal-sensors = <&pm6150l_adc_tm_real 3>;
 
 			trips {
 				active-config0 {
@@ -203,7 +203,7 @@
 		};
 
 		rfc-flash-thermal {
-			thermal-sensors = <&pm6150l_adc_tm 2>;
+			thermal-sensors = <&pm6150l_adc_tm_real 2>;
 
 			trips {
 				active-config0 {
@@ -746,7 +746,7 @@
 	};
 };
 
-&pm6150l_adc_tm {
+&pm6150l_adc_tm_real {
 	status = "okay";
 
 	pa-therm1@0 {

@@ -295,10 +295,17 @@ static int qpnp_tm_get_temp(struct thermal_zone_device *tz, int *temp)
 			return ret;
 	} else {
 		ret = iio_read_channel_processed(chip->adc, &mili_celsius);
-		if (ret < 0)
-			return ret;
-
-		chip->temp = mili_celsius;
+		if (ret < 0) {
+			/* ADC dead: fall back to HW stage decode instead of
+			 * returning error (dead zone => infinite shutdown latency). */
+			mutex_lock(&chip->lock);
+			ret = qpnp_tm_update_temp_no_adc(chip);
+			mutex_unlock(&chip->lock);
+			if (ret < 0)
+				return ret;
+		} else {
+			chip->temp = mili_celsius;
+		}
 	}
 
 	*temp = chip->temp;
@@ -332,13 +339,11 @@ static int qpnp_tm_update_critical_trip_temp(struct qpnp_tm_chip *chip,
 		threshold = THRESH_MAX -
 			((stage2_threshold_max - temp) /
 			 TEMP_THRESH_STEP);
-		disable_stage2_shutdown = true;
+		/* Keep HW stage2 armed at SW crit temp (LOS parity). */
 	} else {
 		threshold = THRESH_MAX;
 
-		if (chip->adc)
-			disable_stage2_shutdown = true;
-		else
+		if (!chip->adc)
 			dev_warn(chip->dev,
 				 "No ADC is configured and critical temperature %d mC is above the maximum stage 2 threshold of %ld mC! Configuring stage 2 shutdown at %ld mC.\n",
 				 temp, stage2_threshold_max, stage2_threshold_max);
@@ -761,6 +766,7 @@ static int qpnp_tm_probe(struct platform_device *pdev)
 	struct device_node *node;
 	u8 type, subtype, dig_major, dig_minor;
 	u32 res, dig_revision;
+	unsigned long irqflags;
 	int ret, irq;
 
 	node = pdev->dev.of_node;
@@ -876,8 +882,13 @@ static int qpnp_tm_probe(struct platform_device *pdev)
 
 	devm_thermal_add_hwmon_sysfs(&pdev->dev, chip->tz_dev);
 
+	/* GEN2 signal is high iff stage > 0: request both edges. */
+	irqflags = IRQF_ONESHOT;
+	if (chip->subtype == QPNP_TM_SUBTYPE_GEN2)
+		irqflags |= IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING;
+
 	ret = devm_request_threaded_irq(&pdev->dev, irq, NULL, qpnp_tm_isr,
-					IRQF_ONESHOT, node->name, chip);
+					irqflags, node->name, chip);
 	if (ret < 0)
 		return ret;
 

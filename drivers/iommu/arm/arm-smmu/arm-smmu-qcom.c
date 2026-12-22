@@ -72,6 +72,8 @@ static void qcom_smmu_tlb_sync(struct arm_smmu_device *smmu, int page,
 		udelay(delay);
 	}
 
+	dev_err_ratelimited(smmu->dev,
+			    "TLB sync timed out -- SMMU may be deadlocked\n");
 	qcom_smmu_tlb_sync_debug(smmu);
 }
 
@@ -392,6 +394,8 @@ static const struct of_device_id qcom_smmu_client_of_match[] __maybe_unused = {
 	{ .compatible = "qcom,sm6115-mdss" },
 	{ .compatible = "qcom,sm6350-mdss" },
 	{ .compatible = "qcom,sm6375-mdss" },
+	{ .compatible = "qcom,sm7150-mdss" },
+	{ .compatible = "qcom,sm7150-dpu" },
 	{ .compatible = "qcom,sm8150-mdss" },
 	{ .compatible = "qcom,sm8250-mdss" },
 	{ .compatible = "qcom,sm8450-mdss" },
@@ -768,6 +772,7 @@ static int qcom_smmu_tbu_probe(struct platform_device *pdev)
 static const struct of_device_id qcom_smmu_tbu_of_match[] = {
 	{ .compatible = "qcom,sc7280-tbu" },
 	{ .compatible = "qcom,sdm845-tbu" },
+	{ .compatible = "qcom,sm7150-tbu" },
 	{ }
 };
 

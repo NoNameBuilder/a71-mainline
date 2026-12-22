@@ -84,8 +84,9 @@ static DEFINE_MUTEX(hwspinlock_tree_lock);
  * should decide between spin_trylock, spin_trylock_irq and
  * spin_trylock_irqsave.
  *
- * Returns: %0 if we successfully locked the hwspinlock or -EBUSY if
- * the hwspinlock was already taken.
+ * Returns: %0 if we successfully locked the hwspinlock, -EBUSY if
+ * the hwspinlock was already taken, or a negative error returned by
+ * the bank trylock operation.
  *
  * This function will never sleep.
  */
@@ -132,8 +133,14 @@ int __hwspin_trylock(struct hwspinlock *hwlock, int mode, unsigned long *flags)
 	/* try to take the hwspinlock device */
 	ret = hwlock->bank->ops->trylock(hwlock);
 
-	/* if hwlock is already taken, undo spin_trylock_* and exit */
-	if (!ret) {
+	/*
+	 * If hwlock is already taken (ret == 0) or the bank trylock
+	 * failed with a negative error (e.g. regmap I/O error in the
+	 * qcom driver), undo spin_trylock_* and exit. A negative ret
+	 * must never fall through to the success path below: the
+	 * caller would believe it holds a lock owned by a remote core.
+	 */
+	if (ret <= 0) {
 		switch (mode) {
 		case HWLOCK_IRQSTATE:
 			spin_unlock_irqrestore(&hwlock->lock, *flags);
@@ -150,7 +157,7 @@ int __hwspin_trylock(struct hwspinlock *hwlock, int mode, unsigned long *flags)
 			break;
 		}
 
-		return -EBUSY;
+		return ret < 0 ? ret : -EBUSY;
 	}
 
 	/*
@@ -210,7 +217,8 @@ int __hwspin_lock_timeout(struct hwspinlock *hwlock, unsigned int to,
 					int mode, unsigned long *flags)
 {
 	int ret;
-	unsigned long expire, atomic_delay = 0;
+	unsigned long expire;
+	u64 atomic_delay = 0;
 
 	expire = msecs_to_jiffies(to) + jiffies;
 
@@ -225,13 +233,21 @@ int __hwspin_lock_timeout(struct hwspinlock *hwlock, unsigned int to,
 		 * us to try again
 		 */
 		if (mode == HWLOCK_IN_ATOMIC) {
+			/*
+			 * Compare in u64 microseconds: to * 1000 in
+			 * unsigned int overflows for large timeouts, and
+			 * checking before the delay avoids overshooting
+			 * a zero timeout by one retry delay.
+			 */
+			if (atomic_delay >= (u64)to * 1000ULL)
+				return -ETIMEDOUT;
 			udelay(HWSPINLOCK_RETRY_DELAY_US);
 			atomic_delay += HWSPINLOCK_RETRY_DELAY_US;
-			if (atomic_delay > to * 1000)
-				return -ETIMEDOUT;
 		} else {
-			if (time_is_before_eq_jiffies(expire))
+			if (time_is_before_eq_jiffies(expire)) {
+				pr_err("hwspinlock timeout after %u ms\n", to);
 				return -ETIMEDOUT;
+			}
 		}
 
 		/*

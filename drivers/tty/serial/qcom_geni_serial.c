@@ -431,6 +431,13 @@ static int qcom_geni_serial_poll_init(struct uart_port *uport)
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
 	int ret;
 
+	/* LOS powers SE resources before first register access;
+	 * otherwise proto/poll reads run with clks possibly off
+	 * and console output silently vanishes. */
+	ret = geni_serial_resources_on(uport);
+	if (ret)
+		return ret;
+
 	if (!port->setup) {
 		ret = qcom_geni_serial_port_setup(uport);
 		if (ret)
@@ -1263,6 +1270,22 @@ static int qcom_geni_serial_startup(struct uart_port *uport)
 	qcom_geni_serial_start_rx(uport);
 	uart_port_unlock_irq(uport);
 
+	/*
+	 * Drop bytes left in the RX FIFO by the bootloader or a previous
+	 * user of the port.  HCI and other framed protocols treat the first
+	 * stale byte as a packet type and abort frame reassembly; console
+	 * ports keep their input.
+	 */
+	if (!uart_console(uport)) {
+		for (int i = 0; i < 64; i++) {
+			u32 status = readl(uport->membase + SE_GENI_RX_FIFO_STATUS);
+
+			if (!(status & RX_FIFO_WC_MSK))
+				break;
+			readl(uport->membase + SE_GENI_RX_FIFOn);
+		}
+	}
+
 	enable_irq(uport->irq);
 
 	return 0;
@@ -1415,6 +1438,8 @@ static void qcom_geni_serial_set_termios(struct uart_port *uport,
 }
 
 #ifdef CONFIG_SERIAL_QCOM_GENI_CONSOLE
+static int geni_serial_resources_on(struct uart_port *uport);
+
 static int qcom_geni_console_setup(struct console *co, char *options)
 {
 	struct uart_port *uport;
@@ -1436,13 +1461,15 @@ static int qcom_geni_console_setup(struct console *co, char *options)
 
 	uport = &port->uport;
 
-	if (unlikely(!uport->membase))
+	if (unlikely(!uport->membase)) {
 		return -ENXIO;
+	}
 
 	if (!port->setup) {
 		ret = qcom_geni_serial_port_setup(uport);
-		if (ret)
+		if (ret) {
 			return ret;
+		}
 	}
 
 	if (options)

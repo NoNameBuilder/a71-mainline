@@ -4,6 +4,7 @@
 #include <dt-bindings/sound/qcom,q6afe.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
+#include <linux/string.h>
 #include <sound/soc.h>
 #include <sound/soc-dapm.h>
 #include <sound/pcm.h>
@@ -96,6 +97,14 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
 		snd_soc_dai_set_fmt(cpu_dai, fmt);
 		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
 		break;
+	case SECONDARY_MI2S_TX:
+		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S;
+		snd_soc_dai_set_sysclk(cpu_dai,
+			Q6AFE_LPASS_CLK_ID_SEC_MI2S_IBIT,
+			MI2S_BCLK_RATE, SNDRV_PCM_STREAM_CAPTURE);
+		snd_soc_dai_set_fmt(cpu_dai, fmt);
+		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
+		break;
 	case TERTIARY_MI2S_RX:
 		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S;
 		snd_soc_dai_set_sysclk(cpu_dai,
@@ -145,7 +154,20 @@ static void sm8250_add_be_ops(struct snd_soc_card *card)
 		if (link->no_pcm == 1) {
 			link->init = sm8250_snd_init;
 			link->exit = sm8250_snd_exit;
-			link->be_hw_params_fixup = sm8250_be_hw_params_fixup;
+			/*
+			 * bt-sco dummy codec DAIs run at 8/16 kHz mono; the
+			 * generic 48 kHz/2ch BE fixup breaks them, so skip
+			 * the fixup for bt-sco links only.
+			 */
+			if (link->num_codecs && link->codecs[0].dai_name &&
+			    (!strcmp(link->codecs[0].dai_name, "bt-sco-pcm") ||
+			     !strcmp(link->codecs[0].dai_name, "bt-sco-pcm-wb")))
+				dev_info(card->dev,
+					 "%s: bt-sco link, skipping 48kHz/2ch BE fixup\n",
+					 link->name);
+			else
+				link->be_hw_params_fixup =
+					sm8250_be_hw_params_fixup;
 			link->ops = &sm8250_be_ops;
 		}
 	}
@@ -185,6 +207,7 @@ static const struct of_device_id snd_sm8250_dt_match[] = {
 	{ .compatible = "fairphone,fp5-sndcard", .data = "qcm6490" },
 	{ .compatible = "qcom,qrb4210-rb2-sndcard", .data = "sm4250" },
 	{ .compatible = "qcom,qrb5165-rb5-sndcard", .data = "sm8250" },
+	{ .compatible = "qcom,sm7150-sndcard", .data = "sm7150" },
 	{ .compatible = "qcom,sm8250-sndcard", .data = "sm8250" },
 	{}
 };
@@ -196,6 +219,7 @@ static struct platform_driver snd_sm8250_driver = {
 	.driver = {
 		.name = "snd-sm8250",
 		.of_match_table = snd_sm8250_dt_match,
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 };
 module_platform_driver(snd_sm8250_driver);

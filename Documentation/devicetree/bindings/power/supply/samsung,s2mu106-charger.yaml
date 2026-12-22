@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/power/supply/samsung,s2mu106-charger.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung S2MU106 Charger
+
+maintainers:
+  - Sam Protsenko <semen.protsenko@linaro.org>
+
+description: |
+  The Samsung S2MU106 charger on the Galaxy A71 (SM-A715F). Communicates
+  over I2C; in the A71 board DT it sits on an i2c-gpio bitbang bus.
+
+properties:
+  compatible:
+    enum:
+      - samsung,s2mu106-charger
+
+  reg:
+    maxItems: 1
+    description: I2C slave address (typically 0x66)
+
+  battery,chg_float_voltage:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Charging float voltage in mV
+
+required:
+  - compatible
+  - reg
+
+additionalProperties: false
+
+examples:
+  - |
+    charger@66 {
+        compatible = "samsung,s2mu106-charger";
+        reg = <0x66>;
+        battery,chg_float_voltage = <4350>;
+    };

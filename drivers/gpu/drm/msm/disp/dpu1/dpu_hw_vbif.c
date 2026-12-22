@@ -26,6 +26,8 @@
 #define VBIF_OUT_WR_LIM_CONF0		0x00D4
 #define VBIF_OUT_AXI_AMEMTYPE_CONF0	0x0160
 #define VBIF_OUT_AXI_AMEMTYPE_CONF1	0x0164
+#define VBIF_OUT_AXI_ASHARED		0x0170
+#define VBIF_OUT_AXI_AINNERSHARED	0x0174
 #define VBIF_XIN_PND_ERR		0x0190
 #define VBIF_XIN_SRC_ERR		0x0194
 #define VBIF_XIN_CLR_ERR		0x019C
@@ -82,6 +84,9 @@ static void dpu_hw_set_mem_type(struct dpu_hw_vbif *vbif,
 	reg_val &= ~(0x7 << bit_off);
 	reg_val |= (value & 0x7) << bit_off;
 	DPU_REG_WRITE(c, reg_off, reg_val);
+	/* disable outer/inner shareable (DS sde_hw_set_mem_type_v1, ATOLL) */
+	DPU_REG_WRITE(c, VBIF_OUT_AXI_ASHARED, 0);
+	DPU_REG_WRITE(c, VBIF_OUT_AXI_AINNERSHARED, 0);
 }
 
 static void dpu_hw_set_limit_conf(struct dpu_hw_vbif *vbif,

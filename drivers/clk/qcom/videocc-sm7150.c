@@ -5,6 +5,7 @@
  */
 
 #include <linux/clk-provider.h>
+#include <linux/io.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
@@ -19,6 +20,9 @@
 #include "clk-regmap.h"
 #include "clk-pll.h"
 #include "gdsc.h"
+
+/* LOS: efuse bit disabling iris multipipe (LOS name: IRIS_DISBALE_MULTIPIPE, sic) */
+#define IRIS_DISABLE_MULTIPIPE	10
 
 enum {
 	DT_BI_TCXO,
@@ -92,6 +96,12 @@ static const struct freq_tbl ftbl_videocc_iris_clk_src[] = {
 	F(365000000, P_VIDEOCC_PLL0_OUT_MAIN, 2, 0, 0),
 	F(444000000, P_VIDEOCC_PLL0_OUT_MAIN, 2, 0, 0),
 	F(533000000, P_VIDEOCC_PLL0_OUT_MAIN, 2, 0, 0),
+	{ }
+};
+
+/* LOS ftbl_video_cc_iris_multipipe_clk_src (efuse fixup only) */
+static const struct freq_tbl ftbl_videocc_iris_multipipe_clk_src[] = {
+	F(200000000, P_VIDEOCC_PLL0_OUT_MAIN, 2, 0, 0),
 	{ }
 };
 
@@ -328,6 +338,42 @@ static const struct of_device_id videocc_sm7150_match_table[] = {
 };
 MODULE_DEVICE_TABLE(of, videocc_sm7150_match_table);
 
+/*
+ * LOS video_multipipe_fixup(): if efuse bit10 (IRIS_DISABLE_MULTIPIPE)
+ * is set, PLL0 must be programmed with l=0x14 (not 0x19) and iris is
+ * single-rate 200 MHz. LOS also rewrites rate_max[VDD_*]; mainline
+ * clk_rcg2 has no vdd_class/rate_max, so those writes are dropped.
+ * Must run before clk_fabia_pll_configure(). Runtime-guarded: no
+ * "efuse" resource, a short resource, or a failed mapping is a
+ * no-op (assume multipipe capable, stock rates).
+ */
+static void videocc_multipipe_fixup(struct platform_device *pdev)
+{
+	struct resource *res;
+	void __iomem *base;
+	u32 val;
+
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "efuse");
+	if (!res || resource_size(res) < sizeof(u32))
+		return;
+
+	/* The videocc efuse window sits inside the qfprom region, so an
+	 * exclusive devm_ioremap_resource() would steal it and make the
+	 * qfprom driver fail with -EBUSY (gpu speed bin, qusb2 trim).
+	 * Map it non-exclusively for the read-only efuse bit. */
+	base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
+	if (!base)
+		return;
+
+	val = readl_relaxed(base);
+	if ((val >> IRIS_DISABLE_MULTIPIPE) & 0x1) {
+		videocc_pll0_config.l = 0x14;
+		videocc_iris_clk_src.freq_tbl =
+			ftbl_videocc_iris_multipipe_clk_src;
+		dev_info(&pdev->dev, "iris multipipe disabled by efuse\n");
+	}
+}
+
 static int videocc_sm7150_probe(struct platform_device *pdev)
 {
 	struct regmap *regmap;
@@ -335,6 +381,8 @@ static int videocc_sm7150_probe(struct platform_device *pdev)
 	regmap = qcom_cc_map(pdev, &videocc_sm7150_desc);
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);
+
+	videocc_multipipe_fixup(pdev);
 
 	clk_fabia_pll_configure(&videocc_pll0, regmap, &videocc_pll0_config);
 

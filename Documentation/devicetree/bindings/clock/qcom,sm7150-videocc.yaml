@@ -21,6 +21,31 @@ properties:
   compatible:
     const: qcom,sm7150-videocc
 
+  reg:
+    minItems: 1
+    maxItems: 2
+    items:
+      - description: Video CC registers
+      - description: |
+          Efuse word holding IRIS_DISABLE_MULTIPIPE (bit 10).
+          Optional; when absent the driver assumes multipipe capable.
+
+  reg-names:
+    minItems: 1
+    maxItems: 2
+    items:
+      - const: cc_base
+      - const: efuse
+
+  '#clock-cells':
+    const: 1
+
+  '#reset-cells':
+    const: 1
+
+  '#power-domain-cells':
+    const: 1
+
   clocks:
     items:
       - description: Board XO source
@@ -31,13 +56,19 @@ properties:
     description:
       CX power domain.
 
+  required-opps:
+    description:
+      CX performance level to vote when the domain is powered. This
+      controller is in the RPMh CX domain, so the vote is expressed as
+      an OPP of the RPMhPD provider.
+
 required:
   - compatible
+  - reg
   - clocks
+  - '#clock-cells'
+  - '#reset-cells'
   - power-domains
-
-allOf:
-  - $ref: qcom,gcc.yaml#
 
 unevaluatedProperties: false
 
@@ -47,7 +78,9 @@ examples:
     #include <dt-bindings/power/qcom,rpmhpd.h>
     videocc: clock-controller@ab00000 {
       compatible = "qcom,sm7150-videocc";
-      reg = <0x0ab00000 0x10000>;
+      reg = <0x0ab00000 0x10000>,
+            <0x00786018 0x4>;
+      reg-names = "cc_base", "efuse";
       clocks = <&rpmhcc RPMH_CXO_CLK>,
                <&rpmhcc RPMH_CXO_CLK_A>;
       power-domains = <&rpmhpd RPMHPD_CX>;

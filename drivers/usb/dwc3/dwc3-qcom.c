@@ -4,6 +4,7 @@
  * Inspired by dwc3-of-simple.c
  */
 
+#include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/clk.h>
@@ -21,6 +22,7 @@
 #include <linux/usb.h>
 #include "core.h"
 #include "glue.h"
+#include "io.h"
 
 /* USB QSCRATCH Hardware registers */
 #define QSCRATCH_HS_PHY_CTRL			0x10
@@ -31,6 +33,7 @@
 #define LANE0_PWR_PRESENT			BIT(24)
 
 #define QSCRATCH_GENERAL_CFG			0x08
+#define QSCRATCH_CGCTL				0x28
 #define PIPE_UTMI_CLK_SEL			BIT(0)
 #define PIPE3_PHYSTATUS_SW			BIT(3)
 #define PIPE_UTMI_CLK_DIS			BIT(8)
@@ -85,6 +88,7 @@ struct dwc3_qcom {
 	struct icc_path		*icc_path_apps;
 
 	enum usb_role		current_role;
+	bool			select_utmi_as_pipe_clk;
 };
 
 #define to_dwc3_qcom(d) container_of((d), struct dwc3_qcom, dwc)
@@ -570,10 +574,7 @@ static void dwc3_qcom_set_role_notifier(struct dwc3 *dwc, enum usb_role next_rol
 		return;
 	}
 
-	if (qcom->current_role == USB_ROLE_DEVICE)
-		dwc3_qcom_vbus_override_enable(qcom, false);
-	else if (qcom->current_role != USB_ROLE_DEVICE)
-		dwc3_qcom_vbus_override_enable(qcom, true);
+	dwc3_qcom_vbus_override_enable(qcom, next_role == USB_ROLE_DEVICE);
 
 	pm_runtime_mark_last_busy(qcom->dev);
 	pm_runtime_put_sync(qcom->dev);
@@ -583,6 +584,35 @@ static void dwc3_qcom_set_role_notifier(struct dwc3 *dwc, enum usb_role next_rol
 	 * internally by mutex lock.
 	 */
 	qcom->current_role = next_role;
+}
+
+static void dwc3_qcom_qscratch_restore(struct dwc3_qcom *qcom)
+{
+	if (qcom->select_utmi_as_pipe_clk)
+		dwc3_qcom_select_utmi_clk(qcom);
+	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_CGCTL, 0x18);
+	/* CORESOFTRESET clears GCTL; re-set DSBLCLKGTNG if DT asks
+	 * (core.c sets it only at init). */
+	if (device_property_read_bool(qcom->dev, "snps,disable-clk-gating"))
+		dwc3_writel(&qcom->dwc, DWC3_GCTL,
+			    dwc3_readl(&qcom->dwc, DWC3_GCTL) | DWC3_GCTL_DSBLCLKGTNG);
+	if (qcom->current_role == USB_ROLE_DEVICE)
+		dwc3_qcom_vbus_override_enable(qcom, true);
+}
+
+static void dwc3_qcom_post_set_role(struct dwc3 *dwc, enum usb_role role)
+{
+	struct dwc3_qcom *qcom = to_dwc3_qcom(dwc);
+
+	/*
+	 * Sync current_role from the role core actually set.
+	 * pre_set_role is bypassed by extcon/OTG/debugfs callers and
+	 * reports USB_ROLE_NONE when core fell back to the default
+	 * HOST/DEVICE mode in dwc3_set_prtcap().
+	 */
+	qcom->current_role = role;
+	dwc3_qcom_vbus_override_enable(qcom, role == USB_ROLE_DEVICE);
+	dwc3_qcom_qscratch_restore(qcom);
 }
 
 static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
@@ -598,6 +628,11 @@ static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
 	if (!is_on)
 		return;
 
+	/* LOS re-applies UTMI select + CGCTL after every core reset
+	 * (POST_RESET_EVENT); run_stop=on follows soft resets. */
+	if (qcom->select_utmi_as_pipe_clk)
+		dwc3_qcom_select_utmi_clk(qcom);
+	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_CGCTL, 0x18);
 	dwc3_qcom_vbus_override_enable(qcom, true);
 	pm_runtime_mark_last_busy(qcom->dev);
 }
@@ -605,6 +640,7 @@ static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
 struct dwc3_glue_ops dwc3_qcom_glue_ops = {
 	.pre_set_role	= dwc3_qcom_set_role_notifier,
 	.pre_run_stop	= dwc3_qcom_run_stop_notifier,
+	.post_set_role	= dwc3_qcom_post_set_role,
 };
 
 static int dwc3_qcom_probe(struct platform_device *pdev)
@@ -668,6 +704,9 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 		goto clk_disable;
 	}
 
+	/* CGCTL: RAM master clock (LOS dwc3_msm_qscratch_reg_init). */
+	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_CGCTL, 0x18);
+
 	ret = dwc3_qcom_setup_irq(qcom, pdev);
 	if (ret) {
 		dev_err(dev, "failed to setup IRQs, err=%d\n", ret);
@@ -680,6 +719,7 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	 */
 	ignore_pipe_clk = device_property_read_bool(dev,
 				"qcom,select-utmi-as-pipe-clk");
+	qcom->select_utmi_as_pipe_clk = ignore_pipe_clk;
 	if (ignore_pipe_clk)
 		dwc3_qcom_select_utmi_clk(qcom);
 
@@ -710,6 +750,9 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 		goto clk_disable;
 	}
 
+	/* Core soft-reset in core_probe may clear qscratch bits. */
+	dwc3_qcom_qscratch_restore(qcom);
+
 	ret = dwc3_qcom_interconnect_init(qcom);
 	if (ret)
 		goto remove_core;
@@ -718,6 +761,7 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	device_init_wakeup(&pdev->dev, wakeup_source);
 
 	qcom->is_suspended = false;
+
 
 	return 0;
 
@@ -781,6 +825,8 @@ static int dwc3_qcom_pm_resume(struct device *dev)
 	if (ret)
 		return ret;
 
+	dwc3_qcom_qscratch_restore(qcom);
+
 	return 0;
 }
 
@@ -821,7 +867,13 @@ static int dwc3_qcom_runtime_resume(struct device *dev)
 	if (ret)
 		return ret;
 
-	return dwc3_runtime_resume(&qcom->dwc);
+	ret = dwc3_runtime_resume(&qcom->dwc);
+	if (ret)
+		return ret;
+
+	dwc3_qcom_qscratch_restore(qcom);
+
+	return 0;
 }
 
 static int dwc3_qcom_runtime_idle(struct device *dev)

@@ -609,9 +609,12 @@ int geni_se_resources_off(struct geni_se *se)
 }
 EXPORT_SYMBOL_GPL(geni_se_resources_off);
 
+int geni_se_clk_tbl_get(struct geni_se *se, unsigned long **tbl);
+
 static int geni_se_clks_on(struct geni_se *se)
 {
-	int ret;
+	unsigned long rate, alt = 0, *tbl;
+	int ret, ret2, n, i;
 	struct geni_wrapper *wrapper = se->wrapper;
 
 	ret = clk_bulk_prepare_enable(wrapper->num_clks, wrapper->clks);
@@ -619,8 +622,65 @@ static int geni_se_clks_on(struct geni_se *se)
 		return ret;
 
 	ret = clk_prepare_enable(se->clk);
-	if (ret)
+	if (ret) {
 		clk_bulk_disable_unprepare(wrapper->num_clks, wrapper->clks);
+		return ret;
+	}
+
+	/*
+	 * ponytail: force the SE RCG root to actually configure.
+	 * clk_rcg2_ops has no .enable, so prepare_enable() only votes
+	 * the branch CBCR; with clk_ignore_unused a bootloader-off
+	 * RCG root stays off and the first SE register access wedges
+	 * the CPU on the fabric (a80000 lockup, HEAD b1e1535).
+	 * clk_set_rate(same rate) is a no-op (clk core bail,
+	 * clk.c:2529), so set a different table rate first, then
+	 * back: both calls reach clk_rcg2_configure()+update_config()
+	 * (bounded 500xudelay poll of CMD_UPDATE, clk-rcg2.c:127)
+	 * and fail loudly instead. Applies to all SEs (each has its
+	 * own RCG src; shared PLL parents never reprogram). SE is
+	 * idle here: every caller resumes from off before any xfer.
+	 * Drop when the clk core enables RCG roots directly.
+	 */
+	rate = clk_round_rate(se->clk, clk_get_rate(se->clk));
+	if (!rate) {
+		ret = -EINVAL;
+		goto err;
+	}
+
+	n = geni_se_clk_tbl_get(se, &tbl);
+	if (n < 0) {
+		ret = n;
+		goto err;
+	}
+
+	/* Lowest table rate != current: brief dip, never overspeeds. */
+	for (i = 0; i < n; i++) {
+		if (tbl[i] != rate &&
+		    clk_round_rate(se->clk, tbl[i]) == tbl[i]) {
+			alt = tbl[i];
+			break;
+		}
+	}
+
+	if (alt) {
+		ret = clk_set_rate(se->clk, alt);
+		if (!ret)
+			ret = clk_set_rate(se->clk, rate);
+		if (ret) {
+			ret2 = clk_set_rate(se->clk, rate);
+			if (ret2)
+				dev_err(se->dev,
+					"SE clk restore to %lu failed: %d (orig %d)\n",
+					rate, ret2, ret);
+			goto err;
+		}
+	}
+	return 0;
+
+err:
+	clk_disable_unprepare(se->clk);
+	clk_bulk_disable_unprepare(wrapper->num_clks, wrapper->clks);
 	return ret;
 }
 

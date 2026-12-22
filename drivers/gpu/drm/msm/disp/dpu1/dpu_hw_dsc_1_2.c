@@ -18,12 +18,6 @@
 
 /* DPU_DSC_ENC register offsets */
 #define ENC_DF_CTRL                0x00
-#define ENC_GENERAL_STATUS         0x04
-#define ENC_HSLICE_STATUS          0x08
-#define ENC_OUT_STATUS             0x0C
-#define ENC_INT_STAT               0x10
-#define ENC_INT_CLR                0x14
-#define ENC_INT_MASK               0x18
 #define DSC_MAIN_CONF              0x30
 #define DSC_PICTURE_SIZE           0x34
 #define DSC_SLICE_SIZE             0x38
@@ -55,8 +49,6 @@
 /* DPU_DSC_CTL register offsets */
 #define DSC_CTL                    0x00
 #define DSC_CFG                    0x04
-#define DSC_DATA_IN_SWAP           0x08
-#define DSC_CLK_CTRL               0x0C
 
 static int _dsc_calc_output_buf_max_addr(struct dpu_hw_dsc *hw_dsc, int num_softslice)
 {

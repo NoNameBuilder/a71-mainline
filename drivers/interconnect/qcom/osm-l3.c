@@ -129,6 +129,7 @@ static int qcom_osm_l3_set(struct icc_node *src, struct icc_node *dst)
 	}
 
 	writel_relaxed(index, qp->base + qp->reg_perf_state);
+	readl_relaxed(qp->base + REG_ENABLE); /* clk_osm_mb() fence (LOS) */
 
 	return 0;
 }
@@ -154,6 +155,7 @@ static int qcom_osm_l3_probe(struct platform_device *pdev)
 	size_t num_nodes;
 	struct clk *clk;
 	int ret;
+
 
 	clk = clk_get(&pdev->dev, "xo");
 	if (IS_ERR(clk))
@@ -273,6 +275,7 @@ static const struct of_device_id osm_l3_of_match[] = {
 	{ .compatible = "qcom,sc7280-epss-l3", .data = &epss_l3_perf_state },
 	{ .compatible = "qcom,sdm845-osm-l3", .data = &osm_l3 },
 	{ .compatible = "qcom,sm8150-osm-l3", .data = &osm_l3 },
+	{ .compatible = "qcom,sm7150-osm-l3", .data = &osm_l3 },
 	{ .compatible = "qcom,sc8180x-osm-l3", .data = &osm_l3 },
 	{ .compatible = "qcom,sm8250-epss-l3", .data = &epss_l3_perf_state },
 	{ }

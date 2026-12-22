@@ -30,6 +30,7 @@
 #include <linux/uio.h>
 #include <linux/uaccess.h>
 #include <linux/security.h>
+#include <linux/mst_ctrl.h>
 
 #define DEVMEM_MINOR	1
 #define DEVPORT_MINOR	4
@@ -701,6 +702,9 @@ static const struct memdev {
 	[9] = { "urandom", &urandom_fops, FMODE_NOWAIT, 0666 },
 #ifdef CONFIG_PRINTK
 	[11] = { "kmsg", &kmsg_fops, 0, 0644 },
+#endif
+#ifdef CONFIG_MST_LDO
+	[12] = { "mst_ctrl", 0666, &mst_ctrl_fops, 0 },
 #endif
 };
 

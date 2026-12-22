@@ -129,6 +129,7 @@ struct rpmh_vreg {
 	bool				always_wait_for_ack;
 
 	int				enabled;
+	int				mode_data;
 	bool				bypassed;
 	int				voltage_selector;
 	unsigned int			mode;
@@ -283,7 +284,18 @@ static int rpmh_regulator_vrm_set_mode_bypass(struct rpmh_vreg *vreg,
 	else
 		cmd.data = pmic_mode;
 
-	return rpmh_regulator_send_request(vreg, &cmd, true);
+	{
+		/* Async-safe when decreasing (HPM->LPM): RPMh serializes
+		 * same-resource via inflight claim; wait only when the
+		 * new mode value increases (LOS aggregate parity). */
+		bool wait = vreg->always_wait_for_ack ||
+			    cmd.data > vreg->mode_data;
+		int ret = rpmh_regulator_send_request(vreg, &cmd, wait);
+
+		if (!ret)
+			vreg->mode_data = cmd.data;
+		return ret;
+	}
 }
 
 static int rpmh_regulator_vrm_set_mode(struct regulator_dev *rdev,
@@ -449,6 +461,7 @@ static int rpmh_regulator_init_vreg(struct rpmh_vreg *vreg, struct device *dev,
 	vreg->rdesc.supply_name = rpmh_data->supply_name;
 	vreg->hw_data = rpmh_data->hw_data;
 
+	vreg->mode_data = -1;
 	vreg->enabled = -EINVAL;
 	vreg->voltage_selector = -ENOTRECOVERABLE;
 	vreg->mode = REGULATOR_MODE_INVALID;
@@ -470,6 +483,40 @@ static int rpmh_regulator_init_vreg(struct rpmh_vreg *vreg, struct device *dev,
 	init_data = of_get_regulator_init_data(dev, node, &vreg->rdesc);
 	if (!init_data)
 		return -ENOMEM;
+
+	/*
+	 * A bootloader overlay may force a fixed voltage that falls
+	 * between two linear steps (e.g. 3300000 uV on an 8 mV grid LDO);
+	 * the regulator core then computes an empty constraint
+	 * intersection and registration fails. Widen such a fixed
+	 * constraint to the neighbouring steps.
+	 */
+	if (vreg->rdesc.linear_ranges &&
+	    init_data->constraints.min_uV &&
+	    init_data->constraints.min_uV == init_data->constraints.max_uV) {
+		unsigned int target = init_data->constraints.min_uV;
+		int i;
+
+		for (i = 0; i < vreg->rdesc.n_linear_ranges; i++) {
+			const struct linear_range *r =
+				&vreg->rdesc.linear_ranges[i];
+			unsigned int lo, hi;
+
+			if (!r->step || target < r->min ||
+			    target > linear_range_get_max_value(r))
+				continue;
+
+			lo = r->min + (target - r->min) / r->step * r->step;
+			hi = lo + r->step;
+			if (lo < target && hi <= linear_range_get_max_value(r)) {
+				init_data->constraints.min_uV = lo;
+				init_data->constraints.max_uV = hi;
+				init_data->constraints.valid_ops_mask |=
+					REGULATOR_CHANGE_VOLTAGE;
+			}
+			break;
+		}
+	}
 
 	if (rpmh_data->hw_data->regulator_type == XOB &&
 	    init_data->constraints.min_uV &&

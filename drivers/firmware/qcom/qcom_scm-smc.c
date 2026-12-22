@@ -204,7 +204,12 @@ int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
 						      SCM_SMC_FIRST_EXT_IDX]);
 		}
 
-		smc.args[SCM_SMC_LAST_REG_IDX] = qcom_tzmem_to_phys(args_virt);
+		phys_addr_t args_phys = qcom_tzmem_to_phys(args_virt);
+
+		if (!args_phys)
+			return -ENOMEM;
+
+		smc.args[SCM_SMC_LAST_REG_IDX] = args_phys;
 	}
 
 	ret = __scm_smc_do(dev, &smc, &smc_res, atomic);

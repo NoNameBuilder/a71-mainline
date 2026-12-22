@@ -7,6 +7,16 @@ source "drivers/iio/common/cros_ec_sensors/Kconfig"
 source "drivers/iio/common/hid-sensors/Kconfig"
 source "drivers/iio/common/inv_sensors/Kconfig"
 source "drivers/iio/common/ms_sensors/Kconfig"
+
+config QCOM_ADSP_SENSORS
+	tristate "Qualcomm ADSP sensors"
+	depends on IIO && QCOM_FASTRPC && QCOM_PDR_HELPERS
+	help
+	  Say yes here to build support for Qualcomm ADSP sensors.
+
+	  E0 skeleton: tracks the ADSP sensor protection domain via
+	  PDR only. No FastRPC protocol or IIO sensor registration yet.
+
 source "drivers/iio/common/scmi_sensors/Kconfig"
 source "drivers/iio/common/ssp_sensors/Kconfig"
 source "drivers/iio/common/st_sensors/Kconfig"

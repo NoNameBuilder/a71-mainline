@@ -101,6 +101,7 @@
 #define CAMCC_SLEEP_CLK_SRC					88
 #define CAMCC_SLOW_AHB_CLK_SRC					89
 #define CAMCC_XO_CLK_SRC					90
+#define CAMCC_GDSC_CLK					91
 
 /* CAMCC GDSCRs */
 #define BPS_GDSC						0

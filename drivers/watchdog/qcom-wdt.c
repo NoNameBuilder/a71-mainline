@@ -65,7 +65,9 @@ struct qcom_wdt *to_qcom_wdt(struct watchdog_device *wdd)
 static irqreturn_t qcom_wdt_isr(int irq, void *arg)
 {
 	struct watchdog_device *wdd = arg;
+	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
 
+	writel(1, wdt_addr(wdt, WDT_RST)); /* emerg pet (LOS parity) */
 	watchdog_notify_pretimeout(wdd);
 
 	return IRQ_HANDLED;
@@ -103,6 +105,14 @@ static int qcom_wdt_ping(struct watchdog_device *wdd)
 static int qcom_wdt_set_timeout(struct watchdog_device *wdd,
 				unsigned int timeout)
 {
+	/*
+	 * max_hw_heartbeat_ms (below) makes the core skip its
+	 * max_timeout check in watchdog_timeout_invalid(); keep
+	 * rejecting timeouts the HW counter cannot represent.
+	 */
+	if (timeout > wdd->max_timeout)
+		return -EINVAL;
+
 	wdd->timeout = timeout;
 	return qcom_wdt_start(wdd);
 }
@@ -139,13 +149,6 @@ static int qcom_wdt_restart(struct watchdog_device *wdd, unsigned long action,
 
 	mdelay(150);
 	return 0;
-}
-
-static int qcom_wdt_is_running(struct watchdog_device *wdd)
-{
-	struct qcom_wdt *wdt = to_qcom_wdt(wdd);
-
-	return (readl(wdt_addr(wdt, WDT_EN)) & QCOM_WDT_ENABLE);
 }
 
 static const struct watchdog_ops qcom_wdt_ops = {
@@ -285,29 +288,55 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 	watchdog_init_timeout(&wdt->wdd, 0, dev);
 
 	/*
-	 * If WDT is already running, call WDT start which
-	 * will stop the WDT, set timeouts as bootloader
-	 * might use different ones and set running bit
-	 * to inform the WDT subsystem to ping the WDT
+	 * Pet from the core worker while ACTIVE, not only from the
+	 * fd holder: with max_hw_heartbeat_ms=0 watchdog_need_worker()
+	 * is false once opened, so a holder that stops (stopped or
+	 * D-state orphan, fd still open) or closes without 'V'
+	 * leaves HW running with nobody petting until bark/bite.
+	 * hm < timeout arms the worker (timeout*1000 > hm); the
+	 * worker pings every hm/2 for hm after the last userspace
+	 * ping, extending the bite deadline by timeout-hm/1000.
+	 * Set after watchdog_init_timeout() so DT timeout-sec
+	 * validation against max_timeout is unchanged, and derive
+	 * from the final timeout (DT or default) so t > hm holds
+	 * for every timeout value. Magic-'V' close still stops
+	 * HW+worker (watchdog_stop clears ACTIVE/HW_RUNNING).
+	 * HW-off-at-probe stays inert: need_worker() also requires
+	 * hw_running pre-open, so no worker starts until first open.
 	 */
-	if (qcom_wdt_is_running(&wdt->wdd)) {
+	wdt->wdd.max_hw_heartbeat_ms = wdt->wdd.timeout * 500U;
+
+	/*
+	 * Arm at probe only if the bootloader left HW running
+	 * (upstream conditional; da42 unconditional arm created a
+	 * 30s ceiling that bit during long probes). If HW is on,
+	 * WDOG_HW_RUNNING makes the core pet it pre-userspace
+	 * (CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED).
+	 */
+	if (readl(wdt_addr(wdt, WDT_EN)) & QCOM_WDT_ENABLE) {
 		qcom_wdt_start(&wdt->wdd);
 		set_bit(WDOG_HW_RUNNING, &wdt->wdd.status);
 	}
 
 	ret = devm_watchdog_register_device(dev, &wdt->wdd);
-	if (ret)
+	if (ret) {
+		qcom_wdt_stop(&wdt->wdd);
 		return ret;
+	}
 
 	platform_set_drvdata(pdev, wdt);
 	return 0;
 }
 
+/* LOS watchdog_v2 shape: HW armed at probe (hw_running) must stop in
+ * suspend even pre-open (no wakeup bit here), restart+pet on resume
+ * (qcom_wdt_start reprograms timeouts). watchdog_hw_running() covers
+ * the ACTIVE (opened) state too. */
 static int __maybe_unused qcom_wdt_suspend(struct device *dev)
 {
 	struct qcom_wdt *wdt = dev_get_drvdata(dev);
 
-	if (watchdog_active(&wdt->wdd))
+	if (watchdog_hw_running(&wdt->wdd))
 		qcom_wdt_stop(&wdt->wdd);
 
 	return 0;
@@ -317,14 +346,14 @@ static int __maybe_unused qcom_wdt_resume(struct device *dev)
 {
 	struct qcom_wdt *wdt = dev_get_drvdata(dev);
 
-	if (watchdog_active(&wdt->wdd))
+	if (watchdog_hw_running(&wdt->wdd))
 		qcom_wdt_start(&wdt->wdd);
 
 	return 0;
 }
 
 static const struct dev_pm_ops qcom_wdt_pm_ops = {
-	SET_LATE_SYSTEM_SLEEP_PM_OPS(qcom_wdt_suspend, qcom_wdt_resume)
+	SET_NOIRQ_SYSTEM_SLEEP_PM_OPS(qcom_wdt_suspend, qcom_wdt_resume)
 };
 
 static const struct of_device_id qcom_wdt_of_table[] = {
@@ -336,8 +365,17 @@ static const struct of_device_id qcom_wdt_of_table[] = {
 };
 MODULE_DEVICE_TABLE(of, qcom_wdt_of_table);
 
+static void qcom_wdt_remove(struct platform_device *pdev)
+{
+	struct qcom_wdt *wdt = platform_get_drvdata(pdev);
+
+	if (wdt)
+		qcom_wdt_stop(&wdt->wdd);
+}
+
 static struct platform_driver qcom_watchdog_driver = {
 	.probe	= qcom_wdt_probe,
+	.remove = qcom_wdt_remove,
 	.driver	= {
 		.name		= KBUILD_MODNAME,
 		.of_match_table	= qcom_wdt_of_table,

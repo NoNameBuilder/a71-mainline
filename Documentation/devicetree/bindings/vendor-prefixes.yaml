@@ -221,6 +221,8 @@ patternProperties:
     description: BAIKAL ELECTRONICS, JSC
   "^bananapi,.*":
     description: BIPAI KEJI LIMITED
+  "^battery,.*":
+    description: Samsung downstream battery property namespace (legacy)
   "^beacon,.*":
     description: Compass Electronics Group, LLC
   "^beagle,.*":
@@ -475,6 +477,8 @@ patternProperties:
     description: Emtop Embedded Solutions
   "^eeti,.*":
     description: eGalax_eMPIA Technology Inc
+  "^egis,.*":
+    description: Egis Technology Inc.
   "^egnite,.*":
     description: egnite GmbH
   "^einfochips,.*":
@@ -600,6 +604,8 @@ patternProperties:
     description: Guangzhou FriendlyARM Computer Tech Co., Ltd
   "^fsl,.*":
     description: Freescale Semiconductor
+  "^fuelgauge,.*":
+    description: Samsung downstream fuelgauge property namespace (legacy)
   "^fujitsu,.*":
     description: Fujitsu Ltd.
   "^fxtec,.*":

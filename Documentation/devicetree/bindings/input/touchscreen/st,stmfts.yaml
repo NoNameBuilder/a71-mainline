@@ -30,6 +30,11 @@ properties:
   interrupts:
     maxItems: 1
 
+  reset-gpios:
+    maxItems: 1
+    description:
+      Optional reset line, released by driving it high.
+
   ledvdd-supply:
     description: Power supply to the touch key leds
 

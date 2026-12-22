@@ -783,6 +783,25 @@ config DRM_PANEL_SAMSUNG_S6E3FA7
 	  Say Y here if you want to enable support for the Samsung S6E3FA7
 	  1920x2220 panel.
 
+config DRM_PANEL_SAMSUNG_S6E3FA9
+	tristate "Samsung S6E3FA9 panel driver"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Say Y here if you want to enable support for the Samsung S6E3FA9
+	  AMB667UM06 1080x2400 command mode panel (Galaxy A71).
+
+config DRM_PANEL_SAMSUNG_ANA6705
+	tristate "Samsung ANA6705 panel driver"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Say Y here if you want to enable support for the Samsung ANA6705
+	  AMS670TD01/AMS667UK01 1080x2400 command mode panels (Galaxy A71
+	  board revs r00/r01).
+
 config DRM_PANEL_SAMSUNG_S6D16D0
 	tristate "Samsung S6D16D0 DSI video mode panel"
 	depends on OF

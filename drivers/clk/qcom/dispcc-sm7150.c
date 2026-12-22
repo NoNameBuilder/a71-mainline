@@ -193,7 +193,7 @@ static struct clk_rcg2 dispcc_mdss_byte0_clk_src = {
 		.name = "dispcc_mdss_byte0_clk_src",
 		.parent_data = dispcc_parent_data_0,
 		.num_parents = ARRAY_SIZE(dispcc_parent_data_0),
-		.flags = CLK_SET_RATE_PARENT,
+		.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE,
 		.ops = &clk_byte2_ops,
 	},
 };
@@ -207,7 +207,7 @@ static struct clk_rcg2 dispcc_mdss_byte1_clk_src = {
 		.name = "dispcc_mdss_byte1_clk_src",
 		.parent_data = dispcc_parent_data_0,
 		.num_parents = ARRAY_SIZE(dispcc_parent_data_0),
-		.flags = CLK_SET_RATE_PARENT,
+		.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE,
 		.ops = &clk_byte2_ops,
 	},
 };
@@ -244,8 +244,18 @@ static struct clk_rcg2 dispcc_mdss_dp_crypto_clk_src = {
 		.name = "dispcc_mdss_dp_crypto_clk_src",
 		.parent_data = dispcc_parent_data_1,
 		.num_parents = ARRAY_SIZE(dispcc_parent_data_1),
+		.flags = CLK_GET_RATE_NOCACHE,
 		.ops = &clk_rcg2_ops,
 	},
+};
+
+/* LOS ftbl_disp_cc_mdss_dp_link_clk_src */
+static const struct freq_tbl ftbl_dispcc_mdss_dp_link_clk_src[] = {
+	F(162000, P_DP_PHY_PLL_LINK_CLK, 1, 0, 0),
+	F(270000, P_DP_PHY_PLL_LINK_CLK, 1, 0, 0),
+	F(540000, P_DP_PHY_PLL_LINK_CLK, 1, 0, 0),
+	F(810000, P_DP_PHY_PLL_LINK_CLK, 1, 0, 0),
+	{ }
 };
 
 static struct clk_rcg2 dispcc_mdss_dp_link_clk_src = {
@@ -253,12 +263,13 @@ static struct clk_rcg2 dispcc_mdss_dp_link_clk_src = {
 	.mnd_width = 0,
 	.hid_width = 5,
 	.parent_map = dispcc_parent_map_1,
+	.freq_tbl = ftbl_dispcc_mdss_dp_link_clk_src,
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "dispcc_mdss_dp_link_clk_src",
 		.parent_data = dispcc_parent_data_1,
 		.num_parents = ARRAY_SIZE(dispcc_parent_data_1),
-		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_byte2_ops,
+		.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE,
+		.ops = &clk_rcg2_ops,
 	},
 };
 
@@ -271,7 +282,7 @@ static struct clk_rcg2 dispcc_mdss_dp_pixel1_clk_src = {
 		.name = "dispcc_mdss_dp_pixel1_clk_src",
 		.parent_data = dispcc_parent_data_1,
 		.num_parents = ARRAY_SIZE(dispcc_parent_data_1),
-		.flags = CLK_SET_RATE_PARENT,
+		.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE,
 		.ops = &clk_dp_ops,
 	},
 };
@@ -285,7 +296,7 @@ static struct clk_rcg2 dispcc_mdss_dp_pixel_clk_src = {
 		.name = "dispcc_mdss_dp_pixel_clk_src",
 		.parent_data = dispcc_parent_data_1,
 		.num_parents = ARRAY_SIZE(dispcc_parent_data_1),
-		.flags = CLK_SET_RATE_PARENT,
+		.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE,
 		.ops = &clk_dp_ops,
 	},
 };
@@ -356,7 +367,7 @@ static struct clk_rcg2 dispcc_mdss_pclk0_clk_src = {
 		.name = "dispcc_mdss_pclk0_clk_src",
 		.parent_data = dispcc_parent_data_4,
 		.num_parents = ARRAY_SIZE(dispcc_parent_data_4),
-		.flags = CLK_SET_RATE_PARENT | CLK_OPS_PARENT_ENABLE,
+		.flags = CLK_SET_RATE_PARENT | CLK_OPS_PARENT_ENABLE | CLK_GET_RATE_NOCACHE,
 		.ops = &clk_pixel_ops,
 	},
 };
@@ -370,7 +381,7 @@ static struct clk_rcg2 dispcc_mdss_pclk1_clk_src = {
 		.name = "dispcc_mdss_pclk1_clk_src",
 		.parent_data = dispcc_parent_data_4,
 		.num_parents = ARRAY_SIZE(dispcc_parent_data_4),
-		.flags = CLK_SET_RATE_PARENT | CLK_OPS_PARENT_ENABLE,
+		.flags = CLK_SET_RATE_PARENT | CLK_OPS_PARENT_ENABLE | CLK_GET_RATE_NOCACHE,
 		.ops = &clk_pixel_ops,
 	},
 };
@@ -446,6 +457,24 @@ static struct clk_rcg2 dispcc_xo_clk_src = {
 	},
 };
 
+static struct clk_branch dispcc_xo_clk = {
+	.halt_reg = 0x605c,
+	.halt_check = BRANCH_HALT,
+	.clkr = {
+		.enable_reg = 0x605c,
+		.enable_mask = BIT(0),
+		.hw.init = &(const struct clk_init_data) {
+			.name = "dispcc_xo_clk",
+			.parent_hws = (const struct clk_hw*[]) {
+				&dispcc_xo_clk_src.clkr.hw,
+			},
+			.num_parents = 1,
+			.flags = CLK_SET_RATE_PARENT | CLK_IS_CRITICAL,
+			.ops = &clk_branch2_ops,
+		},
+	},
+};
+
 static struct clk_branch dispcc_mdss_ahb_clk = {
 	.halt_reg = 0x2080,
 	.halt_check = BRANCH_HALT,
@@ -476,7 +505,7 @@ static struct clk_branch dispcc_mdss_byte0_clk = {
 				&dispcc_mdss_byte0_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -493,6 +522,7 @@ static struct clk_regmap_div dispcc_mdss_byte0_div_clk_src = {
 				&dispcc_mdss_byte0_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
+			.flags = CLK_GET_RATE_NOCACHE,
 			.ops = &clk_regmap_div_ops,
 		},
 	},
@@ -510,6 +540,7 @@ static struct clk_branch dispcc_mdss_byte0_intf_clk = {
 				&dispcc_mdss_byte0_div_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
+			.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -527,7 +558,7 @@ static struct clk_branch dispcc_mdss_byte1_clk = {
 				&dispcc_mdss_byte1_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -544,6 +575,7 @@ static struct clk_regmap_div dispcc_mdss_byte1_div_clk_src = {
 				&dispcc_mdss_byte1_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
+			.flags = CLK_GET_RATE_NOCACHE,
 			.ops = &clk_regmap_div_ops,
 		},
 	},
@@ -561,7 +593,7 @@ static struct clk_branch dispcc_mdss_byte1_intf_clk = {
 				&dispcc_mdss_byte1_div_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -597,7 +629,7 @@ static struct clk_branch dispcc_mdss_dp_crypto_clk = {
 				&dispcc_mdss_dp_crypto_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -615,7 +647,7 @@ static struct clk_branch dispcc_mdss_dp_link_clk = {
 				&dispcc_mdss_dp_link_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -633,6 +665,7 @@ static struct clk_branch dispcc_mdss_dp_link_intf_clk = {
 				&dispcc_mdss_dp_link_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
+			.flags = CLK_GET_RATE_NOCACHE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -650,7 +683,7 @@ static struct clk_branch dispcc_mdss_dp_pixel1_clk = {
 				&dispcc_mdss_dp_pixel1_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -668,7 +701,7 @@ static struct clk_branch dispcc_mdss_dp_pixel_clk = {
 				&dispcc_mdss_dp_pixel_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -775,7 +808,7 @@ static struct clk_branch dispcc_mdss_pclk0_clk = {
 				&dispcc_mdss_pclk0_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -793,7 +826,7 @@ static struct clk_branch dispcc_mdss_pclk1_clk = {
 				&dispcc_mdss_pclk1_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
+			.flags = CLK_SET_RATE_PARENT | CLK_GET_RATE_NOCACHE,
 			.ops = &clk_branch2_ops,
 		},
 	},
@@ -945,6 +978,7 @@ static struct clk_regmap *dispcc_sm7150_clocks[] = {
 	[DISPCC_SLEEP_CLK] = &dispcc_sleep_clk.clkr,
 	[DISPCC_SLEEP_CLK_SRC] = &dispcc_sleep_clk_src.clkr,
 	[DISPCC_XO_CLK_SRC] = &dispcc_xo_clk_src.clkr,
+	[DISPCC_XO_CLK] = &dispcc_xo_clk.clkr,
 };
 
 static struct gdsc *dispcc_sm7150_gdscs[] = {
@@ -985,8 +1019,6 @@ static int dispcc_sm7150_probe(struct platform_device *pdev)
 	/* Enable clock gating for DSI and MDP clocks */
 	regmap_update_bits(regmap, 0x8000, 0x7f0, 0x7f0);
 
-	/* Keep some clocks always-on */
-	qcom_branch_set_clk_en(regmap, 0x605c); /* DISPCC_XO_CLK */
 
 	return qcom_cc_really_probe(&pdev->dev, &dispcc_sm7150_desc, regmap);
 }

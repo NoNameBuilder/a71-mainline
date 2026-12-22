@@ -197,6 +197,14 @@ void *qcom_mdt_read_metadata(const struct firmware *fw, size_t *data_len,
 	ehdr_size = phdrs[0].p_filesz;
 	hash_size = phdrs[hash_segment].p_filesz;
 
+	/* ponytail: header-valid only bounds the phdr table, not
+	 * phdr0 p_filesz; a claimed ehdr larger than the firmware
+	 * over-reads in the memcpy below (lane_gpu BUG-3). */
+	if (ehdr_size > fw->size || hash_size > fw->size) {
+		dev_err(dev, "invalid metadata sizes in %s\n", fw_name);
+		return ERR_PTR(-EINVAL);
+	}
+
 	data = kmalloc(ehdr_size + hash_size, GFP_KERNEL);
 	if (!data)
 		return ERR_PTR(-ENOMEM);
@@ -235,12 +243,15 @@ EXPORT_SYMBOL_GPL(qcom_mdt_read_metadata);
  * @pas_id:	PAS identifier
  * @mem_phys:	physical address of allocated memory region
  * @ctx:	PAS metadata context, to be released by caller
+ * @mem_setup_done: if non-NULL, set to true when this function already
+ *	called qcom_scm_pas_mem_setup() (relocatable images only)
  *
  * Returns 0 on success, negative errno otherwise.
  */
 int qcom_mdt_pas_init(struct device *dev, const struct firmware *fw,
 		      const char *fw_name, int pas_id, phys_addr_t mem_phys,
-		      struct qcom_scm_pas_metadata *ctx)
+		      struct qcom_scm_pas_metadata *ctx,
+		      bool *mem_setup_done)
 {
 	const struct elf32_phdr *phdrs;
 	const struct elf32_phdr *phdr;
@@ -252,6 +263,9 @@ int qcom_mdt_pas_init(struct device *dev, const struct firmware *fw,
 	void *metadata;
 	int ret;
 	int i;
+
+	if (mem_setup_done)
+		*mem_setup_done = false;
 
 	if (!mdt_header_valid(fw))
 		return -EINVAL;
@@ -297,6 +311,8 @@ int qcom_mdt_pas_init(struct device *dev, const struct firmware *fw,
 			dev_err(dev, "error %d setting up firmware %s\n", ret, fw_name);
 			goto out;
 		}
+		if (mem_setup_done)
+			*mem_setup_done = true;
 	}
 
 out:
@@ -456,7 +472,7 @@ int qcom_mdt_load(struct device *dev, const struct firmware *fw,
 {
 	int ret;
 
-	ret = qcom_mdt_pas_init(dev, fw, firmware, pas_id, mem_phys, NULL);
+	ret = qcom_mdt_pas_init(dev, fw, firmware, pas_id, mem_phys, NULL, NULL);
 	if (ret)
 		return ret;
 

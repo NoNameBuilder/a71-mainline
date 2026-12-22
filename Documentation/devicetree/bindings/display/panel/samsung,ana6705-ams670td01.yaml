@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/display/panel/samsung,ana6705-ams670td01.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung ANA6705 AMS670TD01/AMS667UK01 1080x2400 MIPI-DSI Panel
+
+maintainers:
+  - Samsung Galaxy A71 mainline port
+
+description:
+  The Samsung ANA6705 AMS670TD01 is a 1080x2400 MIPI-DSI CMD mode
+  AMOLED panel, used in Galaxy A71 board rev r00. The AMS667UK01
+  is the rev r01 variant (smaller 67x149 mm glass, different
+  vertical porch timings), selected by its own compatible; the
+  init sequence differs. Backlight range is 365 for both.
+
+allOf:
+  - $ref: panel-common.yaml#
+
+properties:
+  compatible:
+    enum:
+      - samsung,ana6705-ams670td01
+      - samsung,ana6705-ams667uk01
+
+  reg:
+    maxItems: 1
+
+  vddi-supply:
+    description: Panel VDDI (OCTA) source voltage rail
+
+  vddr-supply:
+    description: Panel VDDR source voltage rail
+
+  reset-gpios: true
+  te-gpios: true
+  port: true
+
+required:
+  - compatible
+  - reg
+  - vddi-supply
+  - vddr-supply
+  - reset-gpios
+  - port
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    dsi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        panel@0 {
+            compatible = "samsung,ana6705-ams670td01";
+            reg = <0>;
+
+            vddi-supply = <&panel_vddi>;
+            vddr-supply = <&panel_vddr>;
+
+            reset-gpios = <&tlmm 11 GPIO_ACTIVE_HIGH>;
+            te-gpios = <&tlmm 10 GPIO_ACTIVE_HIGH>;
+
+            port {
+                panel_in: endpoint {
+                    remote-endpoint = <&mdss_dsi0_out>;
+                };
+            };
+        };
+    };
+
+...

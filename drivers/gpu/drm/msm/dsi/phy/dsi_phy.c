@@ -613,6 +613,7 @@ static int dsi_phy_driver_probe(struct platform_device *pdev)
 	u32 phy_type;
 	int ret;
 
+
 	phy = devm_kzalloc(dev, sizeof(*phy), GFP_KERNEL);
 	if (!phy)
 		return -ENOMEM;
@@ -675,7 +676,7 @@ static int dsi_phy_driver_probe(struct platform_device *pdev)
 					    phy->cfg->regulator_data,
 					    &phy->supplies);
 	if (ret)
-		return ret;
+		return dev_err_probe(dev, ret, "failed regulator bulk get\n");
 
 	platform_set_drvdata(pdev, phy);
 

@@ -753,6 +753,7 @@ static const struct adreno_info a6xx_gpus[] = {
 		.machine = "qcom,sm7150",
 		.chip_ids = ADRENO_CHIP_IDS(0x06010800),
 		.family = ADRENO_6XX_GEN1,
+		.revn = 618,
 		.fw = {
 			[ADRENO_FW_SQE] = "a630_sqe.fw",
 			[ADRENO_FW_GMU] = "a630_gmu.bin",
@@ -762,7 +763,7 @@ static const struct adreno_info a6xx_gpus[] = {
 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
 			  ADRENO_QUIRK_4GB_VA,
 		.funcs = &a6xx_gpu_funcs,
-		.zapfw = "a615_zap.mbn",
+		.zapfw = "a615_zap.mdt",
 		.a6xx = &(const struct a6xx_info) {
 			.hwcg = a615_hwcg,
 			.protect = &a630_protect,
@@ -775,6 +776,50 @@ static const struct adreno_info a6xx_gpus[] = {
 			{ 146, 2 },
 			{ 167, 3 },
 			{ 172, 4 },
+			/* atoll (SM7150 LOS) fuse set, union: bits 5..9,
+			 * tops 825/800/750/610/504 MHz. */
+			{ 174, 5 },
+			{ 169, 6 },
+			{ 159, 7 },
+			{ 130, 8 },
+			{ 107, 9 },
+		),
+	}, {
+		/* Samsung ABL overlays rewrite the root compatible to
+		 * qcom,sdmmagpie at boot; same silicon as sm7150 above. */
+		.machine = "qcom,sdmmagpie",
+		.chip_ids = ADRENO_CHIP_IDS(0x06010800),
+		.family = ADRENO_6XX_GEN1,
+		.revn = 618,
+		.fw = {
+			[ADRENO_FW_SQE] = "a630_sqe.fw",
+			[ADRENO_FW_GMU] = "a630_gmu.bin",
+		},
+		.gmem = SZ_512K,
+		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
+			  ADRENO_QUIRK_4GB_VA,
+		.funcs = &a6xx_gpu_funcs,
+		.zapfw = "a615_zap.mdt",
+		.a6xx = &(const struct a6xx_info) {
+			.hwcg = a615_hwcg,
+			.protect = &a630_protect,
+			.gmu_cgc_mode = 0x00000222,
+			.prim_fifo_threshold = 0x00180000,
+		},
+		.speedbins = ADRENO_SPEEDBINS(
+			{ 0,   0 },
+			{ 128, 1 },
+			{ 146, 2 },
+			{ 167, 3 },
+			{ 172, 4 },
+			/* atoll (SM7150 LOS) fuse set, union: bits 5..9,
+			 * tops 825/800/750/610/504 MHz. */
+			{ 174, 5 },
+			{ 169, 6 },
+			{ 159, 7 },
+			{ 130, 8 },
+			{ 107, 9 },
 		),
 	}, {
 		.chip_ids = ADRENO_CHIP_IDS(0x06010800),
@@ -789,6 +834,7 @@ static const struct adreno_info a6xx_gpus[] = {
 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
 			  ADRENO_QUIRK_4GB_VA,
 		.funcs = &a6xx_gpu_funcs,
+		.zapfw = "a615_zap.mdt",
 		.a6xx = &(const struct a6xx_info) {
 			.protect = &a630_protect,
 			.gmu_cgc_mode = 0x00000222,

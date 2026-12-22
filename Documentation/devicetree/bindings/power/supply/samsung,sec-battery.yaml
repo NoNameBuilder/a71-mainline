@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/power/supply/samsung,sec-battery.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung sec-battery hub
+
+maintainers:
+  - Sam Protsenko <semen.protsenko@linaro.org>
+
+description: |
+  Aggregation hub binding together a Samsung fuel gauge and charger
+  power supplies (Galaxy A71: S2MU106 fuel gauge + S2MU106 charger).
+
+properties:
+  compatible:
+    enum:
+      - samsung,sec-battery
+
+  battery,charger_name:
+    $ref: /schemas/types.yaml#/definitions/string
+    description: Name of the (direct-)charger power supply to use
+
+  battery,main_charger_name:
+    $ref: /schemas/types.yaml#/definitions/string
+    description: Name of the main charger power supply
+
+  battery,fuelgauge_name:
+    $ref: /schemas/types.yaml#/definitions/string
+    description: Name of the fuel gauge power supply
+
+  battery,technology:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Battery technology (power_supply_battery_technology enum)
+
+  battery,chg_float_voltage:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Charging float voltage in mV
+
+  battery,chg_input_limit_current:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Input current limit in uA
+
+  battery,chg_charging_limit_current:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Charging current limit in uA
+
+required:
+  - compatible
+
+additionalProperties: false
+
+examples:
+  - |
+    battery {
+        compatible = "samsung,sec-battery";
+        battery,charger_name = "sec-direct-charger";
+        battery,main_charger_name = "s2mu106-charger";
+        battery,fuelgauge_name = "s2mu106-fuelgauge";
+        battery,technology = <2>;
+        battery,chg_float_voltage = <4350>;
+        battery,chg_input_limit_current = <1000>;
+        battery,chg_charging_limit_current = <1800>;
+    };

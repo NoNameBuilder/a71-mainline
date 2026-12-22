@@ -24,6 +24,8 @@
 #define MAX_READ_RETRY 3
 
 #include <linux/interrupt.h>
+#include <linux/list.h>
+#include <linux/workqueue.h>
 #include <linux/thermal.h>
 #include <linux/regmap.h>
 #include <linux/slab.h>
@@ -496,6 +498,9 @@ enum regfield_ids {
 	MAX_STATUS_14,
 	MAX_STATUS_15,
 
+	/* TRDY first-round-complete (v2: bit 3 of TM_TRDY) */
+	TRDY_FIRST_ROUND,
+
 	/* Keep last */
 	MAX_REGFIELDS
 };
@@ -508,7 +513,6 @@ enum regfield_ids {
  * @adc:      do the sensors only output adc code (instead of temperature)?
  * @srot_split: does the IP neatly splits the register space into SROT and TM,
  *              with SROT only being available to secure boot firmware?
- * @has_watchdog: does this IP support watchdog functionality?
  * @max_sensors: maximum sensors supported by this version of the IP
  * @trip_min_temp: minimum trip temperature supported by this version of the IP
  * @trip_max_temp: maximum trip temperature supported by this version of the IP
@@ -519,7 +523,6 @@ struct tsens_features {
 	unsigned int combo_int:1;
 	unsigned int adc:1;
 	unsigned int srot_split:1;
-	unsigned int has_watchdog:1;
 	unsigned int max_sensors;
 	int trip_min_temp;
 	int trip_max_temp;
@@ -569,6 +572,13 @@ struct tsens_context {
  * @debug_root: pointer to debugfs dentry for all tsens
  * @debug: pointer to debugfs dentry for tsens controller
  * @sensor: list of sensors attached to this device
+ * @list: node on the global list of probed tsens_priv instances
+ * @therm_fwk_notify_work: deferred thermal-zone update after a reinit
+ * @tsens_reinit_wa: DT tsens-reinit-wa workaround enabled
+ * @tsens_reinit_cnt: number of successful SCM reinits triggered by this instance
+ * @has_watchdog: watchdog present on this instance (own VER_MINOR > 2)
+ * @tsens_reinit_fail_cnt: consecutive ineffective SCM reinit attempts
+ * @tsens_reinit_backoff_until: jiffies until next SCM reinit attempt allowed
  */
 struct tsens_priv {
 	struct device			*dev;
@@ -588,6 +598,15 @@ struct tsens_priv {
 
 	struct dentry			*debug_root;
 	struct dentry			*debug;
+
+	struct list_head		list;
+	struct work_struct		therm_fwk_notify_work;
+	bool				tsens_reinit_wa;
+	bool				has_watchdog;
+	int				tsens_reinit_cnt;
+	unsigned int			tsens_reinit_fail_cnt;
+	unsigned long			tsens_reinit_backoff_until;
+	unsigned int			tsens_reinit_backoff_lvl;
 
 	struct tsens_sensor		sensor[] __counted_by(num_sensors);
 };

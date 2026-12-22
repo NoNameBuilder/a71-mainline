@@ -3026,6 +3026,9 @@ static const struct of_device_id wsa_macro_dt_match[] = {
 		.compatible = "qcom,sc7280-lpass-wsa-macro",
 		.data = (void *)LPASS_MACRO_FLAG_HAS_NPL_CLOCK,
 	}, {
+		.compatible = "qcom,sm7150-lpass-wsa-macro",
+		.data = (void *)LPASS_MACRO_FLAG_HAS_NPL_CLOCK,
+	}, {
 		.compatible = "qcom,sm8250-lpass-wsa-macro",
 		.data = (void *)LPASS_MACRO_FLAG_HAS_NPL_CLOCK,
 	}, {

@@ -27,7 +27,22 @@
 
 static DEFINE_IDR(icc_idr);
 static LIST_HEAD(icc_providers);
+/* DTS-derived provider count (of_count_icc_providers). Diagnostic only:
+ * providers whose probe fails never register and never reach sync_state,
+ * so gating sync on this count makes one failed provider block all sync
+ * (SYNC_NEVER coupling, e.g. after 5d9af3ac7 propagated bcm_init errors).
+ * Sync completion is gated on registered_providers instead (below).
+ */
 static int providers_count;
+/* Live counters, both protected by icc_lock:
+ * registered_providers: incremented in icc_provider_register(), decremented
+ *   in icc_provider_deregister() (a deregistered provider must not block sync).
+ * synced_providers: number of icc_sync_state() calls seen. The driver core
+ *   calls .sync_state once per device (Documentation/driver-api/driver-model/
+ *   driver.rst), so this counts distinct synced providers in the normal case.
+ */
+static int registered_providers;
+static int synced_providers;
 static bool synced_state;
 static DEFINE_MUTEX(icc_lock);
 static DEFINE_MUTEX(icc_bw_lock);
@@ -1149,6 +1164,7 @@ int icc_provider_register(struct icc_provider *provider)
 
 	mutex_lock(&icc_lock);
 	list_add_tail(&provider->provider_list, &icc_providers);
+	registered_providers++;
 	mutex_unlock(&icc_lock);
 
 	dev_dbg(provider->dev, "interconnect provider registered\n");
@@ -1167,6 +1183,8 @@ void icc_provider_deregister(struct icc_provider *provider)
 	WARN_ON(provider->users);
 
 	list_del(&provider->provider_list);
+	if (registered_providers > 0)
+		registered_providers--;
 	mutex_unlock(&icc_lock);
 }
 EXPORT_SYMBOL_GPL(icc_provider_deregister);
@@ -1199,16 +1217,25 @@ void icc_sync_state(struct device *dev)
 {
 	struct icc_provider *p;
 	struct icc_node *n;
-	static int count;
-
-	count++;
-
-	if (count < providers_count)
-		return;
+	int ret;
 
 	mutex_lock(&icc_lock);
+	synced_providers++;
+
+	if (!registered_providers ||
+	    synced_providers < registered_providers) {
+		mutex_unlock(&icc_lock);
+		return;
+	}
+
 	mutex_lock(&icc_bw_lock);
-	synced_state = true;
+	if (!synced_state) {
+		synced_state = true;
+		if (providers_count &&
+		    registered_providers < providers_count)
+			pr_warn("icc: synced_state with %d registered providers, %d expected from DT (missing providers failed to probe?)\n",
+				registered_providers, providers_count);
+	}
 	list_for_each_entry(p, &icc_providers, provider_list) {
 		dev_dbg(p->dev, "interconnect provider is in synced state\n");
 		list_for_each_entry(n, &p->nodes, node_list) {
@@ -1216,7 +1243,10 @@ void icc_sync_state(struct device *dev)
 				n->init_avg = 0;
 				n->init_peak = 0;
 				aggregate_requests(n);
-				p->set(n, n);
+				ret = p->set(n, n);
+				if (ret)
+					dev_err(p->dev, "sync set failed for node %s (%d)\n",
+						n->name, ret);
 			}
 		}
 	}

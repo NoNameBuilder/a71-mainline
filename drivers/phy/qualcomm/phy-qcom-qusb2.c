@@ -5,6 +5,7 @@
 
 #include <linux/clk.h>
 #include <linux/delay.h>
+#include <linux/iopoll.h>
 #include <linux/err.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
@@ -78,6 +79,9 @@
 #define HSTX_TRIM_MASK				GENMASK(7, 4)
 #define HSTX_TRIM_SHIFT				0x4
 #define PREEMPH_WIDTH_HALF_BIT			BIT(2)
+/* LOS qusb_phy_update_tune1(): clamp(efuse + diff) into this range */
+#define QUSB2_TUNE1_TRIM_MIN		1
+#define QUSB2_TUNE1_TRIM_MAX		7
 #define PREEMPHASIS_EN_MASK			GENMASK(1, 0)
 #define PREEMPHASIS_EN_SHIFT			0x0
 
@@ -448,6 +452,12 @@ struct override_params {
  * @has_se_clk_scheme: indicate if PHY has single-ended ref clock scheme
  * @phy_initialized: indicate if PHY has been initialized
  * @mode: current PHY mode
+ * @efuse_hstx_trim: fused HS TX trim cached at init
+ * @has_efuse_hstx_trim: efuse_hstx_trim valid (read OK, non-zero)
+ * @diff_tune_host: DT qcom,diff-tune-host (HOST-mode efuse offset)
+ * @diff_tune_device: DT qcom,diff-tune-device (DEVICE-mode efuse offset)
+ * @has_diff_tune_host: diff_tune_host present in DT
+ * @has_diff_tune_device: diff_tune_device present in DT
  */
 struct qusb2_phy {
 	struct phy *phy;
@@ -468,6 +478,12 @@ struct qusb2_phy {
 	bool has_se_clk_scheme;
 	bool phy_initialized;
 	enum phy_mode mode;
+	u8 efuse_hstx_trim;
+	bool has_efuse_hstx_trim;
+	s32 diff_tune_host;
+	s32 diff_tune_device;
+	bool has_diff_tune_host;
+	bool has_diff_tune_device;
 };
 
 static inline void qusb2_write_mask(void __iomem *base, u32 offset,
@@ -610,12 +626,64 @@ static void qusb2_phy_set_tune2_param(struct qusb2_phy *qphy)
 	}
 
 	/* Fused TUNE1/2 value is the higher nibble only */
-	if (cfg->update_tune1_with_efuse)
+	if (cfg->update_tune1_with_efuse) {
+		qphy->efuse_hstx_trim = hstx_trim;
+		qphy->has_efuse_hstx_trim = true;
 		qusb2_write_mask(qphy->base, cfg->regs[QUSB2PHY_PORT_TUNE1],
 				 hstx_trim << HSTX_TRIM_SHIFT, HSTX_TRIM_MASK);
-	else
+	} else
 		qusb2_write_mask(qphy->base, cfg->regs[QUSB2PHY_PORT_TUNE2],
 				 hstx_trim << HSTX_TRIM_SHIFT, HSTX_TRIM_MASK);
+}
+
+/*
+ * Re-apply TUNE1 high nibble for a role change (LOS
+ * qusb_phy_update_tune1 + host_init BIT(7)): trim =
+ * clamp(efuse + diff_tune_<mode>, 1, 7); HOST also sets
+ * BIT(7). HSTX_TRIM_MASK (GENMASK(7, 4)) covers both the
+ * trim field and BIT(7), and preserves TUNE1 bits [3:0]
+ * (pre-emphasis). No-op unless the mode's diff-tune DT
+ * property is present, the PHY is initialized, and a valid
+ * (non-zero) efuse trim was cached at init.
+ */
+static void qusb2_phy_update_tune1(struct qusb2_phy *qphy,
+				   enum phy_mode mode)
+{
+	const struct qusb2_phy_cfg *cfg = qphy->cfg;
+	int trim;
+	bool host;
+	u32 val;
+
+	if (!cfg->update_tune1_with_efuse || !qphy->phy_initialized ||
+	    !qphy->has_efuse_hstx_trim)
+		return;
+
+	if (mode == PHY_MODE_USB_HOST || mode == PHY_MODE_USB_HOST_HS ||
+	    mode == PHY_MODE_USB_HOST_FS) {
+		if (!qphy->has_diff_tune_host)
+			return;
+
+		host = true;
+		trim = qphy->efuse_hstx_trim + qphy->diff_tune_host;
+	} else if (mode == PHY_MODE_USB_DEVICE ||
+		   mode == PHY_MODE_USB_DEVICE_HS ||
+		   mode == PHY_MODE_USB_DEVICE_FS) {
+		if (!qphy->has_diff_tune_device)
+			return;
+
+		host = false;
+		trim = qphy->efuse_hstx_trim + qphy->diff_tune_device;
+	} else {
+		return;
+	}
+
+	val = clamp_t(int, trim, QUSB2_TUNE1_TRIM_MIN,
+		      QUSB2_TUNE1_TRIM_MAX) << HSTX_TRIM_SHIFT;
+	if (host)
+		val |= BIT(7);
+
+	qusb2_write_mask(qphy->base, cfg->regs[QUSB2PHY_PORT_TUNE1], val,
+			 HSTX_TRIM_MASK);
 }
 
 static int qusb2_phy_set_mode(struct phy *phy,
@@ -624,6 +692,8 @@ static int qusb2_phy_set_mode(struct phy *phy,
 	struct qusb2_phy *qphy = phy_get_drvdata(phy);
 
 	qphy->mode = mode;
+
+	qusb2_phy_update_tune1(qphy, mode);
 
 	return 0;
 }
@@ -734,6 +804,37 @@ static int __maybe_unused qusb2_phy_runtime_resume(struct device *dev)
 		qusb2_clrbits(qphy->base,
 			      cfg->regs[QUSB2PHY_PLL_CORE_INPUT_OVERRIDE],
 			      CORE_RESET | CORE_RESET_MUX);
+	}
+
+	/* Recheck PLL lock (LOS qusb_phy_set_suspend): if FW/CX-off
+	 * dropped it during suspend, toggle core reset once. */
+	{
+		u8 val = 0;
+
+		ret = read_poll_timeout(readb, val,
+			(val & cfg->mask_core_ready) != 0,
+			100, 5000, false,
+			qphy->base + cfg->regs[QUSB2PHY_PLL_STATUS]);
+		if (ret) {
+			if (cfg->has_pll_override) {
+				qusb2_setbits(qphy->base,
+					cfg->regs[QUSB2PHY_PLL_CORE_INPUT_OVERRIDE],
+					CORE_RESET | CORE_RESET_MUX);
+				udelay(20);
+				qusb2_clrbits(qphy->base,
+					cfg->regs[QUSB2PHY_PLL_CORE_INPUT_OVERRIDE],
+					CORE_RESET | CORE_RESET_MUX);
+				ret = read_poll_timeout(readb, val,
+					(val & cfg->mask_core_ready) != 0,
+					100, 5000, false,
+					qphy->base + cfg->regs[QUSB2PHY_PLL_STATUS]);
+			}
+			if (ret) {
+				dev_err(dev, "QUSB2PHY pll lock lost on resume: status=%x\n", val);
+				ret = -EBUSY;
+				goto disable_ahb_clk;
+			}
+		}
 	}
 
 	return 0;
@@ -916,6 +1017,8 @@ static int qusb2_phy_exit(struct phy *phy)
 	regulator_bulk_disable(ARRAY_SIZE(qphy->vregs), qphy->vregs);
 
 	qphy->phy_initialized = false;
+	qphy->mode = PHY_MODE_INVALID;
+	qphy->has_efuse_hstx_trim = false;
 
 	return 0;
 }
@@ -958,6 +1061,9 @@ static const struct of_device_id qusb2_phy_of_match_table[] = {
 	}, {
 		.compatible	= "qcom,sdm660-qusb2-phy",
 		.data		= &sdm660_phy_cfg,
+	}, {
+		.compatible	= "qcom,sm7150-qusb2-phy",
+		.data		= &qusb2_v2_phy_cfg,
 	}, {
 		.compatible	= "qcom,sm4250-qusb2-phy",
 		.data		= &sm6115_phy_cfg,
@@ -1091,6 +1197,18 @@ static int qusb2_phy_probe(struct platform_device *pdev)
 				  &value)) {
 		or->hsdisc_trim.value = (u8)value;
 		or->hsdisc_trim.override = true;
+	}
+
+	if (!of_property_read_u32(dev->of_node, "qcom,diff-tune-host",
+				  &value)) {
+		qphy->diff_tune_host = (s32)value;
+		qphy->has_diff_tune_host = true;
+	}
+
+	if (!of_property_read_u32(dev->of_node, "qcom,diff-tune-device",
+				  &value)) {
+		qphy->diff_tune_device = (s32)value;
+		qphy->has_diff_tune_device = true;
 	}
 
 	dev_set_drvdata(dev, qphy);

@@ -20,6 +20,7 @@
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 #include <linux/firmware/qcom/qcom_scm.h>
+#include <linux/soc/qcom/qcom_fastrpc.h>
 #include <uapi/misc/fastrpc.h>
 #include <linux/of_reserved_mem.h>
 
@@ -327,10 +328,16 @@ static void fastrpc_free_map(struct kref *ref)
 			err = qcom_scm_assign_mem(map->dma_addr, map->len,
 				&src_perms, &perm, 1);
 			if (err) {
+				/*
+				 * Log and fall through: returning here
+				 * would leak the map, dma_buf attachment
+				 * and list node permanently. Freeing
+				 * anyway matches the unassign path in
+				 * qcom_q6v5_pas and LOS memshare.
+				 */
 				dev_err(map->fl->sctx->dev,
 					"Failed to assign memory dma_addr %pad size 0x%llx err %d\n",
 					&map->dma_addr, map->len, err);
-				return;
 			}
 		}
 		dma_buf_unmap_attachment_unlocked(map->attach, map->table,
@@ -1584,44 +1591,18 @@ static int fastrpc_release_current_dsp_process(struct fastrpc_user *fl)
 				       sc, &args[0]);
 }
 
-static int fastrpc_device_release(struct inode *inode, struct file *file)
+/* GAP-1: shared fastrpc_user lifetime for miscdev open and kernel clients */
+static struct fastrpc_user *fastrpc_user_create(struct fastrpc_channel_ctx *cctx,
+						bool secure)
 {
-	struct fastrpc_user *fl = (struct fastrpc_user *)file->private_data;
-	struct fastrpc_channel_ctx *cctx = fl->cctx;
+	struct fastrpc_user *fl;
 	unsigned long flags;
-
-	fastrpc_release_current_dsp_process(fl);
-
-	spin_lock_irqsave(&cctx->lock, flags);
-	list_del(&fl->user);
-	spin_unlock_irqrestore(&cctx->lock, flags);
-
-	fastrpc_session_free(cctx, fl->sctx);
-	file->private_data = NULL;
-	/* Release the reference taken in fastrpc_device_open */
-	fastrpc_user_put(fl);
-
-	return 0;
-}
-
-static int fastrpc_device_open(struct inode *inode, struct file *filp)
-{
-	struct fastrpc_channel_ctx *cctx;
-	struct fastrpc_device *fdevice;
-	struct fastrpc_user *fl = NULL;
-	unsigned long flags;
-
-	fdevice = miscdev_to_fdevice(filp->private_data);
-	cctx = fdevice->cctx;
 
 	fl = kzalloc(sizeof(*fl), GFP_KERNEL);
 	if (!fl)
-		return -ENOMEM;
+		return ERR_PTR(-ENOMEM);
 
-	/* Released in fastrpc_device_release() */
 	fastrpc_channel_ctx_get(cctx);
-
-	filp->private_data = fl;
 	spin_lock_init(&fl->lock);
 	mutex_init(&fl->mutex);
 	INIT_LIST_HEAD(&fl->pending);
@@ -1629,7 +1610,7 @@ static int fastrpc_device_open(struct inode *inode, struct file *filp)
 	INIT_LIST_HEAD(&fl->mmaps);
 	INIT_LIST_HEAD(&fl->user);
 	fl->cctx = cctx;
-	fl->is_secure_dev = fdevice->secure;
+	fl->is_secure_dev = secure;
 
 	fl->sctx = fastrpc_session_alloc(fl);
 	if (!fl->sctx) {
@@ -1637,13 +1618,54 @@ static int fastrpc_device_open(struct inode *inode, struct file *filp)
 		mutex_destroy(&fl->mutex);
 		kfree(fl);
 		fastrpc_channel_ctx_put(cctx);
-		return -EBUSY;
+		return ERR_PTR(-EBUSY);
 	}
 
 	spin_lock_irqsave(&cctx->lock, flags);
 	list_add_tail(&fl->user, &cctx->users);
 	spin_unlock_irqrestore(&cctx->lock, flags);
 	kref_init(&fl->refcount);
+
+	return fl;
+}
+
+static void fastrpc_user_destroy(struct fastrpc_user *fl, bool release)
+{
+	struct fastrpc_channel_ctx *cctx = fl->cctx;
+	unsigned long flags;
+
+	if (release)
+		fastrpc_release_current_dsp_process(fl);
+
+	spin_lock_irqsave(&cctx->lock, flags);
+	list_del(&fl->user);
+	spin_unlock_irqrestore(&cctx->lock, flags);
+
+	fastrpc_session_free(cctx, fl->sctx);
+	fastrpc_user_put(fl);
+}
+
+static int fastrpc_device_release(struct inode *inode, struct file *file)
+{
+	struct fastrpc_user *fl = (struct fastrpc_user *)file->private_data;
+
+	file->private_data = NULL;
+	fastrpc_user_destroy(fl, true);
+
+	return 0;
+}
+
+static int fastrpc_device_open(struct inode *inode, struct file *filp)
+{
+	struct fastrpc_device *fdevice;
+	struct fastrpc_user *fl;
+
+	fdevice = miscdev_to_fdevice(filp->private_data);
+	fl = fastrpc_user_create(fdevice->cctx, fdevice->secure);
+	if (IS_ERR(fl))
+		return PTR_ERR(fl);
+
+	filp->private_data = fl;
 
 	return 0;
 }
@@ -1704,6 +1726,114 @@ static int fastrpc_init_attach(struct fastrpc_user *fl, int pd)
 	return fastrpc_internal_invoke(fl, true, FASTRPC_INIT_HANDLE,
 				       sc, &args[0]);
 }
+
+/*
+ * GAP-1: kernel-visible FastRPC client. No SNS wire constants here:
+ * attach_sns reuses the existing SENSORS_PD init-attach semantics
+ * (FASTRPC_IOCTL_INIT_ATTACH_SNS path); invoke() forwards handle/sc
+ * verbatim with kernel=true for a future GAP-2 caller to fill from a
+ * bench capture. Session-pool collision with userspace clients is
+ * not solved here (GAP-3): alloc fails -EBUSY when the pool is full.
+ */
+struct qcom_fastrpc_client {
+	struct fastrpc_user *fl;
+	bool attached;
+};
+
+struct qcom_fastrpc_client *qcom_fastrpc_client_alloc(struct device *dev)
+{
+	struct fastrpc_channel_ctx *cctx;
+	struct qcom_fastrpc_client *client;
+	struct fastrpc_user *fl;
+
+	if (!dev || !dev->parent)
+		return ERR_PTR(-ENODEV);
+
+	cctx = dev_get_drvdata(dev->parent);
+	if (!cctx)
+		return ERR_PTR(-EPROBE_DEFER);
+
+	fl = fastrpc_user_create(cctx, false);
+	if (IS_ERR(fl))
+		return ERR_CAST(fl);
+
+	client = kzalloc(sizeof(*client), GFP_KERNEL);
+	if (!client) {
+		fastrpc_user_destroy(fl, false);
+		return ERR_PTR(-ENOMEM);
+	}
+
+	client->fl = fl;
+
+	return client;
+}
+EXPORT_SYMBOL_GPL(qcom_fastrpc_client_alloc);
+
+void qcom_fastrpc_client_free(struct qcom_fastrpc_client *client)
+{
+	if (!client)
+		return;
+
+	if (client->fl)
+		fastrpc_user_destroy(client->fl, client->attached);
+
+	kfree(client);
+}
+EXPORT_SYMBOL_GPL(qcom_fastrpc_client_free);
+
+int qcom_fastrpc_client_attach_sns(struct qcom_fastrpc_client *client)
+{
+	int ret;
+
+	if (!client || !client->fl)
+		return -EINVAL;
+	if (client->attached)
+		return 0;
+
+	ret = fastrpc_init_attach(client->fl, SENSORS_PD);
+	if (!ret)
+		client->attached = true;
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_fastrpc_client_attach_sns);
+
+int qcom_fastrpc_client_detach(struct qcom_fastrpc_client *client)
+{
+	int ret;
+
+	if (!client || !client->fl)
+		return -EINVAL;
+	if (!client->attached)
+		return 0;
+
+	ret = fastrpc_release_current_dsp_process(client->fl);
+	/*
+	 * Force-clear the latch even on failure: detach is issued on
+	 * sensor-PD DOWN/SSR, where the DSP process state is being
+	 * torn down regardless of the release invoke's result.
+	 * Keeping attached=true would make the next UP's
+	 * attach_sns a false-success no-op (stale-attach latch) and
+	 * the PD would never be re-attached. The error is still
+	 * returned to the caller for logging.
+	 */
+	client->attached = false;
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_fastrpc_client_detach);
+
+int qcom_fastrpc_client_invoke(struct qcom_fastrpc_client *client, u32 handle,
+			       u32 sc, struct fastrpc_invoke_args *args)
+{
+	if (!client || !client->fl)
+		return -EINVAL;
+	if (!client->attached)
+		return -ENODEV;
+
+	return fastrpc_internal_invoke(client->fl, true, handle, sc, args);
+}
+EXPORT_SYMBOL_GPL(qcom_fastrpc_client_invoke);
 
 static int fastrpc_invoke(struct fastrpc_user *fl, char __user *argp)
 {

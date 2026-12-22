@@ -616,7 +616,7 @@ static int pm8xxx_rtc_probe(struct platform_device *pdev)
 	if (!of_property_read_bool(pdev->dev.of_node, "qcom,no-alarm")) {
 		rtc_dd->alarm_irq = platform_get_irq(pdev, 0);
 		if (rtc_dd->alarm_irq < 0)
-			return -ENXIO;
+			return rtc_dd->alarm_irq;
 	}
 
 	rtc_dd->allow_set_time = of_property_read_bool(pdev->dev.of_node,

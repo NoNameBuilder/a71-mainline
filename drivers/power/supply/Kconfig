@@ -460,6 +460,38 @@ config BATTERY_MAX1720X
 
 	  Say Y to include support for the MAX17201/MAX17205 Fuel Gauges.
 
+config BATTERY_S2MU106_FUELGAUGE
+	tristate "Samsung S2MU106 Fuel Gauge"
+	depends on I2C
+	help
+	  S2MU106 is a fuel-gauge system for lithium-ion (Li+) batteries
+	  in handheld and portable equipment.
+
+	  Say Y to include support for the Samsung S2MU106 Fuel Gauge.
+
+config CHARGER_S2MU106
+	tristate "Samsung S2MU106 Charger"
+	depends on I2C
+	depends on MFD_S2MU106
+	help
+	  S2MU106 is an AFC-compatible charging IC for lithium-ion
+	  (Li+) batteries in handheld and portable equipment.
+	  Platform child of the S2MU106 MFD core (shared @0x3D
+	  parent i2c client).
+
+	  Say Y to include support for the Samsung S2MU106 Charger.
+
+config BATTERY_SEC
+	tristate "Samsung sec-battery hub"
+	depends on OF && IIO
+	help
+	  Aggregates the S2MU106 fuel gauge and charger into the
+	  "battery" power_supply. Direct-charge support is deferred:
+	  sec-direct-charger is used when present, otherwise the
+	  main charger is driven directly.
+
+	  Say Y to include support for the Samsung sec-battery hub.
+
 config BATTERY_MAX1721X
 	tristate "MAX17211/MAX17215 standalone gas-gauge"
 	depends on W1

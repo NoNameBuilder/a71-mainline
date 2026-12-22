@@ -545,11 +545,15 @@ static const struct adc5_channels adc5_chans_pmic[ADC5_MAX_CHANNEL] = {
 					SCALE_HW_CALIB_XOTHERM)
 	[ADC5_BAT_ID_100K_PU]	= ADC5_CHAN_TEMP("bat_id", 0,
 					SCALE_HW_CALIB_DEFAULT)
+	[ADC5_BAT_THERM_100K_PU] = ADC5_CHAN_TEMP("bat_therm_100k_pu", 0,
+					SCALE_HW_CALIB_THERM_100K_PULLUP)
 	[ADC5_AMUX_THM1_100K_PU] = ADC5_CHAN_TEMP("amux_thm1_100k_pu", 0,
 					SCALE_HW_CALIB_THERM_100K_PULLUP)
 	[ADC5_AMUX_THM2_100K_PU] = ADC5_CHAN_TEMP("amux_thm2_100k_pu", 0,
 					SCALE_HW_CALIB_THERM_100K_PULLUP)
 	[ADC5_AMUX_THM3_100K_PU] = ADC5_CHAN_TEMP("amux_thm3_100k_pu", 0,
+					SCALE_HW_CALIB_THERM_100K_PULLUP)
+	[ADC5_AMUX_THM4_100K_PU] = ADC5_CHAN_TEMP("amux_thm4_100k_pu", 0,
 					SCALE_HW_CALIB_THERM_100K_PULLUP)
 	[ADC5_AMUX_THM2]	= ADC5_CHAN_TEMP("amux_thm2", 0,
 					SCALE_HW_CALIB_PM5_SMB_TEMP)
@@ -826,9 +830,11 @@ static int adc5_get_fw_data(struct adc5_chip *adc)
 	struct iio_chan_spec *iio_chan;
 	struct adc5_channel_prop prop, *chan_props;
 	unsigned int index = 0;
+	struct fwnode_handle *child;
 	int ret;
 
-	adc->nchannels = device_get_child_node_count(adc->dev);
+	fwnode_for_each_available_child_node(adc->dev->fwnode, child)
+		adc->nchannels++;
 	if (!adc->nchannels)
 		return dev_err_probe(adc->dev, -EINVAL, "no channels defined\n");
 
@@ -848,7 +854,7 @@ static int adc5_get_fw_data(struct adc5_chip *adc)
 	if (!adc->data)
 		adc->data = &adc5_data_pmic;
 
-	device_for_each_child_node_scoped(adc->dev, child) {
+	fwnode_for_each_available_child_node_scoped(adc->dev->fwnode, child) {
 		ret = adc5_get_fw_channel_data(adc, &prop, child, adc->data);
 		if (ret)
 			return ret;
@@ -923,7 +929,9 @@ static int adc5_probe(struct platform_device *pdev)
 	indio_dev->channels = adc->iio_chans;
 	indio_dev->num_channels = adc->nchannels;
 
-	return devm_iio_device_register(dev, indio_dev);
+	ret = devm_iio_device_register(dev, indio_dev);
+
+	return ret;
 }
 
 static struct platform_driver adc5_driver = {

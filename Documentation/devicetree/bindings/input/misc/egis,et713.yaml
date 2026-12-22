@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/input/misc/egis,et713.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Egis ET713 fingerprint sensor
+
+maintainers:
+  - A71 mainline contributors
+
+description: |
+  EgisTec ET713 (ET7xx family) optical under-display fingerprint
+  sensor on SPI. The driver provides the non-SECURE register/image
+  transfer interface (/dev/esfp0); template matching happens in the
+  TZ applet, not in the kernel driver.
+
+allOf:
+  - $ref: ../../spi/spi-peripheral-props.yaml#
+
+properties:
+  compatible:
+    enum:
+      - egis,et713
+      # Stock downstream compatible, also provided by bootloader
+      # DT overlays merging the stock fingerprint node.
+      - etspi,et7xx
+
+  reg:
+    maxItems: 1
+
+  reset-gpios:
+    maxItems: 1
+
+  drdy-gpios:
+    maxItems: 1
+
+  vdd-supply:
+    description: Sensor supply (stock pm6150l_l7).
+
+  egis,model-info:
+    $ref: /schemas/types.yaml#/definitions/string
+    description: Model string reported to userspace (stock "A715").
+
+  egis,orient:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Sensor orientation reported to userspace.
+
+required:
+  - compatible
+  - reg
+  - reset-gpios
+  - vdd-supply
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    spi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        fingerprint@0 {
+            compatible = "egis,et713";
+            reg = <0>;
+            spi-max-frequency = <20000000>;
+            reset-gpios = <&tlmm 58 GPIO_ACTIVE_HIGH>;
+            vdd-supply = <&pm6150l_l7>;
+            egis,model-info = "A715";
+        };
+    };

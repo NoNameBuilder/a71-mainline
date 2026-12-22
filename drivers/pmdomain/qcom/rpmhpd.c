@@ -892,9 +892,9 @@ static int rpmhpd_power_on(struct generic_pm_domain *domain)
 	unsigned int corner;
 	int ret;
 
+	corner = max(pd->corner, pd->enable_corner);
 	mutex_lock(&rpmhpd_lock);
 
-	corner = max(pd->corner, pd->enable_corner);
 	ret = rpmhpd_aggregate_corner(pd, corner);
 	if (!ret)
 		pd->enabled = true;
@@ -966,7 +966,7 @@ static int rpmhpd_update_level_mapping(struct rpmhpd *rpmhpd)
 	/* 2 bytes used for each command DB aux data entry */
 	rpmhpd->level_count >>= 1;
 
-	if (rpmhpd->level_count > RPMH_ARC_MAX_LEVELS)
+	if (!rpmhpd->level_count || rpmhpd->level_count > RPMH_ARC_MAX_LEVELS)
 		return -EINVAL;
 
 	for (i = 0; i < rpmhpd->level_count; i++) {
@@ -1015,6 +1015,10 @@ static int rpmhpd_probe(struct platform_device *pdev)
 	if (!desc)
 		return -EINVAL;
 
+	ret = cmd_db_ready();
+	if (ret)
+		return dev_err_probe(dev, ret, "Command DB not available\n");
+
 	rpmhpds = desc->rpmhpds;
 	num_pds = desc->num_pds;
 
@@ -1043,18 +1047,24 @@ static int rpmhpd_probe(struct platform_device *pdev)
 
 		ret = cmd_db_read_slave_id(rpmhpds[i]->res_name);
 		if (ret != CMD_DB_HW_ARC) {
-			dev_err(dev, "RPMh slave ID mismatch\n");
+			dev_err(dev, "RPMh slave ID mismatch for resource %s\n",
+				rpmhpds[i]->res_name);
 			return -EINVAL;
 		}
 
 		ret = rpmhpd_update_level_mapping(rpmhpds[i]);
-		if (ret)
+		if (ret) {
+			dev_err(dev, "Failed to get level mapping for %s: %d\n",
+				rpmhpds[i]->res_name, ret);
 			return ret;
+		}
 
 		rpmhpds[i]->pd.power_off = rpmhpd_power_off;
 		rpmhpds[i]->pd.power_on = rpmhpd_power_on;
 		rpmhpds[i]->pd.set_performance_state = rpmhpd_set_performance_state;
-		pm_genpd_init(&rpmhpds[i]->pd, NULL, true);
+		ret = pm_genpd_init(&rpmhpds[i]->pd, NULL, true);
+		if (ret)
+			return ret;
 
 		data->domains[i] = &rpmhpds[i]->pd;
 	}
@@ -1063,9 +1073,12 @@ static int rpmhpd_probe(struct platform_device *pdev)
 	for (i = 0; i < num_pds; i++) {
 		if (!rpmhpds[i])
 			continue;
-		if (rpmhpds[i]->parent)
-			pm_genpd_add_subdomain(rpmhpds[i]->parent,
-					       &rpmhpds[i]->pd);
+		if (rpmhpds[i]->parent) {
+			ret = pm_genpd_add_subdomain(rpmhpds[i]->parent,
+						     &rpmhpds[i]->pd);
+			if (ret)
+				return ret;
+		}
 	}
 
 	return of_genpd_add_provider_onecell(pdev->dev.of_node, data);

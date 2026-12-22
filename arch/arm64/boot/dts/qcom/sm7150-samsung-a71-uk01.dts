@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Samsung Galaxy A71 (SM-A715F), board revisions r02/r03.
+ *
+ * Identical to the r06/r07 unit DT (sm7150-samsung-a71.dts) except
+ * the panel: revs r02/r03 carry the AMS667UK01 panel instead of
+ * AMB667UM06 (stock ABL selects the matching overlay by board-id).
+ * The panel driver branches init sequence, link rate (1.2 Gbps
+ * fixed), and backlight range (365) on this compatible.
+ */
+
+#include "sm7150-samsung-a71.dts"
+
+/* UK01 (r02/r03) does not have S2MU106 fuel gauge on i2c-gpio. */
+&fuelgauge_i2c {
+	status = "disabled";
+};
+
+/* UK01 (r02/r03) does not have S2MU106 charger on i2c-gpio. */
+&charger_i2c {
+	status = "disabled";
+};
+
+&dsi0 {
+	panel@0 {
+		compatible = "samsung,s6e3fa9-ams667uk01";
+	};
+};

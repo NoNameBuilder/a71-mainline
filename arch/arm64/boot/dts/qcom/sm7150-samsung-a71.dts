@@ -1,0 +1,3589 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Samsung Galaxy A71 (SM-A715F)
+ *
+ * Hardware values are taken from the Samsung/LineageOS downstream A71 device
+ * tree (sm7150-sec-a71-eur-overlay-r06.dts, the overlay ABL applies on this
+ * unit: androidboot.dtbo_idx=6; r06/r07 content is identical) and the stock
+ * A71 boot image DTB.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/clock/qcom,rpmh.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/iio/qcom,spmi-vadc.h>
+#include <dt-bindings/input/linux-event-codes.h>
+#include <dt-bindings/media/video-interfaces.h>
+#include <dt-bindings/leds/common.h>
+#include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+#include <dt-bindings/usb/pd.h>
+#include <dt-bindings/sound/qcom,q6afe.h>
+#include <dt-bindings/sound/qcom,q6asm.h>
+#include <dt-bindings/thermal/thermal.h>
+#include "sm7150.dtsi"
+
+/ {
+	model = "Samsung Galaxy A71 (SM-A715F)";
+	compatible = "samsung,a71", "qcom,sm7150";
+	chassis-type = "handset";
+	/* Stock root IDs (ABL/bootloader checks). */
+	qcom,msm-id = <0x16d 0x00>;
+	qcom,board-id = <0x00 0x00>;
+
+	/* Label required for Samsung ABL ufdt overlay fixups (dtc -@ adds a
+	 * phandle here, which dtschema aliases.yaml rejects: the one known
+	 * dtbs_check error for this DTB; harmless at runtime). */
+	aliases: aliases {
+		serial0 = &uart0;
+		/* Stock adapter numbering: SE0/SE7/SE9 = i2c0/i2c1/i2c2. */
+		i2c0 = &i2c0;
+		i2c1 = &i2c7;
+		i2c2 = &s2mpb03_i2c;
+		i2c3 = &fuelgauge_i2c;
+		i2c4 = &charger_i2c;
+		i2c5 = &grip_i2c;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		fb0: framebuffer {
+			compatible = "simple-framebuffer";
+			memory-region = <&cont_splash_mem>;
+			width = <1080>;
+			height = <2400>;
+			stride = <(1080 * 4)>;
+			format = "a8r8g8b8";
+		};
+	};
+
+	/* ABL ufdt overlay symbol (downstream vbmeta node); inert stub. */
+	firmware {
+		android {
+			shared_meta: vbmeta {
+			};
+		};
+	};
+
+	/*
+	 * 6 GiB variant. The Samsung bootloader does not populate /memory, so
+	 * the size is stated here; the 8 GiB variants simply lose the last
+	 * 2 GiB instead of failing to boot.
+	 */
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0 0x80000000 1 0x80000000>;
+	};
+	thermal-zones {
+		aoss-0-thermal {
+			thermal-sensors = <&tsens0 0>;
+
+			trips {
+				pm6150l_trip0: soc_trip: reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				pm6150_trip1: pm6150l_trip1: active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		cpu-0-0-thermal {
+			thermal-sensors = <&tsens0 1>;
+			polling-delay-passive = <250>;
+
+			trips {
+				cpu0_active: active-config0 {
+					temperature = <110000>;
+					hysteresis = <10000>;
+					type = "passive";
+				};
+
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&cpu0_active>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		cpu-0-1-thermal {
+			thermal-sensors = <&tsens0 2>;
+			polling-delay-passive = <250>;
+
+			trips {
+				cpu1_active: active-config0 {
+					temperature = <110000>;
+					hysteresis = <10000>;
+					type = "passive";
+				};
+
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&cpu1_active>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		cpu-0-2-thermal {
+			thermal-sensors = <&tsens0 3>;
+			polling-delay-passive = <250>;
+
+			trips {
+				cpu2_active: active-config0 {
+					temperature = <110000>;
+					hysteresis = <10000>;
+					type = "passive";
+				};
+
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&cpu2_active>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		cpu-0-3-thermal {
+			thermal-sensors = <&tsens0 4>;
+			polling-delay-passive = <250>;
+
+			trips {
+				cpu3_active: active-config0 {
+					temperature = <110000>;
+					hysteresis = <10000>;
+					type = "passive";
+				};
+
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&cpu3_active>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		cpu-0-4-thermal {
+			thermal-sensors = <&tsens0 5>;
+			polling-delay-passive = <250>;
+
+			trips {
+				cpu4_active: active-config0 {
+					temperature = <110000>;
+					hysteresis = <10000>;
+					type = "passive";
+				};
+
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&cpu4_active>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		cpu-0-5-thermal {
+			thermal-sensors = <&tsens0 6>;
+			polling-delay-passive = <250>;
+
+			trips {
+				cpu5_active: active-config0 {
+					temperature = <110000>;
+					hysteresis = <10000>;
+					type = "passive";
+				};
+
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&cpu5_active>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		cpuss-0-thermal {
+			thermal-sensors = <&tsens0 7>;
+
+			trips {
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		cpuss-1-thermal {
+			thermal-sensors = <&tsens0 8>;
+
+			trips {
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		cpu-1-0-thermal {
+			thermal-sensors = <&tsens0 9>;
+			polling-delay-passive = <250>;
+
+			trips {
+				cpu6_0_active: active-config0 {
+					temperature = <110000>;
+					hysteresis = <10000>;
+					type = "passive";
+				};
+
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&cpu6_0_active>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		cpu-1-1-thermal {
+			thermal-sensors = <&tsens0 10>;
+			polling-delay-passive = <250>;
+
+			trips {
+				cpu6_1_active: active-config0 {
+					temperature = <110000>;
+					hysteresis = <10000>;
+					type = "passive";
+				};
+
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&cpu6_1_active>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		cpu-1-2-thermal {
+			thermal-sensors = <&tsens0 11>;
+			polling-delay-passive = <250>;
+
+			trips {
+				cpu7_2_active: active-config0 {
+					temperature = <110000>;
+					hysteresis = <10000>;
+					type = "passive";
+				};
+
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&cpu7_2_active>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		cpu-1-3-thermal {
+			thermal-sensors = <&tsens0 12>;
+			polling-delay-passive = <250>;
+
+			trips {
+				cpu7_3_active: active-config0 {
+					temperature = <110000>;
+					hysteresis = <10000>;
+					type = "passive";
+				};
+
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&cpu7_3_active>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		gpuss-0-thermal {
+			thermal-sensors = <&tsens0 13>;
+			polling-delay-passive = <250>;
+
+			trips {
+				gpu0_active: active-config0 {
+					temperature = <95000>;
+					hysteresis = <0>;
+					type = "passive";
+				};
+
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&gpu0_active>;
+					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		gpuss-1-thermal {
+			thermal-sensors = <&tsens0 14>;
+			polling-delay-passive = <250>;
+
+			trips {
+				gpu1_active: active-config0 {
+					temperature = <95000>;
+					hysteresis = <0>;
+					type = "passive";
+				};
+
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+			};
+			cooling-maps {
+				map0 {
+					trip = <&gpu1_active>;
+					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		aoss-1-thermal {
+			thermal-sensors = <&tsens1 0>;
+
+			trips {
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		cwlan-thermal {
+			thermal-sensors = <&tsens1 1>;
+
+			trips {
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		audio-thermal {
+			thermal-sensors = <&tsens1 2>;
+
+			trips {
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		ddr-thermal {
+			thermal-sensors = <&tsens1 3>;
+
+			trips {
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		q6-hvx-thermal {
+			thermal-sensors = <&tsens1 4>;
+
+			trips {
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		camera-thermal {
+			thermal-sensors = <&tsens1 5>;
+
+			trips {
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		mdm-core-thermal {
+			thermal-sensors = <&tsens1 6>;
+
+			trips {
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		mdm-dsp-thermal {
+			thermal-sensors = <&tsens1 7>;
+
+			trips {
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		npu-thermal {
+			thermal-sensors = <&tsens1 8>;
+
+			trips {
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		video-thermal {
+			thermal-sensors = <&tsens1 9>;
+
+			trips {
+				reset-mon-cfg {
+					temperature = <115000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		/* PM6150 ADC-TM5 thermistors (stock *-therm-adc zones). */
+		xo-thermal {
+			thermal-sensors = <&pm6150_adc_tm 0>;
+			polling-delay = <1000>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		rfpa0-thermal {
+			thermal-sensors = <&pm6150_adc_tm 1>;
+			polling-delay = <1000>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		rfpa1-thermal {
+			thermal-sensors = <&pm6150_adc_tm 2>;
+			polling-delay = <1000>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		quiet-thermal {
+			thermal-sensors = <&pm6150_adc_tm 3>;
+			polling-delay = <1000>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		conn-thermal {
+			thermal-sensors = <&pm6150l_adc_tm_real 0>;
+			polling-delay = <1000>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		cam-ftherm-thermal {
+			thermal-sensors = <&pm6150l_adc_tm_real 1>;
+			polling-delay = <1000>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		nvm-thermal {
+			thermal-sensors = <&pm6150l_adc_tm_real 2>;
+			polling-delay = <1000>;
+
+			trips {
+				active-config0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+
+		pm6150-thermal {
+			polling-delay = <1000>;
+
+			cooling-maps {
+				map0 {
+					trip = <&pm6150_trip0>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>, <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		pm6150l-thermal {
+			/* G4 sketch: 1s monitor poll = temp-alarm IRQ-loss backstop;
+			 * 100ms passive poll matches pm6150-thermal. Poll path is
+			 * temp-alarm get_temp (ADC5_DIE_TEMP), not adc-tm channels. */
+			polling-delay = <1000>;
+			polling-delay-passive = <100>;
+
+			cooling-maps {
+				map0 {
+					trip = <&pm6150l_die_trip0>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>, <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+
+				map1 {
+					trip = <&pm6150l_die_trip1>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>, <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		/*
+		 * Battery current limit cooling maps from the stock A71 DTB:
+		 * the PM6150 BCL level trips throttle the big cluster only.
+		 */
+		pm6150-bcl-lvl0 {
+			cooling-maps {
+				vbat_cpu6 {
+					trip = <&bcl_lvl0>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+
+				vbat_cpu7 {
+					trip = <&bcl_lvl0>;
+					cooling-device = <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		pm6150-bcl-lvl1 {
+			cooling-maps {
+				ibat_cpu6 {
+					trip = <&bcl_lvl1>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+
+				ibat_cpu7 {
+					trip = <&bcl_lvl1>;
+					cooling-device = <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		pm6150-bcl-lvl2 {
+			cooling-maps {
+				ibat_cpu6 {
+					trip = <&bcl_lvl2>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+
+				ibat_cpu7 {
+					trip = <&bcl_lvl2>;
+					cooling-device = <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+	};
+
+	/*
+	 * Both DSI PHYs run from the shared PM6150 0.9 V rail (pm6150_l4),
+	 * as in the stock DTB.
+	 */
+	gpio-hall-sensor {
+		compatible = "gpio-keys";
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&hall_sensor_default>,
+			    <&certify_hall_sensor_default>;
+
+		label = "GPIO Hall Effect Sensor";
+
+		event-hall-sensor {
+			label = "Hall Effect Sensor";
+			gpios = <&tlmm 91 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_LID>;
+			linux,can-disable;
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+
+		event-certify-hall-sensor {
+			label = "Certify Hall Effect Sensor";
+			gpios = <&tlmm 93 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_MACHINE_COVER>;
+			linux,can-disable;
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+	};
+};
+
+&pm6150l_gpios {
+	vol_up_n: vol-up-n-state {
+		pins = "gpio2";
+		function = "normal";
+		power-source = <0>;
+		input-enable;
+		bias-pull-up;
+	};
+
+	/* Stock grip_int (frag87, target pm6150l_gpios): pm6150l gpio5,
+	 * normal input. Mainline previously used TLMM5 here; stock TLMM5
+	 * is sec-mst mst-pwr-gpio output. See lane_gripmst report. */
+	grip_int_default: grip-int-default-state {
+		pins = "gpio5";
+		function = "normal";
+		power-source = <0>;
+		input-enable;
+		bias-disable;
+	};
+
+	/* Stock grip_sub_int (frag94): pm6150l gpio6, normal input. */
+	grip_sub_int_default: grip-sub-int-default-state {
+		pins = "gpio6";
+		function = "normal";
+		power-source = <0>;
+		input-enable;
+		bias-disable;
+	};
+
+	/* Stock nfc_det_gpio (r06 frag@126): ese-det pm6150l gpio1,
+	 * normal input. Previously relied on bootloader mux. */
+	nfc_det_default: nfc-det-default-state {
+		pins = "gpio1";
+		function = "normal";
+		power-source = <0>;
+		input-enable;
+		bias-disable;
+	};
+
+};
+
+&soc {
+	gpio_keys {
+		compatible = "gpio-keys";
+		status = "okay";
+		pinctrl-names = "default";
+		pinctrl-0 = <&vol_up_n>;
+
+		vol_up {
+			label = "volume_up";
+			gpios = <&pm6150l_gpios 2 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEUP>;
+			linux,can-disable;
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+	};
+
+	/*
+	 * Samsung MST (stock frag88, target soc): TLMM5 pwr (output,
+	 * kernel LDO enable), TLMM83 data / TLMM84 en (DT-only in stock;
+	 * kernel never requests them, pinctrl-msm whitelists 83/84),
+	 * PM6150L4 population strap (input, also read by ssc_core).
+	 * TLMM 5/83/84 already in &tlmm valid-mask list below.
+	 * Waveform is generated by TZ app "mst" (proprietary); kernel
+	 * half only toggles pwr and sends track1/2 test cmds.
+	 */
+	sec_mst: sec-mst {
+		compatible = "sec-mst";
+		sec-mst,mst-pwr-gpio = <&tlmm 5 GPIO_ACTIVE_HIGH>;
+		sec-mst,mst-data-gpio = <&tlmm 83 GPIO_ACTIVE_HIGH>;
+		sec-mst,mst-en-gpio = <&tlmm 84 GPIO_ACTIVE_HIGH>;
+		sec-mst,mst-support-gpio = <&pm6150l_gpios 4 GPIO_ACTIVE_HIGH>;
+	};
+
+	/*
+	 * ABL dtbo frag43 creates a /soc/lpi_pinctrl@62b40000 shell
+	 * (ours is root /pinctrl@62b40000, label lpass_tlmm). Its
+	 * qcom,num-gpios=<0x20> prop is suffix-parsed as a gpio phandle
+	 * list (drivers/of/property.c parse_gpios); 0x20 collides with
+	 * our cci0_i2c0_default phandle, which has no #gpio-cells.
+	 * Disabled stub: ABL node carries no status, so this persists
+	 * after merge and the shell never becomes a device.
+	 */
+	lpi_pinctrl@62b40000 {
+		status = "disabled";
+	};
+
+	/*
+	 * Panel OCTA rails. Stock models these as GPIO-controlled fixed
+	 * regulators (TLMM69 = vddi, TLMM64 = vddr) without voltages;
+	 * the rails are generated off-SoC. Node names match the stock
+	 * dtbo additions (@140/@141 in r06) so the overlay merges into these
+	 * nodes instead of adding duplicates that would race for the
+	 * same GPIOs.
+	 */
+	panel_vddi: fixed_reg_octa_vddi {
+		compatible = "regulator-fixed";
+		regulator-name = "vddi";
+		gpio = <&tlmm 69 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-boot-on;
+	};
+
+	panel_vddr: fixed_reg_octa_vddr {
+		compatible = "regulator-fixed";
+		regulator-name = "vddr";
+		gpio = <&tlmm 64 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-boot-on;
+	};
+
+	/* Stock sec_ts rails (fragment@87/@90): dvdd via pm6150_gpios4
+	 * (lane_touch3: stock DVDD enable is PM6150 GPIO4, not TLMM4;
+	 * driving TLMM4 powers nothing and risks the wrong rail),
+	 * avdd LDO via TLMM56 at 3.3 V. No voltage in stock for
+	 * dvdd (rail generated off-SoC, as panel rails above).
+	 */
+	tsp_dvdd: fixed_reg_tsp_dvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "tsp_dvdd";
+		gpio = <&pm6150_gpios 4 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	/* Named as stock (tsp_ldo_avdd) so the ABL fragment merges into
+	 * this node instead of probing a second same-name regulator on
+	 * gpio56. Stock tsp_ldo_en shares gpio56 by design (shared
+	 * enable); regulator-fixed handles that via nonexclusive get. */
+	tsp_ldo_avdd: tsp_ldo_avdd {
+		compatible = "regulator-fixed";
+		regulator-name = "tsp_ldo_avdd";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&tlmm 56 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-boot-on;
+	};
+
+	/* Stock frag83 tsp_ldo_en (r00:4801-4809): same TLMM56 shared
+	 * enable as tsp_ldo_avdd above, 3.3V, boot-on. Supply for the
+	 * MELFAS MSS100 (melfas,vdd_en) and Imagis IST40XX
+	 * (imagis,regulator_avdd) variants below. */
+	tsp_ldo_en: tsp_ldo_en {
+		compatible = "regulator-fixed";
+		regulator-name = "tsp_ldo_en";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&tlmm 56 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-boot-on;
+		/* tsp_ldo_avdd owns TLMM56; sharing the pad only triggers
+		 * nonexclusive-access and a late disable. Only disabled
+		 * touch variants reference this regulator. */
+		status = "disabled";
+	};
+
+	/* Stock r07 fragment@133/@146: S2MU106 FG + USB-PD on an
+	 * i2c-gpio bitbang bus (TLMM101/102), not a GENI SE.
+	 */
+	fuelgauge_i2c: 12c@14 {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm 101 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 102 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		/* LOS fragment@133 sets no delay-us (default 5us);
+		 * 2us NAKed FG reads in build143. */
+		i2c-gpio,delay-us = <5>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&fuelgauge_i2c_default>;
+
+		fuelgauge: s2mu106-fuelgauge@3B {
+			compatible = "samsung,s2mu106-fuelgauge";
+			reg = <0x3b>;
+			interrupt-parent = <&tlmm>;
+			interrupts = <104 IRQ_TYPE_EDGE_BOTH>;
+			monitored-battery = <&battery_data>;
+			wakeup-source;
+
+			pinctrl-names = "default";
+			pinctrl-0 = <&fg_irq_default>;
+
+			/* Stock r07 fragment@146 fuelgauge props. */
+			fuelgauge,fuel_alert_soc = <0x1>;
+			fuelgauge,fuel_alert_vol = <0xce4>;
+			fuelgauge,low_temp_limit = <0x64>;
+			fuelgauge,capacity_max = <0x3de>;
+			fuelgauge,capacity_max_margin = <0xc8>;
+			fuelgauge,capacity_min = <0x0>;
+			fuelgauge,capacity_calculation_type = <0x1c>;
+			fuelgauge,capacity_full = <0xbb8>;
+			fuelgauge,low_voltage_limit = <0xd7a>;
+			fuelgauge,low_voltage_limit_lowtemp = <0xbb8>;
+			/* Driver defaults (s2mu106-fuelgauge.c parse_dt), made
+			 * explicit so boot is warning-free, behavior unchanged. */
+			fuelgauge,low_voltage_recover_lowtemp = <3600>;
+			fuelgauge,i_socr_coeff = <333>;
+			fuelgauge,t_socr_coeff = <15500>;
+			fuelgauge,val_0x5C = <0x1a>;
+			fuelgauge,low_voltage_limit_cnt = <1>;
+
+			battery,battery_data = <0x5 0xb 0x7b 0xa 0xf1 0x9 0x7b 0x9 0xc 0x9 0xa7 0x8 0x30 0x8 0xc9 0x7 0x93 0x7 0x45 0x7 0xdb 0x6 0xa1 0x6 0x79 0x6 0x5a 0x6 0x41 0x6 0x2e 0x6 0x7 0x6 0xd9 0x5 0x95 0x5 0x80 0x5 0xab 0x3 0x8b 0x1 0x6b 0x8 0x0 0x8 0x95 0x7 0x2a 0x7 0xbf 0x6 0x54 0x6 0xe8 0x5 0x7d 0x5 0x12 0x5 0xa7 0x4 0x3c 0x4 0xd1 0x3 0x66 0x3 0xfb 0x2 0x90 0x2 0x25 0x2 0xba 0x1 0x4e 0x1 0xe3 0x0 0x78 0x0 0xd 0x0 0xda 0xf 0xa 0xa 0xa 0xa 0x1d 0x1d 0x1c 0x1c 0x1c 0x1b 0x1b 0x1c 0x1c 0x1e 0x1f 0x20 0x21 0x23 0x26 0x2d 0x39 0x70 0x1c 0x43 0xbe 0xb 0x0 0x8 0x291b 0x2710 0x2505 0x22fa 0x20ef 0x1ee3 0x1cd9 0x1ace 0x18c3 0x16b8 0x14ad 0x12a2 0x1098 0xe8d 0xc82 0xa77 0x86c 0x661 0x456 0x24b 0x40 0xffffff45 0xab00 0xa85f 0xa5bd 0xa37d 0xa15c 0x9f6e 0x9d29 0x9b33 0x9a2b 0x98ae 0x96a9 0x9590 0x94cb 0x9433 0x93bb 0x935b 0x929d 0x91c0 0x9071 0x9009 0x8718 0x7cb8 0x0 0x5 0xb 0x7b 0xa 0xf2 0x9 0x7b 0x9 0xc 0x9 0xa7 0x8 0x30 0x8 0xc9 0x7 0x93 0x7 0x45 0x7 0xdb 0x6 0xa1 0x6 0x79 0x6 0x5a 0x6 0x41 0x6 0x2e 0x6 0x7 0x6 0xd9 0x5 0x95 0x5 0x80 0x5 0xab 0x3 0x8b 0x1 0x7e 0x8 0x12 0x8 0xa6 0x7 0x3a 0x7 0xce 0x6 0x62 0x6 0xf6 0x5 0x8a 0x5 0x1e 0x5 0xb2 0x4 0x45 0x4 0xd9 0x3 0x6d 0x3 0x1 0x3 0x95 0x2 0x29 0x2 0xbd 0x1 0x51 0x1 0xe5 0x0 0x79 0x0 0xd 0x0 0xda 0xf 0xa 0xa 0xa 0xa 0x1d 0x1d 0x1c 0x1c 0x1c 0x1b 0x1b 0x1c 0x1c 0x1e 0x1f 0x20 0x21 0x23 0x27 0x2d 0x39 0x70 0xb0 0x45 0xf0 0xd 0x0 0x8 0x2976 0x2766 0x2557 0x2347 0x2138 0x1f28 0x1d19 0x1b09 0x18fa 0x16ea 0x14db 0x12cb 0x10bc 0xeac 0xc9d 0xa8d 0x87e 0x66e 0x45f 0x24f 0x40 0xffffff45 0xab00 0xa85e 0xa5bd 0xa37c 0xa15d 0x9f6d 0x9d29 0x9b32 0x9a2b 0x98ad 0x96a9 0x9590 0x94cb 0x9433 0x93ba 0x935b 0x929d 0x91bf 0x9070 0x9009 0x8717 0x7cb8 0x0 0x5 0xb 0x7b 0xa 0xf2 0x9 0x7b 0x9 0xc 0x9 0xa7 0x8 0x30 0x8 0xc9 0x7 0x93 0x7 0x45 0x7 0xdb 0x6 0xa1 0x6 0x79 0x6 0x5a 0x6 0x41 0x6 0x2e 0x6 0x7 0x6 0xd9 0x5 0x95 0x5 0x80 0x5 0xab 0x3 0x8b 0x1 0xa1 0x8 0x33 0x8 0xc5 0x7 0x57 0x7 0xea 0x6 0x7c 0x6 0xe 0x6 0xa0 0x5 0x32 0x5 0xc5 0x4 0x57 0x4 0xe9 0x3 0x7b 0x3 0xe 0x3 0xa0 0x2 0x32 0x2 0xc4 0x1 0x57 0x1 0xe9 0x0 0x7b 0x0 0xd 0x0 0xda 0xf 0xa 0xa 0xa 0xa 0x1d 0x1d 0x1c 0x1c 0x1c 0x1b 0x1b 0x1c 0x1c 0x1e 0x1f 0x20 0x21 0x23 0x27 0x2d 0x39 0x70 0x9c 0x44 0xd8 0xb 0x0 0x8 0x2a20 0x2808 0x25f0 0x23d8 0x21c0 0x1fa8 0x1d90 0x1b78 0x1960 0x1748 0x1530 0x1318 0x1100 0xee8 0xcd1 0xab9 0x8a1 0x689 0x471 0x259 0x41 0xffffff43 0xab00 0xa85e 0xa5bd 0xa37c 0xa15d 0x9f6d 0x9d29 0x9b32 0x9a2b 0x98ad 0x96a9 0x9590 0x94cb 0x9433 0x93ba 0x935b 0x929d 0x91bf 0x9070 0x9009 0x8717 0x7cb8 0x0 0x5 0xb 0x7b 0xa 0xf2 0x9 0x7b 0x9 0xc 0x9 0xa7 0x8 0x30 0x8 0xc9 0x7 0x93 0x7 0x45 0x7 0xdb 0x6 0xa1 0x6 0x79 0x6 0x5a 0x6 0x41 0x6 0x2e 0x6 0x7 0x6 0xd9 0x5 0x95 0x5 0x80 0x5 0xab 0x3 0x8b 0x1 0xc8 0x8 0x58 0x8 0xe8 0x7 0x79 0x7 0x9 0x7 0x99 0x6 0x29 0x6 0xba 0x5 0x4a 0x5 0xda 0x4 0x6b 0x4 0xfb 0x3 0x8b 0x3 0x1c 0x3 0xac 0x2 0x3c 0x2 0xcc 0x1 0x5d 0x1 0xed 0x0 0x7d 0x0 0xe 0x0 0xd9 0xf 0xa 0xa 0xa 0xa 0x1d 0x1d 0x1c 0x1c 0x1c 0x1b 0x1b 0x1c 0x1c 0x1e 0x1f 0x20 0x21 0x23 0x27 0x2d 0x39 0x70 0x68 0x43 0x7b 0xd 0x0 0x8 0x2adf 0x28bd 0x269c 0x247a 0x2259 0x2038 0x1e16 0x1bf5 0x19d3 0x17b2 0x1590 0x136f 0x114e 0xf2c 0xd0b 0xae9 0x8c8 0x6a6 0x485 0x264 0x42 0xffffff42 0xab00 0xa85e 0xa5bd 0xa37c 0xa15d 0x9f6d 0x9d29 0x9b32 0x9a2b 0x98ad 0x96a9 0x9590 0x94cb 0x9433 0x93ba 0x935b 0x929d 0x91bf 0x9070 0x9009 0x8717 0x7cb8 0x0 0x5 0xb 0x7b 0xa 0xf2 0x9 0x7b 0x9 0xc 0x9 0xa7 0x8 0x30 0x8 0xc9 0x7 0x93 0x7 0x45 0x7 0xdb 0x6 0xa1 0x6 0x79 0x6 0x5a 0x6 0x41 0x6 0x2e 0x6 0x7 0x6 0xd9 0x5 0x95 0x5 0x80 0x5 0xab 0x3 0x8b 0x1 0x2d 0x9 0xb8 0x8 0x44 0x8 0xcf 0x7 0x5a 0x7 0xe5 0x6 0x71 0x6 0xfc 0x5 0x87 0x5 0x12 0x5 0x9e 0x4 0x29 0x4 0xb4 0x3 0x3f 0x3 0xcb 0x2 0x56 0x2 0xe1 0x1 0x6c 0x1 0xf8 0x0 0x83 0x0 0xe 0x0 0xd9 0xf 0xa 0xa 0xa 0xa 0x1d 0x1d 0x1c 0x1c 0x1c 0x1b 0x1b 0x1c 0x1c 0x1e 0x1f 0x20 0x21 0x23 0x27 0x2d 0x39 0x70 0x80 0x40 0xe6 0xc 0x0 0x8 0x2ccf 0x2a94 0x285a 0x2620 0x23e6 0x21ac 0x1f72 0x1d38 0x1afe 0x18c4 0x168a 0x1450 0x1216 0xfdc 0xda2 0xb67 0x92d 0x6f3 0x4b9 0x27f 0x45 0xffffff3d 0xab00 0xa85e 0xa5bd 0xa37c 0xa15d 0x9f6d 0x9d29 0x9b32 0x9a2b 0x98ad 0x96a9 0x9590 0x94cb 0x9433 0x93ba 0x935b 0x929d 0x91bf 0x9070 0x9009 0x8717 0x7cb8 0x0>;
+		};
+
+		/* S2MU106 USB-PD controller on the same i2c-gpio bus
+		 * (TLMM101/102) at 0x3c; IRQ on TLMM32, level-low.
+		 * Phase-1 probe driver only reads INT_STATUS0-5;
+		 * PM6150 Type-C stays the sole CC owner.
+		 */
+		usbpd: usbpd-s2mu106@3C {
+			compatible = "samsung,s2mu106-usbpd";
+			reg = <0x3c>;
+			interrupt-parent = <&tlmm>;
+			interrupts = <32 IRQ_TYPE_LEVEL_LOW>;
+
+			pinctrl-names = "default";
+			pinctrl-0 = <&usbpd_irq_default>;
+		};
+	};
+
+	/* S2MU106 charger on its own i2c-gpio bus (TLMM42/43),
+	 * separate from the FG bus (TLMM101/102). TLMM42 was the
+	 * (disabled) FSA4480 ana_en pin; that mux stays disabled.
+	 */
+	charger_i2c: 12c@13 {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm 42 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 43 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		/* LOS fragment@39 sets no delay-us (default 5us);
+		 * same s2mu106 family as FG bus 12c@14, which NAKed at 2us. */
+		i2c-gpio,delay-us = <5>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&charger_i2c_default>;
+
+		/* Tier-B MFD node (DT hunk separable from driver
+		 * hunks: drop/flip at apply time if scan-gate fails).
+		 * scan-gate: enable only after bus13 scan proves ACK
+		 * @0x3D (lane_s2mu section 6.1); polarity of TLMM68
+		 * (DN trigger-low) to confirm on hw. This hunk ships
+		 * status okay = gated-enable representation; main
+		 * thread decides disabled-vs-okay at apply time.
+		 */
+		s2mu106: s2mu106@3D {
+			compatible = "samsung,s2mu106mfd";
+			reg = <0x3d>;
+			s2mu106,irq-gpios = <&tlmm 68 GPIO_ACTIVE_LOW>;
+			s2mu106,wakeup;
+			status = "okay";
+
+			charger: s2mu106-charger {
+				compatible = "samsung,s2mu106-charger";
+				battery,chg_float_voltage = <4350>;
+				monitored-battery = <&battery_data>;
+			};
+
+			/*
+			 * S2MU106 FLED. Vendor leds-s2mu106 registers the
+			 * LED class from the MFD platform child and drives
+			 * FLED registers (0x53/0x54/0x5c...) through the
+			 * parent @0x3d i2c client. The stock 12c@13
+			 * flash_led node at reg 0x74 has no ACK on the
+			 * device (i2cget 0x74 fails; vendor i2c probe sees
+			 * g_fled_data already set and never touches 0x74).
+			 * Keep the standalone @0x74 node disabled; use this
+			 * shared-client platform child. Live register state
+			 * (0x53..0x67, 0x99) matches this S2MU106 path.
+			 */
+			s2mu106_fled: s2mu106-fled {
+				compatible = "qcom,s2mu106-fled";
+				flash-gpios = <&tlmm 22 GPIO_ACTIVE_HIGH>;
+				torch-gpios = <&tlmm 24 GPIO_ACTIVE_HIGH>;
+				pinctrl-names = "default", "sleep";
+				pinctrl-0 = <&cam_flash_active &cam_torch_active>;
+				pinctrl-1 = <&cam_flash_suspend &cam_torch_suspend>;
+				status = "okay";
+
+				led-0 {
+					function = LED_FUNCTION_FLASH;
+					color = <LED_COLOR_ID_WHITE>;
+					function-enumerator = <0>;
+					led-max-microamp = <300000>;
+					flash-max-microamp = <1400000>;
+				};
+			};
+		};
+
+		/*
+		 * Stock 12c@13 flash_led node at reg 0x74: address does
+		 * not ACK. Vendor only creates it as an inert second
+		 * client; all FLED registers live on the MFD @0x3d
+		 * client. Keep disabled.
+		 */
+		flash_led_s2mu: flash_led {
+			compatible = "qcom,s2mu106-fled";
+			reg = <0x74>;
+			flash-gpios = <&tlmm 22 GPIO_ACTIVE_HIGH>;
+			torch-gpios = <&tlmm 24 GPIO_ACTIVE_HIGH>;
+			pinctrl-names = "default", "sleep";
+			pinctrl-0 = <&cam_flash_active &cam_torch_active>;
+			pinctrl-1 = <&cam_flash_suspend &cam_torch_suspend>;
+			status = "disabled";
+
+			led-0 {
+				function = LED_FUNCTION_FLASH;
+				color = <LED_COLOR_ID_WHITE>;
+				function-enumerator = <0>;
+				led-max-microamp = <300000>;
+				flash-max-microamp = <1400000>;
+			};
+		};
+	};
+
+	/* ABOV A96T356 grip sensors x2 on i2c-gpio bitbang bus
+	 * (TLMM25/26, stock i2c@17 / fragment@99): main @0x21 IRQ on
+	 * PM6150L5, sub @0x20 on PM6150L6 (stock a96t3x6,irq_gpio via
+	 * pm6150l_gpios fixup + frag87 target pm6150l_gpios; TLMM5 is
+	 * stock sec-mst mst-pwr). ABL already merges an identical
+	 * stock i2c@17 at boot (ramoops node); if this node merges
+	 * with doubled children, drop the children here and reuse
+	 * the ABL ones instead. IRQ is level-low: downstream DT
+	 * a96t3x6,irq_gpio flag 1 is GPIO_ACTIVE_LOW and the stock
+	 * driver requests IRQF_TRIGGER_LOW, so both agree.
+	 */
+	grip_i2c: i2c@17 {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm 25 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 26 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&grip_i2c_default>;
+		pinctrl-1 = <&grip_i2c_sleep>;
+
+		a96t356_main: a96t356@21 {
+			compatible = "abov,a96t356";
+			reg = <0x21>;
+			/* Stock IRQ is pm6150l gpio5 (frag87/92), not TLMM5:
+			 * TLMM5 is sec-mst mst-pwr-gpio (stock frag88). */
+			interrupt-parent = <&pm6150l_gpios>;
+			interrupts = <5 IRQ_TYPE_LEVEL_LOW>;
+			wakeup-source;
+			dvdd-supply = <&pm6150l_l11>;
+
+			pinctrl-names = "default";
+			pinctrl-0 = <&grip_int_default>;
+		};
+
+		a96t356_sub: a96t356@20 {
+			compatible = "abov,a96t356-sub";
+			reg = <0x20>;
+			/* Stock IRQ is pm6150l gpio6 (frag94/99), not TLMM6:
+			 * TLMM6 is SE7 SDA (qup11, &i2c7). */
+			interrupt-parent = <&pm6150l_gpios>;
+			interrupts = <6 IRQ_TYPE_LEVEL_LOW>;
+			wakeup-source;
+			dvdd-supply = <&pm6150_l16>;
+
+			pinctrl-names = "default";
+			pinctrl-0 = <&grip_sub_int_default>;
+		};
+
+		/* Absorb the ABL-applied stock overlay nodes at the same
+		 * addresses. Stay disabled so i2c-core does not reject them
+		 * with -EBUSY or bind a second client. */
+		a96t3x6@21 {
+			reg = <0x21>;
+			status = "disabled";
+		};
+
+		a96t3x6_sub@20 {
+			reg = <0x20>;
+			status = "disabled";
+		};
+	};
+
+	/* S2MPB03 companion PMIC on i2c-gpio bitbang bus (TLMM46/47),
+	 * stock i2c@26. Stock SE9 GENI bus (&i2c9) held FSA4480 only.
+	 */
+	s2mpb03_i2c: i2c@26 {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm 46 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 47 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&s2mpb03_i2c_default>;
+
+		s2mpb03: s2mpb03@56 {
+			compatible = "samsung,s2mpb03pmic";
+			reg = <0x56>;
+			additional_reg_init;
+
+			regulators {
+				s2mpb03_l1: LDO1 {
+					regulator-name = "LDO1";
+					regulator-min-microvolt = <1050000>;
+					regulator-max-microvolt = <1050000>;
+				};
+
+				s2mpb03_l2: LDO2 {
+					regulator-name = "LDO2";
+					regulator-min-microvolt = <1050000>;
+					regulator-max-microvolt = <1050000>;
+				};
+
+				s2mpb03_l3: LDO3 {
+					regulator-name = "LDO3";
+					regulator-min-microvolt = <1800000>;
+					regulator-max-microvolt = <1800000>;
+				};
+
+				s2mpb03_l4: LDO4 {
+					regulator-name = "LDO4";
+					regulator-min-microvolt = <1200000>;
+					regulator-max-microvolt = <1200000>;
+				};
+
+				s2mpb03_l5: LDO5 {
+					regulator-name = "LDO5";
+					regulator-min-microvolt = <2800000>;
+					regulator-max-microvolt = <2800000>;
+				};
+
+				s2mpb03_l6: LDO6 {
+					regulator-name = "LDO6";
+					regulator-min-microvolt = <2900000>;
+					regulator-max-microvolt = <2900000>;
+				};
+
+				s2mpb03_l7: LDO7 {
+					regulator-name = "LDO7";
+					regulator-min-microvolt = <2800000>;
+					regulator-max-microvolt = <2800000>;
+				};
+			};
+		};
+	};
+
+	/* sec-battery hub: FG + charger aggregate. Direct-charge
+	 * (sec-direct-charger/PCA9468) deferred in the driver;
+	 * SMB5 unused on A71, so no SMB5 node here.
+	 */
+	battery: battery {
+		compatible = "samsung,sec-battery";
+		battery,charger_name = "sec-direct-charger";
+		battery,main_charger_name = "s2mu106-charger";
+		battery,fuelgauge_name = "s2mu106-fuelgauge";
+		battery,technology = <2>;
+		battery,chg_float_voltage = <4350>;
+		battery,chg_input_limit_current = <1000>;
+		battery,chg_charging_limit_current = <1800>;
+		battery,ttf_capacity = <0xe14>;
+		io-channels = <&pm6150l_adc ADC5_BAT_THERM_100K_PU>;
+		io-channel-names = "adc-temp";
+		battery,swelling_high_temp_block = <410>;
+		battery,swelling_high_temp_recov = <390>;
+		battery,temp_high_threshold_normal = <500>;
+		battery,temp_high_recovery_normal = <480>;
+		battery,temp_low_threshold_normal = <0>;
+		battery,temp_low_recovery_normal = <20>;
+		battery,cv_data = <0xbfd 0x33e 0x708 0xb9c 0x346 0x6d6 0xb14 0x34e 0x6a4 0xad2 0x355 0x672 0xa8f 0x35b 0x640 0xa1b 0x360 0x60e 0x9db 0x367 0x5dc 0x978 0x36e 0x5aa 0x926 0x374 0x578 0x90f 0x377 0x546 0x853 0x37d 0x514 0x859 0x383 0x4e2 0x7fc 0x389 0x4b0 0x7d9 0x38c 0x47e 0x788 0x391 0x44c 0x77f 0x397 0x41a 0x72f 0x39a 0x3e8 0x6ef 0x39f 0x3b6 0x6d4 0x3a3 0x384 0x676 0x3a9 0x352 0x661 0x3ac 0x320 0x64f 0x3b0 0x2ee 0x60a 0x3b2 0x2bc 0x5fb 0x3b5 0x28a 0x5cc 0x3b8 0x258 0x561 0x3be 0x226 0x52e 0x3c3 0x1f4 0x4f2 0x3c9 0x1c2 0x4a6 0x3cd 0x190 0x477 0x3d1 0x15e 0x430 0x3d5 0x12c 0x3ff 0x3d9 0xfa 0x403 0x3dc 0xc8 0x3f2 0x3e0 0x96 0x361 0x3e2 0x64 0x352 0x3e5 0x32 0x34e 0x3e8 0x0>;
+	};
+
+	/* Static cell data for power_supply_get_battery_info()
+	 * (fg gap B1). Values already encoded in this DTS:
+	 * capacity_full 0xbb8 = 3000 mAh (FG node) and
+	 * chg_float_voltage 4350 mV (hub/charger nodes).
+	 * energy-full-design, voltage-min-design and
+	 * factory-internal-resistance deliberately omitted:
+	 * no cell-datasheet values in-tree, parser leaves
+	 * them -EINVAL. The FG node's battery,battery_data
+	 * property (805 cells) is a separate proprietary
+	 * age-table blob, unchanged.
+	 */
+	battery_data: battery-data {
+		compatible = "simple-battery";
+		device-chemistry = "lithium-ion";
+		charge-full-design-microamp-hours = <3000000>;
+		voltage-max-design-microvolt = <4350000>;
+	};
+
+	sec_thermistor_ap: sec-thermistor-ap {
+		compatible = "iio-hwmon";
+		/* THERMCONFLICT: stock-final AP = pm6150l THM3 0x4f
+		 * (DS frag133/134 all revs; camera_ftherm disabled
+		 * frag114). THM2 sdm_therm reading superseded. */
+		io-channels = <&pm6150l_adc ADC5_AMUX_THM3_100K_PU>;
+		io-channel-names = "ap_therm";
+	};
+
+	sec_thermistor_pa: sec-thermistor-pa {
+		compatible = "iio-hwmon";
+		io-channels = <&pm6150_adc ADC5_AMUX_THM2_100K_PU>;
+		io-channel-names = "pa_therm";
+	};
+
+	sec_thermistor_wf: sec-thermistor-wf {
+		compatible = "iio-hwmon";
+		io-channels = <&pm6150_adc ADC5_AMUX_THM3_100K_PU>;
+		io-channel-names = "wf_therm";
+	};
+
+	/*
+	 * IPA v4.2 (stock hw-ver 16; downstream ipa-base
+	 * 0x1e00000 + reg base offset 0x40000, GSI @0x1e04000).
+	 * Load the complete stock ELF into pil_ipa_fw_mem: the split
+	 * ipa_fws.mdt image needs .b02/.b03/.b04 alongside it, while the
+	 * ELF contains the hash and every loadable segment in one file.
+	 */
+	ipa: ipa@1e40000 {
+		compatible = "qcom,sm7150-ipa", "qcom,sc7180-ipa";
+
+		qcom,gsi-loader = "self";
+		memory-region = <&pil_ipa_fw_mem>;
+		firmware-name = "qcom/sm7150/samsung/a71/ipa_fws.elf";
+
+		iommus = <&apps_smmu 0x520 0x0>,
+			 <&apps_smmu 0x522 0x0>;
+		reg = <0 0x01e40000 0 0x7000>,
+		      <0 0x01e47000 0 0x2000>,
+		      <0 0x01e04000 0 0x2c000>;
+		reg-names = "ipa-reg",
+			    "ipa-shared",
+			    "gsi";
+
+		interrupts-extended = <&intc GIC_SPI 311 IRQ_TYPE_EDGE_RISING>,
+				      <&intc GIC_SPI 432 IRQ_TYPE_LEVEL_HIGH>,
+				      <&ipa_smp2p_in 0 IRQ_TYPE_EDGE_RISING>,
+				      <&ipa_smp2p_in 1 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "ipa",
+				  "gsi",
+				  "ipa-clock-query",
+				  "ipa-setup-ready";
+
+		clocks = <&rpmhcc RPMH_IPA_CLK>;
+		clock-names = "core";
+
+		interconnects = <&aggre2_noc MASTER_IPA 0 &mc_virt SLAVE_EBI_CH0 0>,
+				<&aggre2_noc MASTER_IPA 0 &system_noc SLAVE_OCIMEM 0>,
+				<&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_IPA_CFG 0>;
+		interconnect-names = "memory", "imem", "config";
+
+		qcom,qmp = <&aoss_qmp>;
+
+		qcom,smem-states = <&ipa_smp2p_out 0>,
+				   <&ipa_smp2p_out 1>;
+		qcom,smem-state-names = "ipa-clock-enabled-valid",
+					"ipa-clock-enabled";
+
+		status = "okay";
+	};
+};
+
+&apps_rsc {
+	regulators-0 {
+		compatible = "qcom,pm6150-rpmh-regulators";
+		qcom,pmic-id = "a";
+
+		pm6150_l4: ldo4 {
+			regulator-min-microvolt = <824000>;
+			regulator-max-microvolt = <920000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		pm6150_l11: ldo11 {
+			regulator-min-microvolt = <1696000>;
+			regulator-max-microvolt = <1984000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		/* UFS vccq2 only consumer: stock sets 1.80 V exactly;
+		 * mainline applies the constraint minimum, so pin it. */
+		pm6150_l12: ldo12 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		pm6150_l17: ldo17 {
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3232000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150_l19: ldo19 {
+			regulator-min-microvolt = <2950000>;
+			regulator-max-microvolt = <2960000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		L10A: pm6150_l10: ldo10 {
+			regulator-min-microvolt = <1720000>;
+			regulator-max-microvolt = <1832000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		/* WCD9375 buck rail (stock L15A). */
+		L15A: pm6150_l15: ldo15 {
+			regulator-min-microvolt = <1696000>;
+			regulator-max-microvolt = <1904000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		/* WCN3990 cx-mx rail (stock WCSS_CX). */
+		pm6150_l9: ldo9 {
+			regulator-min-microvolt = <624000>;
+			regulator-max-microvolt = <760000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		/* Stock rail, unused on mainline (ABL overlay symbol). */
+		pm6150_l6: ldo6 {
+			regulator-min-microvolt = <1096000>;
+			regulator-max-microvolt = <1304000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		/* Stock rail, unused on mainline (ABL overlay symbol). */
+		pm6150_l13: ldo13 {
+			regulator-min-microvolt = <1696000>;
+			regulator-max-microvolt = <1904000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+			/*
+			 * Stock display vddio rail: downstream never votes
+			 * it (ABL/firmware leaves it on); always-on mirrors
+			 * that so the core does not power it down unused.
+			 */
+			regulator-always-on;
+		};
+
+		/* PM6150 L18: stock base DTB pins min=max=3000000, no
+		 * init-voltage (DTBOEXTRACT, overlay-4). DS consumers:
+		 * bokeh GC5035 cam_vana/avdd (enable-only consumer in
+		 * held camera stack; downstream core votes explicit
+		 * 2.8 V). Mainline panel has no l18 supply at all
+		 * (fixed off-SoC vddi/vddr), so S1's 3.0 V pin only
+		 * over-volted the enable-only bokeh rail: restore
+		 * stock 2.8 V (L18CAM). ABL frag130 duplicate node
+		 * is inert, this base value governs. */
+		pm6150_l18: ldo18 {
+			regulator-min-microvolt = <2800000>;
+			regulator-max-microvolt = <2800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+			regulator-always-on;
+		};
+
+		/* Grip-sub dvdd (enable-only driver): stock pin 3.3V.
+		 * Unpinned sat at constraint min 2.424V (PMICREG). */
+		pm6150_l16: ldo16 {
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3300000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+		/* LOS sdmmagpie-regulator.dtsi missing VRM LDOs (init=LPM). */
+		pm6150_l1: ldo1 {
+			regulator-min-microvolt = <1096000>;
+			regulator-max-microvolt = <1304000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150_l2: ldo2 {
+			regulator-min-microvolt = <944000>;
+			regulator-max-microvolt = <1056000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150_l3: ldo3 {
+			regulator-min-microvolt = <968000>;
+			regulator-max-microvolt = <1064000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150_l5: ldo5 {
+			regulator-min-microvolt = <2600000>;
+			regulator-max-microvolt = <2800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150_l14: ldo14 {
+			regulator-min-microvolt = <1720000>;
+			regulator-max-microvolt = <1856000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+	};
+
+	regulators-1 {
+		compatible = "qcom,pm6150l-rpmh-regulators";
+		qcom,pmic-id = "c";
+
+		pm6150l_l3: ldo3 {
+			/* UFS refclk rail: downstream forces 1.20V; stock
+			 * DT range let RPMH settle 1.144V. Pin to 1.20V
+			 * single-value like other proven rails. */
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		pm6150l_l6: ldo6 {
+			regulator-min-microvolt = <1648000>;
+			regulator-max-microvolt = <3100000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150l_l9: ldo9 {
+			regulator-min-microvolt = <2950000>;
+			regulator-max-microvolt = <3000000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		/* ET713/stmfts avdd (enable-only, disabled today):
+		 * stock pin 3.3V, latent (PMICREG). */
+		pm6150l_l7: ldo7 {
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3300000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		/* WCN3990 rails (stock icnss supplies). */
+		pm6150l_l1: ldo1 {
+			regulator-min-microvolt = <1616000>;
+			regulator-max-microvolt = <1984000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150l_l2: ldo2 {
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1352000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150l_l10: ldo10 {
+			regulator-min-microvolt = <3200000>;
+			regulator-max-microvolt = <3312000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		/* WCD9375 mic-bias rail (stock BOB). */
+		BOB: pm6150l_bob: bob {
+			regulator-min-microvolt = <3296000>;
+			regulator-max-microvolt = <3960000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
+		};
+
+		/* Stock rail, unused on mainline (ABL overlay symbol). */
+		pm6150l_l8: ldo8 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1900000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		/* Grip-main dvdd (enable-only driver): stock pin 3.3V.
+		 * Unpinned sat at constraint min 2.95V (PMICREG). */
+		pm6150l_l11: ldo11 {
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3300000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+		/* LOS sdmmagpie-regulator.dtsi missing VRM rails (init=LPM). */
+		pm6150l_l4: ldo4 {
+			regulator-min-microvolt = <1648000>;
+			regulator-max-microvolt = <2950000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150l_l5: ldo5 {
+			regulator-min-microvolt = <1648000>;
+			regulator-max-microvolt = <2950000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+		};
+
+		pm6150l_s1: smps1 {
+			regulator-min-microvolt = <1000000>;
+			regulator-max-microvolt = <1200000>;
+		};
+
+		pm6150l_s8: smps8 {
+			regulator-min-microvolt = <1120000>;
+			regulator-max-microvolt = <1408000>;
+		};
+	};
+};
+
+&tlmm {
+	/*
+	 * Reading a south-tile GPIO control register aborts in the
+	 * mainline probe path on this board (build25 log: GPIO0 read
+	 * in msm_gpio_get_direction). South lines stay invalid except
+	 * the NFC set below (12/34/35/36/37: ven, SE2 SCL/SDA, firm,
+	 * irq), whitelisted after the build141 south-stall fix, and
+	 * the Bluetooth UART set (38/39/40/41: SE3 qup03
+	 * CTS/RTS/TX/RX, gpio41 is also the HCI wakeup IRQ) and the
+	 * FLED set (22/24: S2MU107 flash/torch EN; node stays disabled
+	 * pending the 0x3a vs 0x74 bus scan) and grip i2c@17 set
+	 * (25/26: A96T356 grip SDA/SCL; lane_ssc proven - driver
+	 * side south groups fine, mask exclusion caused -517 loop).
+	 * Pin 119 (UFS reset, ngpios=120) is listed so the gpiod reset can
+	 * reach the dedicated UFS_RESET pad.
+	 */
+	/* gpio0-3 excluded: stock masks ESE-secure south pins; applying
+	 * qup01 pinmux there stalls (pstore 3ce15b78). Bootloader mux kept. */
+	qcom,valid-pins = /bits/ 16 <4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32
+		 33 34
+		 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53
+		 54 55 56 57 58 59 60 61 62 63 64 65
+		 66 67 68 69 70 71 72 73 74 75 76 77
+		 78 79 80 81 82 83 84 85 86 87 88 89
+		 90 91 92 93 94 95 96 97 98 99 100 101 102
+		 103 104 105 106 107 110 111 112 113 114 115 116
+		 117 118 119>;
+
+	qup_uart0_default: qup-uart0-default-state {
+		tx-pins {
+			pins = "gpio44";
+			function = "qup12";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		rx-pins {
+			pins = "gpio45";
+			function = "qup12";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+	};
+
+	hall_sensor_default: hall-sensor-default-state {
+		pins = "gpio91";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	certify_hall_sensor_default: certify-hall-sensor-default-state {
+		pins = "gpio93";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	qup_uart0_sleep: qup-uart0-sleep-state {
+		tx-pins {
+			pins = "gpio44";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+			input-enable;
+		};
+
+		rx-pins {
+			pins = "gpio45";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+	};
+
+	/*
+	 * Stock qupv3_se3_4uart (SE3 HS-UART to WCN3990 BT):
+	 * gpio38/41 CTS/RX bias-no-pull, gpio39 RTS bias-pull-down,
+	 * gpio40 TX bias-pull-up, all qup03 drive 2.
+	 */
+	qup_uart3_default: qup-uart3-default-state {
+		qup_uart3_cts: cts-pins {
+			pins = "gpio38";
+			function = "qup03";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		qup_uart3_rts: rts-pins {
+			pins = "gpio39";
+			function = "qup03";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+
+		qup_uart3_tx: tx-pins {
+			pins = "gpio40";
+			function = "qup03";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		qup_uart3_rx: rx-pins {
+			pins = "gpio41";
+			function = "qup03";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
+	qup_uart3_sleep: qup-uart3-sleep-state {
+		pins = "gpio38", "gpio39", "gpio40", "gpio41";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	qup_i2c7_default: qup-i2c7-default-state {
+		pins = "gpio6", "gpio7";
+		function = "qup11";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	qup_i2c7_sleep: qup-i2c7-sleep-state {
+		pins = "gpio6", "gpio7";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	/* Stock qupv3_se6_spi_active/sleep: gpio59-62 qup10 (NORTH). */
+	qup_spi6_default: qup-spi6-default-state {
+		pins = "gpio59", "gpio60", "gpio61", "gpio62";
+		function = "qup10";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	qup_spi6_sleep: qup-spi6-sleep-state {
+		pins = "gpio59", "gpio60", "gpio61", "gpio62";
+		function = "gpio";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	/* Stock qupv3_se1_spi: gpio0-3 qup01. Sleep = r06 frag@125.
+	 * ese-det is pm6150l_gpios gpio1 (frag@126 nfc_det_gpio,
+	 * function normal), NOT tlmm gpio1 (SE1 SPI MISO); sleep
+	 * state driving tlmm gpio1 low is stock and unrelated. */
+	qup_spi1_default: qup-spi1-default-state {
+		pins = "gpio0", "gpio1", "gpio2", "gpio3";
+		function = "qup01";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	qup_spi1_sleep: qup-spi1-sleep-state {
+		pins = "gpio0", "gpio1", "gpio2", "gpio3";
+		function = "gpio";
+		drive-strength = <6>;
+		bias-pull-down;
+		output-low;
+	};
+
+	/* Stock etspi_rstpin (r06 fragment@122): gpio58 reset. */
+	et713_reset_default: et713-reset-default-state {
+		pins = "gpio58";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	/* Stock qupv3_se9_i2c_active: gpio46/47 qup13. */
+	qup_i2c9_default: qup-i2c9-default-state {
+		pins = "gpio46", "gpio47";
+		function = "qup13";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	qup_i2c9_sleep: qup-i2c9-sleep-state {
+		pins = "gpio46", "gpio47";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	/* Stock qupv3_se2_i2c_active: gpio34/35 qup02 (NFC bus). */
+	qup_i2c_se2_default: qup-i2c-se2-default-state {
+		pins = "gpio34", "gpio35";
+		function = "qup02";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	qup_i2c_se2_sleep: qup-i2c-se2-sleep-state {
+		pins = "gpio34", "gpio35";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	/* Stock nfc_int (gpio37) + nfc_enable (gpio12 ven, gpio36
+	 * firm): pull-up, drive 2, both active and suspend. */
+	nfc_default: nfc-default-state {
+		pins = "gpio12", "gpio31", "gpio36", "gpio37", "gpio65";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+		input-enable;
+	};
+
+	/* S2MU106 charger i2c-gpio bus: gpio42/43. */
+	charger_i2c_default: charger-i2c-default-state {
+		pins = "gpio42", "gpio43";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	smb1390_i2c_active: smb1390-i2c-state {
+		pins = "gpio42", "gpio43";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	/* S2MPB03 i2c-gpio bus: gpio46/47 (mirror charger_i2c_default,
+	 * stock s2mpb03_i2c_active: gpio func, drive 2, bias-disable).
+	 */
+	s2mpb03_i2c_default: s2mpb03-i2c-default-state {
+		pins = "gpio46", "gpio47";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	/* Stock s2mu106_fg_active (r07 fragment@78): gpio101/102. */
+	fuelgauge_i2c_default: fuelgauge-i2c-default-state {
+		pins = "gpio101", "gpio102";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	/* Stock fuel_irq (r07): gpio104, bias-disable. */
+	fg_irq_default: fg-irq-default-state {
+		pins = "gpio104";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		input-enable;
+	};
+
+	/* S2MU106 USB-PD IRQ: gpio32, bias-disable, input-enable. */
+	usbpd_irq_default: usbpd-irq-default-state {
+		pins = "gpio32";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		input-enable;
+	};
+
+	/* Stock grip_i2c_active/suspend: gpio25/26, bias-disable. */
+	grip_i2c_default: grip-i2c-default-state {
+		pins = "gpio25", "gpio26";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	grip_i2c_sleep: grip-i2c-sleep-state {
+		pins = "gpio25", "gpio26";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	/* Stock qupv3_se0_amp_i2c (SE0): gpio49/50 qup00, both states
+	 * bias-disable per stock base DTB / overlay @91. */
+	qup_se0_default: qup-se0-default-state {
+		pins = "gpio49", "gpio50";
+		function = "qup00";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	qup_se0_sleep: qup-se0-sleep-state {
+		pins = "gpio49", "gpio50";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	/* Stock fsa_usbc_ana_en: gpio42 output-low. */
+	fsa_ana_en_default: fsa-ana-en-default-state {
+		pins = "gpio42";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		output-low;
+	};
+
+	sdc2_default: sdc2-default-state {
+		clk-pins {
+			pins = "sdc2_clk";
+			drive-strength = <16>;
+			bias-disable;
+		};
+
+		cmd-pins {
+			pins = "sdc2_cmd";
+			drive-strength = <10>;
+			bias-pull-up;
+		};
+
+		data-pins {
+			pins = "sdc2_data";
+			drive-strength = <10>;
+			bias-pull-up;
+		};
+
+		cd-pins {
+			pins = "gpio88";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
+	sdc2_sleep: sdc2-sleep-state {
+		clk-pins {
+			pins = "sdc2_clk";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		cmd-pins {
+			pins = "sdc2_cmd";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		data-pins {
+			pins = "sdc2_data";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		cd-pins {
+			pins = "gpio88";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
+	ts_default: ts-default-state {
+		pins = "gpio8", "gpio9";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+	};
+
+	/* Stock attn_irq (fragment@86): sec_ts irq on gpio9. */
+	ts_sec_default: ts-sec-default-state {
+		pins = "gpio9";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		input-enable;
+	};
+
+	panel_default: panel-default-state {
+		te-pins {
+			pins = "gpio10";
+			function = "mdp_vsync";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+
+		reset-pins {
+			pins = "gpio11";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	cci0_i2c0_default: cci0-i2c0-default-state {
+		pins = "gpio17", "gpio18";
+		function = "cci_i2c";
+		drive-strength = <16>;
+		bias-pull-up;
+	};
+
+	cci0_i2c1_default: cci0-i2c1-default-state {
+		pins = "gpio19", "gpio20";
+		function = "cci_i2c";
+		drive-strength = <16>;
+		bias-pull-up;
+	};
+
+	cci0_i2c0_sleep: cci0-i2c0-sleep-state {
+		pins = "gpio17", "gpio18";
+		function = "cci_i2c";
+		drive-strength = <16>;
+		bias-disable;
+	};
+
+	cci0_i2c1_sleep: cci0-i2c1-sleep-state {
+		pins = "gpio19", "gpio20";
+		function = "cci_i2c";
+		drive-strength = <16>;
+		bias-disable;
+	};
+
+	/* cam_cci1 controller bus (LOS cci2_active, gpio27/28). */
+	cci1_i2c0_default: cci1-i2c0-default-state {
+		pins = "gpio27", "gpio28";
+		function = "cci_i2c";
+		drive-strength = <16>;
+		bias-pull-up;
+	};
+
+	cci1_i2c0_sleep: cci1-i2c0-sleep-state {
+		pins = "gpio27", "gpio28";
+		function = "cci_i2c";
+		drive-strength = <16>;
+		bias-disable;
+	};
+
+
+	cam_sensor_mclk0_active: cam-sensor-mclk0-active-state {
+		pins = "gpio13";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	cam_sensor_mclk0_sleep: cam-sensor-mclk0-sleep-state {
+		pins = "gpio13";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-pull-down;
+		output-low;
+	};
+
+	cam_sensor_mclk1_active: cam-sensor-mclk1-active-state {
+		pins = "gpio14";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	cam_sensor_mclk1_sleep: cam-sensor-mclk1-sleep-state {
+		pins = "gpio14";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-pull-down;
+		output-low;
+	};
+
+	/* Mainline MCLK index matches CAMCC_MCLK<n>: gpio13..16 = MCLK0..3.
+	 * Stock A71 overlay names mclk2/mclk3 swapped; physical pins unchanged. */
+	cam_sensor_mclk2_active: cam-sensor-mclk2-active-state {
+		pins = "gpio15";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	cam_sensor_mclk2_sleep: cam-sensor-mclk2-sleep-state {
+		pins = "gpio15";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-pull-down;
+		output-low;
+	};
+
+	cam_sensor_mclk3_active: cam-sensor-mclk3-active-state {
+		pins = "gpio16";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	cam_sensor_mclk3_sleep: cam-sensor-mclk3-sleep-state {
+		pins = "gpio16";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-pull-down;
+		output-low;
+	};
+
+	cam_sensor_rear_active: cam-sensor-rear-active-state {
+		pins = "gpio33";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_sensor_rear_sleep: cam-sensor-rear-sleep-state {
+		pins = "gpio33";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	cam_sensor_front_active: cam-sensor-front-active-state {
+		pins = "gpio23";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_sensor_front_sleep: cam-sensor-front-sleep-state {
+		pins = "gpio23";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	cam_sensor_rear3sw_active: cam-sensor-rear3sw-active-state {
+		pins = "gpio53";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_sensor_rear3sw_sleep: cam-sensor-rear3sw-sleep-state {
+		pins = "gpio53";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	cam_rear3_pwr_active: cam-rear3-pwr-active-state {
+		pins = "gpio4";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_rear3_pwr_sleep: cam-rear3-pwr-sleep-state {
+		pins = "gpio4";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	/* Stock cam_mipi_sel: selects UW/macro shared CSIPHY2 path. */
+	cam_mipi_sel_active: cam-mipi-sel-active-state {
+		pins = "gpio51";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		output-high;
+	};
+
+	cam_mipi_sel_sleep: cam-mipi-sel-sleep-state {
+		pins = "gpio51";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		output-low;
+	};
+
+	/* Stock cam_flash/cam_torch states for S2MU106 FLED (frag135). */
+	cam_flash_active: cam-flash-active-state {
+		pins = "gpio22";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_flash_suspend: cam-flash-suspend-state {
+		pins = "gpio22";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		output-low;
+	};
+
+	cam_torch_active: cam-torch-active-state {
+		pins = "gpio24";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_torch_suspend: cam-torch-suspend-state {
+		pins = "gpio24";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+		output-low;
+	};
+
+	tas2562_int_default: tas2562-int-default-state {
+		pins = "gpio89";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	nfc_sleep: nfc-sleep-state {
+		pins = "gpio12", "gpio31", "gpio36";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		input-enable;
+	};
+
+	/* Touch bus after moving SE7 off GENI/GPI DMA: pads 6/7 as GPIO. */
+	touch_i2c_gpio_default: touch-i2c-gpio-default-state {
+		pins = "gpio6", "gpio7";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+};
+
+&ufs_mem_hc {
+	vcc-supply = <&pm6150_l19>;
+	vccq2-supply = <&pm6150_l12>;
+	/* Stock overlay values; silences ufshcd_populate_vreg warnings. */
+	vcc-max-microamp = <0x927c0>;
+	vccq2-max-microamp = <0x927c0>;
+	/* UFS ref-clock buffer rail (stock fragment@30). */
+	qcom,vddp-ref-clk-supply = <&pm6150l_l3>;
+	qcom,vddp-ref-clk-max-microamp = <100>;
+	/* Same mechanism as upstream sm7150-google-sunfish: RST_n is
+	 * TLMM pin 119 through gpiolib. The pad has no OE bit, so
+	 * pinctrl-msm writes the level straight to the pad's io
+	 * register (dedicated-pad path). */
+	reset-gpios = <&tlmm 119 GPIO_ACTIVE_LOW>;
+	status = "okay";
+};
+
+/* Venus firmware harvested from BL NON-HLOS (lane_vfw), staged in
+ * ramdisk lib/firmware/qcom/venus-5.4/; ELF span exactly fits
+ * 5 MiB video_mem. Enabled with firmware present (no defer loop). */
+&venus {
+	status = "okay";
+};
+
+/* ETR access is TZ-denied from non-secure (-EACCES in tmc_etr_setup_caps);
+ * disabled until a non-secure sink path exists. */
+&etr {
+	status = "disabled";
+};
+
+/* Replicator feeds only the TZ-denied ETR sink; leaving it enabled
+ * deferred-probed forever (-517 x7, lane_log). Disable beside &etr. */
+&replicator {
+	status = "disabled";
+};
+
+&ufs_mem_phy {
+	vdda-phy-supply = <&pm6150_l4>;
+	vdda-pll-supply = <&pm6150l_l3>;
+	status = "okay";
+};
+
+&usb_hsphy {
+	vdd-supply = <&pm6150_l4>;
+	vdda-pll-supply = <&pm6150_l11>;
+	vdda-phy-dpdm-supply = <&pm6150_l17>;
+	/* Stock r06 fragment@121 tune seq (BIAS_CTRL2 0x1c, TUNE1 dev
+	 * 0x72 -> preemphasis EN=2, TUNE2 0x2b -> hsdisc trim=3; IMP/CHG
+	 * equal in base seq); mainline defaults differ. diff-tune
+	 * host/device=2/4 applied by qusb2 set_mode on efuse trim
+	 * (HOST also sets TUNE1 BIT7, LOS r06 frag@121).
+	 */
+	qcom,imp-res-offset-value = <8>;
+	qcom,bias-ctrl-value = <0x1c>;
+	qcom,hsdisc-trim-value = <3>;
+	qcom,preemphasis-level = <2>;
+	qcom,charge-ctrl-value = <3>;
+	qcom,diff-tune-host = <2>;
+	qcom,diff-tune-device = <4>;
+	status = "okay";
+};
+
+&usb_1 {
+	status = "okay";
+	/* dr_mode = "otg" inherited from sm7150.dtsi: DWC3 registers the
+	 * usb-role-switch (below) and defaults to DEVICE; pm6150-tcpm
+	 * drives HOST/DEVICE. The pstore_d2ec -22 was the configfs
+	 * symlink in init, not the role. */
+	usb-role-switch;
+	/* A71 wiring is USB2-only: stock r06 overlay sets
+	 * maximum-speed="high-speed" and disables usb_qmp_dp_phy.
+	 * Keep the SS graph endpoints (labels referenced from
+	 * sm7150.dtsi QMP/DP ports) but drop the QMP
+	 * orientation-switch below so the typec core finds no
+	 * switch to defer on.
+	 */
+	qcom,select-utmi-as-pipe-clk;
+	maximum-speed = "high-speed";
+	phys = <&usb_hsphy>;
+	phy-names = "usb2-phy";
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+
+			usb_1_dwc3_hs: endpoint {
+				remote-endpoint = <&pm6150_typec_hs_in>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+
+			usb_1_dwc3_ss: endpoint {
+				remote-endpoint = <&usb_1_qmpphy_usb_ss_in>;
+			};
+		};
+	};
+};
+
+&usb_1_qmpphy {
+	/* USB2-only wiring (stock r06 fragment@119 disables this
+	 * PHY): no supplies, no orientation-switch (see &usb_1).
+	 */
+	vdda-phy-supply = <&pm6150_l4>;
+	vdda-pll-supply = <&pm6150l_l3>;
+	status = "disabled";
+};
+
+&pm6150_vbus {
+	regulator-min-microamp = <500000>;
+	regulator-max-microamp = <3000000>;
+	status = "okay";
+};
+
+&pm6150_typec {
+	status = "okay";
+	/* Stock: vdd-pdphy-supply = pm6150_l17 (3.0 V). */
+	vdd-pdphy-supply = <&pm6150_l17>;
+	vdd-vbus-supply = <&pm6150_vbus>;
+
+	connector {
+		compatible = "usb-c-connector";
+
+		power-role = "dual";
+		data-role = "dual";
+		try-power-role = "sink";
+		self-powered;
+		/* Required by tcpm_fw_get_caps when sink-pdos present. */
+		op-sink-microwatt = <15000000>;
+
+		/*
+		 * Stock sink caps (qcom,default-sink-caps):
+		 * 5000 mV/3000 mA, 9000 mV/3000 mA, 12000 mV/2250 mA.
+		 */
+		sink-pdos = <PDO_FIXED(5000, 3000, 0)>,
+			    <PDO_FIXED(9000, 3000, 0)>,
+			    <PDO_FIXED(12000, 2250, 0)>;
+		source-pdos = <PDO_FIXED(5000, 1500,
+					 PDO_FIXED_DUAL_ROLE |
+					 PDO_FIXED_USB_COMM |
+					 PDO_FIXED_DATA_SWAP)>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+				pm6150_typec_hs_in: endpoint {
+					remote-endpoint = <&usb_1_dwc3_hs>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+				pm6150_typec_ss_in: endpoint {
+					remote-endpoint = <&usb_1_qmpphy_out>;
+				};
+			};
+
+			port@2 {
+				reg = <2>;
+				pm6150_typec_sbu_out: endpoint {
+					remote-endpoint = <&fsa4480_sbu_mux>;
+				};
+			};
+		};
+	};
+};
+
+&pm6150_rtc {
+	status = "okay";
+	/* Downstream qpnp-rtc-write=<0> made this RO; mainline needs
+	 * SYSTOHC/timedated persistence (lane_rtc P0). */
+	allow-set-time;
+};
+
+/* Stock: PON resin is the volume-down key (KEY_VOLUMEDOWN). */
+&pm6150_resin {
+	status = "okay";
+	wakeup-source;
+	linux,code = <KEY_VOLUMEDOWN>;
+};
+
+/* Stock qpnp-vibrator-ldo @5300 on PM6150 (SID 1): the stock kernel
+ * drives haptics through this VIB LDO (VSET/EN, 3.3 V nominal). The
+ * PM6150L PWM path was unused and failed probe in stock due to the
+ * grip_sub IRQ owning GPIO6. Use the mainline pmi632/pm6150 FF
+ * vibrator driver, which drives the same LDO directly.
+ */
+&pm6150_vib {
+	status = "okay";
+};
+
+/*
+ * Stock qpnp-flash-led-v2: flash_0/flash_1 enabled (1500 mA max each).
+ * Torch capped at downstream operating current 300 mA (stock
+ * current-ma/torch_current=300; 500 mA is the HW/driver ceiling).
+ * Modelled as led-0/led-1.
+ */
+&pm6150l_flash {
+	status = "okay";
+
+	led-0 {
+		function = LED_FUNCTION_FLASH;
+		color = <LED_COLOR_ID_WHITE>;
+		function-enumerator = <0>;
+		led-sources = <1>;
+		led-max-microamp = <300000>;
+		flash-max-microamp = <1500000>;
+		flash-max-timeout-us = <1280000>;
+	};
+
+	led-1 {
+		function = LED_FUNCTION_FLASH;
+		color = <LED_COLOR_ID_WHITE>;
+		function-enumerator = <1>;
+		led-sources = <2>;
+		led-max-microamp = <300000>;
+		flash-max-microamp = <1500000>;
+		flash-max-timeout-us = <1280000>;
+	};
+};
+
+/* Stock tri-led on PM6150L LPG channels 1-3 (red/green/blue). */
+&pm6150l_lpg {
+	status = "okay";
+
+	led@1 {
+		reg = <1>;
+		color = <LED_COLOR_ID_RED>;
+		function = LED_FUNCTION_INDICATOR;
+		linux,default-trigger = "timer";
+	};
+
+	led@2 {
+		reg = <2>;
+		color = <LED_COLOR_ID_GREEN>;
+		function = LED_FUNCTION_INDICATOR;
+		linux,default-trigger = "timer";
+	};
+
+	led@3 {
+		reg = <3>;
+		color = <LED_COLOR_ID_BLUE>;
+		function = LED_FUNCTION_INDICATOR;
+		linux,default-trigger = "timer";
+	};
+};
+
+/* Stock vadc/adc-tm5 thermistor channels (200 us hw-settle). */
+&pm6150_adc {
+	channel@4c {
+		reg = <ADC5_XO_THERM_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		label = "xo_therm";
+	};
+
+	channel@4e {
+		reg = <ADC5_AMUX_THM2_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		label = "rf_pa0_therm";
+	};
+
+	channel@4f {
+		reg = <ADC5_AMUX_THM3_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		label = "rf_pa1_therm";
+	};
+
+	channel@50 {
+		reg = <ADC5_AMUX_THM4_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		label = "quiet_therm";
+	};
+};
+
+&pm6150_adc_tm {
+	status = "okay";
+
+	xo-thermistor@0 {
+		reg = <0>;
+		io-channels = <&pm6150_adc ADC5_XO_THERM_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time-us = <200>;
+	};
+
+	rf-pa0-thermistor@1 {
+		reg = <1>;
+		io-channels = <&pm6150_adc ADC5_AMUX_THM2_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time-us = <200>;
+	};
+
+	rf-pa1-thermistor@2 {
+		reg = <2>;
+		io-channels = <&pm6150_adc ADC5_AMUX_THM3_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time-us = <200>;
+	};
+
+	quiet-thermistor@3 {
+		reg = <3>;
+		io-channels = <&pm6150_adc ADC5_AMUX_THM4_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time-us = <200>;
+	};
+};
+
+&pm6150l_adc {
+	channel@4e {
+		reg = <ADC5_AMUX_THM2_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		label = "sdm_therm";
+	};
+
+	channel@4d {
+		reg = <ADC5_AMUX_THM1_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		label = "conn_therm";
+	};
+
+	channel@4f {
+		reg = <ADC5_AMUX_THM3_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		label = "camera_ftherm";
+	};
+
+	channel@55 {
+		reg = <ADC5_GPIO4_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		label = "nvm_therm";
+	};
+
+	channel@4a {
+		reg = <ADC5_BAT_THERM_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time = <200>;
+		label = "bat_therm";
+	};
+};
+
+/* Upstream pm6150l.dtsi omits io-channels here; die_temp channel@6 exists. */
+&pm6150l_temp {
+	io-channels = <&pm6150l_adc ADC5_DIE_TEMP>;
+	io-channel-names = "thermal";
+};
+
+&pm6150l_adc_tm_real {
+	status = "okay";
+
+	conn-thermistor@0 {
+		reg = <0>;
+		io-channels = <&pm6150l_adc ADC5_AMUX_THM1_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time-us = <200>;
+	};
+
+	camera-thermistor@1 {
+		reg = <1>;
+		io-channels = <&pm6150l_adc ADC5_AMUX_THM3_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time-us = <200>;
+	};
+
+	nvm-thermistor@2 {
+		reg = <2>;
+		io-channels = <&pm6150l_adc ADC5_GPIO4_100K_PU>;
+		qcom,ratiometric;
+		qcom,hw-settle-time-us = <200>;
+	};
+};
+
+&sdhc2 {
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&sdc2_default>;
+	pinctrl-1 = <&sdc2_sleep>;
+	vmmc-supply = <&pm6150l_l9>;
+	vqmmc-supply = <&pm6150l_l6>;
+	/* The final A71 overlay revision moves card detect to TLMM GPIO 88. */
+	cd-gpios = <&tlmm 88 GPIO_ACTIVE_HIGH>;
+	status = "okay";
+};
+
+&slim_aud {
+	/* Disabled (LOS parity): WCD9375 is SoundWire here, slim NGD
+	 * has no consumer on A71; bare slim@1 child never binds. */
+	status = "disabled";
+
+	slim@1 {
+		reg = <1>;
+		#address-cells = <2>;
+		#size-cells = <0>;
+	};
+};
+
+&slim_qca {
+	status = "disabled";
+
+	slim@3 {
+		reg = <3>;
+		#address-cells = <2>;
+		#size-cells = <0>;
+	};
+};
+
+/* GENI wrappers: protocol drivers need parent wrapper drvdata. */
+&qupv3_0 {
+	status = "okay";
+};
+
+&qupv3_1 {
+	status = "okay";
+};
+
+&qupv3_se6_spi {
+	/* ponytail: B1 (lane_fp proven). Stock pinctrl driver has a
+	 * secure guard: it never RMWs pins 59-62, they stay at the
+	 * bootloader qup10 mux. Mainline pinctrl_bind_pins on SE6
+	 * hung probe twice (boot EOF 2.596s). Drop our pinctrl refs,
+	 * rely on retained bootloader mux, enable SE6. Falsifier:
+	 * ET713 type check ok in log; garbage reads = mux wrong,
+	 * not hang. Orphaned spi6 states stay inert. */
+	/delete-property/pinctrl-names;
+	/delete-property/pinctrl-0;
+	/delete-property/pinctrl-1;
+	/* ponytail: enabled with spi-geni shape fix (FPFULL addendum:
+	 * wrap1_s0 root alive proven host-side). Residual risk = F1
+	 * latch bits; device falsifier = ET713 type check in log. */
+	status = "okay";
+
+	etspi-spi@0 {
+		/* Disabled: probe stalls boot 44s silent + 500ms xfer
+		 * timeout loop on device (pstore 0ef3f5d1). DEVICE-PROOF
+		 * gate: SE6 SPI transfer debug, not boot-critical. */
+		status = "disabled";
+		compatible = "egis,et713";
+		reg = <0>;
+		spi-max-frequency = <20000000>;
+		reset-gpios = <&tlmm 58 GPIO_ACTIVE_HIGH>;
+		vdd-supply = <&pm6150l_l7>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&et713_reset_default>;
+		egis,model-info = "A715";
+		egis,orient = <0>;
+	};
+};
+
+&i2c7 {
+	/* Touch bus runs bit-banged on the same two pads instead of the
+	 * GENI SE7/GPI engine. Mainline GPI I2C faults in SMMU CB9
+	 * (PF WNR) on every transfer and wedges a CPU in the event path,
+	 * so switch to the i2c-gpio path that already works on this board
+	 * (grip/charger/fuelgauge buses). GPIO6 is SE7 SDA, GPIO7 SCL. */
+	compatible = "i2c-gpio";
+	sda-gpios = <&tlmm 6 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+	scl-gpios = <&tlmm 7 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+	i2c-gpio,delay-us = <5>;
+	/delete-property/dmas;
+	/delete-property/dma-names;
+	/delete-property/clock-frequency;
+	pinctrl-names = "default";
+	pinctrl-0 = <&touch_i2c_gpio_default>;
+	status = "okay";
+
+	touchscreen@49 {
+		compatible = "st,stmfts";
+		reg = <0x49>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <9 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&tlmm 8 GPIO_ACTIVE_HIGH>;
+		vdd-supply = <&pm6150_l10>;
+		avdd-supply = <&pm6150l_l7>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&ts_default>;
+		touchscreen-size-x = <1080>;
+		touchscreen-size-y = <2400>;
+		/* Stock downstream st,x-flip/st,y-flip. */
+		touchscreen-inverted-x;
+		touchscreen-inverted-y;
+		/* No ST-populated A715F proven (lane_touchst audit): all 8
+		 * stock DTBO revs carry st_fts@49 as frag35 template residue,
+		 * but stock + Lineage a71_defconfig leave TOUCHSCREEN_ST
+		 * unset, so no shipping A715F can drive it. Re-enable by
+		 * deleting this status line if a genuine ST unit surfaces;
+		 * both-enabled probe failure is verified clean/bounded. */
+		status = "disabled";
+	};
+
+	/* Stock fragment@88 sec_ts variant (per-unit alternate
+	 * to stmfts@49 above; absent IC NACKs probe).
+	 */
+	touchscreen@48 {
+		compatible = "sec,sec_ts", "samsung,s6sy761";
+		reg = <0x48>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <9 IRQ_TYPE_LEVEL_LOW>;
+		interrupt-gpios = <&tlmm 9 IRQ_TYPE_LEVEL_LOW>;
+		/* No reset-gpios: downstream sec_ts has no reset GPIO,
+		 * power-cycle (dvdd pm6150_gpios4 -> avdd TLMM56) is the reset.
+		 * TLMM8 belongs to stmfts/tas2562 (shared sdz net);
+		 * claiming it here failed -EINVAL vs tas2562 (pstore_d2ec).
+		 * Driver tolerates a busy reset if ABL re-adds the prop. */
+		vdd-supply = <&tsp_dvdd>;
+		avdd-supply = <&tsp_ldo_avdd>;
+		firmware-name = "tsp_sec/y771_a71_1l.bin", "tsp_sec/y771_a71.bin";
+		pinctrl-names = "default";
+		pinctrl-0 = <&ts_sec_default>;
+		wakeup-source;
+	};
+
+	/* MELFAS MSS100 alternate at 0x48 (stock frag81, r00:4694-4719):
+	 * shares addr+IRQ TLMM9 with touchscreen@48 above; per-unit
+	 * population is resolved by chip-ID/product probe, never by DT.
+	 * No reset-gpios (power-cycle via tsp_ldo_en is the reset). */
+	mms_ts@48 {
+		/* Disabled: second @0x48 child on SE7 can never register
+		 * (-EBUSY); stock ships per-unit DTBO variants. Re-enable
+		 * only on Melfas-populated units. */
+		status = "disabled";
+		compatible = "melfas,mms_ts";
+		reg = <0x48>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <9 IRQ_TYPE_LEVEL_LOW>;
+		vdd-supply = <&tsp_ldo_en>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&ts_sec_default>;
+		touchscreen-size-x = <1080>;
+		touchscreen-size-y = <2400>;
+		melfas,fw_name = "tsp_melfas/mss100_a70s.bin";
+		melfas,max_x_y = <0xfff 0xfff>;
+		melfas,event_info = <8 12>;
+	};
+
+	/* Imagis IST40XX at 0x50 (stock frag81, r00:4674-4692). Not
+	 * populated on A71 (SEC touch at 0x48); the a70s profile ships
+	 * per-unit DTBO variants. Disabled to keep a driverless client
+	 * off SE7. */
+	touchscreen@50 {
+		status = "disabled";
+		compatible = "imagis,ist40xx-ts";
+		reg = <0x50>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <9 IRQ_TYPE_EDGE_FALLING>;
+		avdd-supply = <&tsp_ldo_en>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&ts_sec_default>;
+		touchscreen-size-x = <1080>;
+		touchscreen-size-y = <2400>;
+		imagis,ic-version = "ist40xx";
+		imagis,project-name = "a70s";
+		imagis,fw-bin = <1>;
+	};
+};
+
+&uart0 {
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&qup_uart0_default>;
+	pinctrl-1 = <&qup_uart0_sleep>;
+	status = "okay";
+};
+
+/*
+ * SE3 HS-UART (stock qupv3_se3_4uart, SPI 604 + gpio41 wakeup):
+ * HCI transport to the WCN3990 BT. Firmware (qca/crbtfw{21,32}.tlv
+ * + crnv{21,32}.bin, picked by ROM version in btqca) is host/rootfs
+ * side only. The SLIMbus FM/BT-audio codec on this chip is a
+ * separate port and stays unmodelled here.
+ * Supplies are the stock qca,wcn3990 rails: io=pm6150_l10,
+ * core/rf=pm6150l_l2, pa=pm6150l_l10, xtal=pm6150l_l1 (l1/l2/l10
+ * are the same rails the Wi-Fi side already votes).
+ */
+&qupv3_se3_4uart {
+	/delete-property/interrupts;
+	interrupts-extended = <&intc GIC_SPI 604 IRQ_TYPE_LEVEL_HIGH>,
+			      <&tlmm 41 IRQ_TYPE_EDGE_FALLING>;
+
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&qup_uart3_default>;
+	pinctrl-1 = <&qup_uart3_sleep>;
+	status = "okay";
+
+	bluetooth: bluetooth {
+		compatible = "qcom,wcn3990-bt";
+		vddio-supply = <&pm6150_l10>;
+		vddxo-supply = <&pm6150l_l1>;
+		vddrf-supply = <&pm6150l_l2>;
+		vddch0-supply = <&pm6150l_l10>;
+		max-speed = <3200000>;
+	};
+};
+
+/* SE9 I2C: stock fsa4480 analog-audio switch @0x43 (ana_en gpio42). */
+&i2c9 {
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&qup_i2c9_default>;
+	pinctrl-1 = <&qup_i2c9_sleep>;
+	/* Stock runtime 400 kHz (downstream geni-i2c default). */
+	clock-frequency = <400000>;
+	status = "disabled";
+
+	fsa4480_mux: fsa4480@43 {
+		compatible = "fcs,fsa4480";
+		reg = <0x43>;
+		/* Stock r06 disables FSA4480 (fragment@84): no analog
+		 * audio/DP use on A71. Disabled + no mode/orientation
+		 * switch props so the typec core does not defer on
+		 * the SBU graph endpoint below.
+		 */
+		status = "disabled";
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&fsa_ana_en_default>;
+
+		port {
+			fsa4480_sbu_mux: endpoint {
+				remote-endpoint = <&pm6150_typec_sbu_out>;
+			};
+		};
+	};
+};
+
+/*
+ * SE2 I2C (stock qupv3_se2_i2c, gpio34/35 qup02, SPI 603): NFC.
+ * Stock fragments @31 (nq@28) and @127 (pn547@2B) both target
+ * this bus and share irq TLMM37 / ven TLMM12 / firm TLMM36;
+ * the PN547 variant is modelled here (per-unit population:
+ * NQ210 units carry nq@28 instead, same pins/bus).
+ * The sm7150.dtsi SE2 node is a bare stub; complete it here
+ * (SE0 pattern, GPI DMA channels 2).
+ */
+&qupv3_se2_i2c_real {
+	compatible = "qcom,geni-i2c";
+	#address-cells = <1>;
+	#size-cells = <0>;
+	interrupts = <GIC_SPI 603 IRQ_TYPE_LEVEL_HIGH>;
+	clocks = <&gcc GCC_QUPV3_WRAP0_S2_CLK>;
+	clock-names = "se";
+	dmas = <&gpi_dma0 0 2 QCOM_GPI_I2C>,
+	       <&gpi_dma0 1 2 QCOM_GPI_I2C>;
+	dma-names = "tx", "rx";
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&qup_i2c_se2_default>;
+	pinctrl-1 = <&qup_i2c_se2_sleep>;
+	/* Stock fragment@31 qcom,clk-freq-out = 1 MHz. */
+	clock-frequency = <1000000>;
+	status = "okay";
+
+	pn547: pn547@2b {
+		compatible = "nxp,pn547", "nxp,nxp-nci-i2c";
+		reg = <0x2b>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <37 IRQ_TYPE_EDGE_RISING>;
+		/* pn547,ven-gpio / pn547,firm-gpio (stock). */
+		enable-gpios = <&tlmm 12 GPIO_ACTIVE_HIGH>;
+		firmware-gpios = <&tlmm 36 GPIO_ACTIVE_HIGH>;
+		/* PVDD switch (TLMM65): downstream asserts high at
+		 * probe; without it chip may stay unpowered (lane_nfc). */
+		pvdd-gpios = <&tlmm 65 GPIO_ACTIVE_HIGH>;
+		/* CLKREQ (TLMM31): NFCC asserts to wake AP from
+		 * suspend in listen/emulation (lane_nfc row 9). */
+		clkreq-gpios = <&tlmm 31 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&nfc_default>;
+	};
+
+	/* NQ210 population variant @0x28: DISABLED (pn547-only, LOS
+	 * EUR config has NFC_NQ unset). Enabled, shares TLMM12/36/65/
+	 * 31/37 with pn547 and always dies -EBUSY at EN get. Re-enable
+	 * only on physically proven NQ210 unit. */
+	nq210: nq210@28 {
+		compatible = "nxp,nq210", "nxp,nxp-nci-i2c";
+		reg = <0x28>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <37 IRQ_TYPE_LEVEL_HIGH>;
+		enable-gpios = <&tlmm 12 GPIO_ACTIVE_HIGH>;
+		firmware-gpios = <&tlmm 36 GPIO_ACTIVE_HIGH>;
+		pvdd-gpios = <&tlmm 65 GPIO_ACTIVE_HIGH>;
+		clkreq-gpios = <&tlmm 31 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&nfc_default>;
+		status = "disabled";
+	};
+};
+
+/*
+ * SE1 SPI (stock qupv3_se1_spi @0x884000): NXP PN61 eSE.
+ * sm7150.dtsi node is a bare register stub; complete it here
+ * (SE2 pattern, GPI DMA channel set 1). IRQ GIC_SPI 602:
+ * downstream sdmmagpie-qupv3.dtsi:208 + ABL ap_boot.dts 0x25a.
+ * If pinctrl probe hangs
+ * (SE6 precedent), drop the pinctrl refs and rely on the
+ * bootloader qup01 mux; falsifier is SPI garbage, not a hang.
+ */
+&qupv3_se1_spi_real {
+	compatible = "qcom,geni-spi";
+	#address-cells = <1>;
+	#size-cells = <0>;
+	interrupts = <GIC_SPI 602 IRQ_TYPE_LEVEL_HIGH>;
+	clocks = <&gcc GCC_QUPV3_WRAP0_S1_CLK>;
+	clock-names = "se";
+	dmas = <&gpi_dma0 0 1 QCOM_GPI_SPI>,
+	       <&gpi_dma0 1 1 QCOM_GPI_SPI>;
+	dma-names = "tx", "rx";
+	/* pinctrl refs dropped: qup01 pinmux apply hangs on device
+	 * (pstore 3ce15b78 dies inside pinctrl_bind_pins for 884000.spi).
+	 * Bootloader qup01 mux left in place. */
+	status = "okay";
+
+	nxp_pn61: ese@0 {
+		compatible = "nxp,pn61";
+		reg = <0>;
+		spi-max-frequency = <16000000>;
+		/* TLMM94 pwr-req: stock owned it by the NFCC node. */
+		pwr-req-gpios = <&tlmm 94 GPIO_ACTIVE_HIGH>;
+		ese-det-gpios = <&pm6150l_gpios 1 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&nfc_det_default>;
+	};
+};
+
+/* SE0 I2C: tas2562 speaker amp (stock qupv3_se0_amp_i2c). */
+&i2c0 {
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&qup_se0_default>;
+	pinctrl-1 = <&qup_se0_sleep>;
+	/* Stock runtime 100 kHz (overlay @81 qcom,clk-freq-out). */
+	clock-frequency = <100000>;
+	status = "okay";
+
+	tas2562: tas2562@4c {
+		compatible = "ti,tas2562";
+		reg = <0x4c>;
+		/* Mainline driver defaults (no stock equivalent props). */
+		ti,imon-slot-no = <0>;
+		ti,vmon-slot-no = <2>;
+
+		/*
+		 * Stock ti,reset-gpio is TLMM8 — the same pin as the touch
+		 * reset (overlay @35 st,reset-gpio and @81 ti,reset-gpio
+		 * both <tlmm 8>). Mainline gpiod requests are exclusive:
+		 * stmfts keeps TLMM8 (its probe fails hard on -EBUSY),
+		 * tas2562 gets no shutdown gpio (driver tolerates NULL)
+		 * and rides the touch-controller reset pulses on the
+		 * shared net.
+		 */
+
+		/* No pinctrl here: MI2S mux owned by a71_snd (below).
+		 * Double-select of one state hard-fails -EINVAL for
+		 * the second consumer pure-DT (AUDIOPIN); merged f81
+		 * replaces this list with TLMM int/rst anyway. */
+
+		#sound-dai-cells = <0>;
+	};
+};
+
+/* SECONDARY MI2S RX/TX (stock AFE ports 0x1002/0x1003) to tas2562:
+ * SD1 playback out, SD0 I/V-sense capture in (LPI gpio10/gpio11);
+ * stock r06 fragment@83 rx-lines=<2> tx-lines=<1> (downstream
+ * bitmask encoding). */
+&q6afedai {
+	dai@18 {
+		reg = <SECONDARY_MI2S_RX>;
+		qcom,sd-lines = <1>;
+	};
+
+	dai@19 {
+		reg = <SECONDARY_MI2S_TX>;
+		qcom,sd-lines = <0>;
+	};
+};
+
+/* Q6ASM frontend DAIs: q6asm-dai probe fails with zero DT children
+ * ("No dais found in DT"); board MM links reference these ids. */
+&q6asmdai {
+	dai@0 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA1>;
+	};
+
+	dai@1 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA2>;
+	};
+
+	dai@2 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA3>;
+	};
+};
+
+/*
+ * Stock icnss supplies: cx-mx=L9A, 1.8=XO L1C, 1.3=RFA L2C, 3.3=L10C.
+ * A71 overlay frag102 pins L11C at 3.3 V and frag105 clears the base
+ * atoll ch1 supply. ath10k's devm_regulator_bulk_get requires all five
+ * rails, so ch1 must resolve; L11C is the base-tree ch1 rail and stays
+ * inside ath10k's 3.0-3.312 V ch1 window. Same as stock base atoll.dtsi.
+ */
+&wifi {
+	status = "okay";
+	clocks = <&rpmhcc RPMH_RF_CLK2>, <&aoss_qmp>;
+	clock-names = "cxo_ref_clk_pin", "qdss";
+	qcom,snoc-host-cap-8bit-quirk;
+	vdd-0.8-cx-mx-supply = <&pm6150_l9>;
+	vdd-1.8-xo-supply = <&pm6150l_l1>;
+	vdd-1.3-rfa-supply = <&pm6150l_l2>;
+	vdd-3.3-ch0-supply = <&pm6150l_l10>;
+	vdd-3.3-ch1-supply = <&pm6150l_l11>;
+
+	wifi-firmware {
+		iommus = <&apps_smmu 0x242 0x1>;
+	};
+};
+
+&gpu {
+	status = "okay";
+
+	zap-shader {
+		firmware-name = "qcom/a615_zap.mdt";
+	};
+};
+
+&remoteproc_adsp {
+	status = "okay";
+};
+
+&remoteproc_cdsp {
+	status = "okay";
+};
+
+&remoteproc_mpss {
+	status = "okay";
+};
+
+&gmu {
+	status = "okay";
+};
+
+&mdss {
+	status = "okay";
+};
+
+&mdp {
+	status = "okay";
+};
+
+&dsi0 {
+	/* Stock vdda-1p2 = pm6150l_l3 (1.144-1.232 V). */
+	vdda-supply = <&pm6150l_l3>;
+	refgen-supply = <&refgen>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "samsung,s6e3fa9-amb667um06";
+		reg = <0>;
+
+		reset-gpios = <&tlmm 11 GPIO_ACTIVE_HIGH>;
+		te-gpios = <&tlmm 10 GPIO_ACTIVE_HIGH>;
+		vddi-supply = <&panel_vddi>;
+		vddr-supply = <&panel_vddr>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&panel_default>;
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&dsi0_out>;
+			};
+		};
+	};
+};
+
+&dsi0_out {
+	remote-endpoint = <&panel_in>;
+	data-lanes = <0 1 2 3>;
+};
+
+&mdss_dsi0_phy {
+	vdds-supply = <&pm6150_l4>;
+	status = "okay";
+};
+
+&mdss_dsi1_phy {
+	vdds-supply = <&pm6150_l4>;
+};
+
+/* LPASS audio: bolero macros + WCD9375 over SoundWire (stock topology). */
+&lpass_tlmm {
+	status = "okay";
+};
+
+&txmacro {
+	status = "okay";
+};
+
+&rxmacro {
+	status = "okay";
+};
+
+&vamacro {
+	status = "okay";
+};
+
+&swr2 {
+	status = "okay";
+
+	wcd937x_tx: codec@0,3 {
+		compatible = "sdw20217010a00";
+		reg = <0 3>;
+
+		qcom,tx-port-mapping = <2 3 4 5>;
+		/*
+		 * 11 entries max: mainline wcd937x-sdw tx ch_info[] has 11
+		 * entries and loops over this count unclamped (12-byte
+		 * upstream qcm6490 value writes 1 entry past the array).
+		 */
+		qcom,tx-channel-mapping = /bits/ 8 <1 2 1 1 2 3 3 4 1 2 3>;
+	};
+};
+
+&swr1 {
+	status = "okay";
+
+	wcd937x_rx: codec@0,4 {
+		compatible = "sdw20217010a00";
+		reg = <0 4>;
+
+		qcom,rx-port-mapping = <1 2 3 4 5>;
+		qcom,rx-channel-mapping = /bits/ 8 <1 2 1 1 2 1 1 2>;
+	};
+};
+
+/ {
+
+bolero: wcd937x: audio-codec {
+	compatible = "qcom,wcd9375-codec", "qcom,wcd9370-codec";
+
+	reset-gpios = <&lpass_tlmm 24 GPIO_ACTIVE_LOW>;
+
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&wcd937x_reset_active>;
+	pinctrl-1 = <&wcd937x_reset_sleep>;
+
+	vdd-buck-supply = <&pm6150_l15>;
+	vdd-rxtx-supply = <&pm6150_l10>;
+	vdd-px-supply = <&pm6150_l10>;
+	vdd-mic-bias-supply = <&pm6150l_bob>;
+
+	qcom,micbias1-microvolt = <1800000>;
+	qcom,micbias2-microvolt = <2800000>;
+	qcom,micbias3-microvolt = <1800000>;
+	/* No micbias4: wcd937x max_bias is 3 (wcd-common.c loop). */
+
+	/*
+	 * MBHC thresholds (micbias2 = 2800000 above): downstream A71
+	 * final soundcard fragment sets hs-mic-max=9999 mV and
+	 * hs-mic-min=640 mV, uniform across overlay revs r00-r07
+	 * (linux-android sm7150-sec-a71-eur-overlay-r*.dts); the
+	 * mbhc-v2 parser reads microvolt/1000. Button ladder below
+	 * is unchanged (75/150/237/500x5 mV = sm8250-mtp template =
+	 * downstream code defaults).
+	 */
+	qcom,mbhc-headset-vthreshold-microvolt = <9999000>;
+	qcom,mbhc-headphone-vthreshold-microvolt = <640000>;
+	qcom,mbhc-buttons-vthreshold-microvolt =
+		<75000 150000 237000 500000 500000 500000 500000 500000>;
+	/* Stock r06 fragment@80: gnd-swh=<0> (absent would default true). */
+	qcom,ground-jack-type-normally-closed;
+
+	qcom,rx-device = <&wcd937x_rx>;
+	qcom,tx-device = <&wcd937x_tx>;
+
+	#sound-dai-cells = <1>;
+};
+
+bt_sco_codec: bt-sco {
+		compatible = "linux,bt-sco";
+		#sound-dai-cells = <1>;
+	};
+
+a71_snd: sound {
+	compatible = "qcom,sm7150-sndcard";
+	model = "Samsung Galaxy A71";
+
+	/* MI2S mux owned by soundcard (stock msm-cdc-pinctrl does
+	 * this at stream start; mainline has no such driver). */
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&sec_mi2s_active>;
+	pinctrl-1 = <&sec_mi2s_sleep>;
+	/*
+	 * Only routes whose widgets exist in mainline wcd937x
+	 * (AMIC1-4, MIC BIAS1-3, ADC1-3_OUTPUT, DMIC1-6_OUTPUT).
+	 * The sm8250/wcd938x template extras (AMIC5, MIC BIAS4,
+	 * ADC4_OUTPUT, DMIC7/8_OUTPUT) are not created by the
+	 * wcd937x driver and only produced dead-route warnings.
+	 */
+	audio-routing =
+		"IN1_HPHL", "HPHL_OUT",
+		"IN2_HPHR", "HPHR_OUT",
+		"AMIC1", "MIC BIAS1",
+		"AMIC2", "MIC BIAS2",
+		"AMIC3", "MIC BIAS3",
+		"AMIC4", "MIC BIAS3",
+		"TX SWR_ADC0", "ADC1_OUTPUT",
+		"TX SWR_ADC1", "ADC2_OUTPUT",
+		"TX SWR_ADC2", "ADC3_OUTPUT",
+		"TX SWR_DMIC0", "DMIC1_OUTPUT",
+		"TX SWR_DMIC1", "DMIC2_OUTPUT",
+		"TX SWR_DMIC2", "DMIC3_OUTPUT",
+		"TX SWR_DMIC3", "DMIC4_OUTPUT",
+		"TX SWR_DMIC4", "DMIC5_OUTPUT",
+		"TX SWR_DMIC5", "DMIC6_OUTPUT";
+
+	mm1-dai-link {
+		link-name = "MultiMedia1";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+		};
+	};
+
+	mm2-dai-link {
+		link-name = "MultiMedia2";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
+		};
+	};
+
+	mm3-dai-link {
+		link-name = "MultiMedia3";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
+		};
+	};
+
+	voice-dai-link {
+		link-name = "VoiceMMode1";
+		cpu {
+			sound-dai = <&q6voicemvm 0>;
+		};
+	};
+
+	wcd-playback-dai-link {
+		link-name = "WCD Playback";
+		cpu {
+			sound-dai = <&q6afedai RX_CODEC_DMA_RX_0>;
+		};
+		codec {
+			sound-dai = <&wcd937x 0>, <&swr1 0>, <&rxmacro 0>;
+		};
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+
+	wcd-capture-dai-link {
+		link-name = "WCD Capture";
+		cpu {
+			sound-dai = <&q6afedai TX_CODEC_DMA_TX_3>;
+		};
+
+		codec {
+			sound-dai = <&wcd937x 1>, <&swr2 0>, <&txmacro 0>;
+		};
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+
+	va-dai-link {
+		link-name = "VA Capture";
+		cpu {
+			sound-dai = <&q6afedai VA_CODEC_DMA_TX_0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&vamacro 0>;
+		};
+	};
+
+	/*
+	 * Speaker: stock ti,port_id <0x1002> is AFE_PORT_ID_SECONDARY_MI2S_RX
+	 * (downstream apr_audio-v2.h), wired on LPI gpio8-11 (sec_mi2s states).
+	 */
+	speaker-dai-link {
+		link-name = "Speaker Playback";
+		cpu {
+			sound-dai = <&q6afedai SECONDARY_MI2S_RX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&tas2562>;
+		};
+	};
+
+	speaker-capture-dai-link {
+		link-name = "Secondary MI2S Capture";
+		cpu {
+			sound-dai = <&q6afedai SECONDARY_MI2S_TX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&tas2562>;
+		};
+	};
+
+	/*
+	 * BT SCO over HCI (HFP), draft01 transcription (lane-local apply-check only).
+	 * WARNING: platform+codec => common.c forces no_pcm=1 => sm8250 48kHz/2ch
+	 * BE fixup hits these links; do not apply until fixup exception lands.
+	 */
+	bt-sco-playback-dai-link {
+		link-name = "BT SCO Playback";
+		cpu {
+			sound-dai = <&q6afedai SLIMBUS_6_RX>;
+		};
+		platform {
+			sound-dai = <&q6routing>;
+		};
+		codec {
+			sound-dai = <&bt_sco_codec 0>;
+		};
+	};
+
+	bt-sco-capture-dai-link {
+		link-name = "BT SCO Capture";
+		cpu {
+			sound-dai = <&q6afedai SLIMBUS_6_TX>;
+		};
+		platform {
+			sound-dai = <&q6routing>;
+		};
+		codec {
+			sound-dai = <&bt_sco_codec 1>;
+		};
+	};
+};
+
+};
+
+&camss {
+	status = "okay";
+};
+
+&cam_cci0_real {
+	status = "okay";
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&cci0_i2c0_default &cci0_i2c1_default>;
+	pinctrl-1 = <&cci0_i2c0_sleep &cci0_i2c1_sleep>;
+};
+
+&cam_cci1_real {
+	status = "okay";
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&cci1_i2c0_default>;
+	pinctrl-1 = <&cci1_i2c0_sleep>;
+};
+
+/* A71 main + UW + front camera sensors on CCI0 (17/18 = i2c0 master0:
+ * rear main; 19/20 = i2c1 master1: rear UW + front). Endpoint values
+ * (bus-type CSI2 DPHY, 4 data lanes <0 1 2 3> encoding laneAssign
+ * 0x3210, no clock-lanes) from HAL setfiles via lane_fresh_camss;
+ * regs 0x2d (GW1) / 0x21 (HI1336) likewise HAL-only (downstream DTS
+ * carries no slave-addr for @0/@2; front 0x1a = vendor 0x34>>1).
+ * Reset polarity GPIO_ACTIVE_LOW follows CAMFULL skeleton, TODO verify.
+ */
+&cci0_i2c0 {
+	/* Rear main @0: csiphy0 -> camss port@0. Dual-source slot:
+	 * GW1 ({0x0971, 0xf971} accept-both, gw1id lane) XOR IMX682 (0x0682);
+	 * pick per-unit compatible
+	 * at apply time after the HAL/ID falsifier, never both. */
+	sensor_main: sensor@2d {
+		compatible = "samsung,s5kgw1";
+		reg = <0x2d>; /* HAL setfile s5kgw1s slave 0x5a>>1 */
+		/* clean dtsi:92-96 supplies, :110-111 gpios, :122-125 MCLK0 24MHz */
+		vio-supply = <&pm6150_l13>;
+		vaf-supply = <&s2mpb03_l7>;
+		vana-supply = <&s2mpb03_l5>;
+		custom1-supply = <&s2mpb03_l3>;
+		vdig-supply = <&pm6150_l6>;
+		clocks = <&camcc CAMCC_MCLK0_CLK>;
+		clock-names = "xvclk";
+		reset-gpios = <&tlmm 33 GPIO_ACTIVE_LOW>; /* clean:111 */
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&cam_sensor_mclk0_active &cam_sensor_rear_active>;
+		pinctrl-1 = <&cam_sensor_mclk0_sleep &cam_sensor_rear_sleep>;
+		rotation = <90>; /* clean:83 sensor-position-roll */
+
+		port {
+			sensor_main_ep: endpoint {
+				remote-endpoint = <&camss_port0_ep>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1 2 3>;
+			};
+		};
+	};
+};
+
+&cci0_i2c1 {
+	/* Rear UW @2: csiphy2 -> camss port@2 (shared with macro
+	 * gc5035 via MIPI_SEL tlmm51; macro node is out of this
+	 * lane's scope, mux driver work remains). */
+	sensor_uw: sensor@21 {
+		compatible = "hynix,hi1336";
+		reg = <0x21>; /* HAL setfile hi1336 slave 0x42>>1 */
+		/* clean dtsi:328-329 supplies, :341-344 gpios, :359-362 MCLK2 24MHz */
+		vio-supply = <&pm6150_l13>;
+		vdig-supply = <&s2mpb03_l2>;
+		/* Stock cam-sensor@2: downstream 0x54 = CAM_CC_MCLK2_CLK (gate); mainline = CAMCC_MCLK2_CLK. */
+		clocks = <&camcc CAMCC_MCLK2_CLK>;
+		clock-names = "xvclk";
+		reset-gpios = <&tlmm 53 GPIO_ACTIVE_LOW>; /* clean:342 */
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&cam_sensor_mclk2_active &cam_sensor_rear3sw_active &cam_rear3_pwr_active &cam_mipi_sel_active>;
+		pinctrl-1 = <&cam_sensor_mclk2_sleep &cam_sensor_rear3sw_sleep &cam_rear3_pwr_sleep &cam_mipi_sel_sleep>;
+		vana-gpios = <&tlmm 4 GPIO_ACTIVE_HIGH>; /* clean:343; polarity ACTIVE_HIGH = LOS raw */
+		rotation = <90>; /* clean:323 sensor-position-roll */
+
+		port {
+			sensor_uw_ep: endpoint {
+				remote-endpoint = <&camss_port2_ep>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1 2 3>;
+			};
+		};
+	};
+};
+
+&cci0_i2c1 {
+	/* Front IMX616 @1a: csiphy1 -> camss port@1. Vendor
+	 * sm7150-camera-sensor-a71-r00.dtsi:144 slave-addr 0x34
+	 * (8-bit) >> 1 = 0x1a; chip ID 0x0616 (SM7125
+	 * cam_sensor_util.h:43, chip-ID reg UNKNOWN-HAL). Shares
+	 * cci0_i2c1 with rear UW above (vendor cci-master=1 both).
+	 * Pinctrl: cci0_i2c1_default (gpio19/20) on &cam_cci0, above. */
+	sensor_front: sensor@1a {
+		compatible = "sony,imx616";
+		reg = <0x1a>; /* vendor slave-addr 0x34 >> 1 */
+		/* clean dtsi:153-156 supplies, :171 reset, :183,186 MCLK1 24MHz */
+		vio-supply = <&s2mpb03_l3>;
+		vana-supply = <&s2mpb03_l6>;
+		vdig-supply = <&s2mpb03_l1>;
+		custom1-supply = <&pm6150_l13>;
+		clocks = <&camcc CAMCC_MCLK1_CLK>;
+		clock-names = "xvclk";
+		reset-gpios = <&tlmm 23 GPIO_ACTIVE_LOW>; /* clean:171; polarity ACTIVE_LOW proven vs LOS setfile */
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&cam_sensor_mclk1_active &cam_sensor_front_active>;
+		pinctrl-1 = <&cam_sensor_mclk1_sleep &cam_sensor_front_sleep>;
+		rotation = <270>; /* clean:146 */
+
+		port {
+			sensor_front_ep: endpoint {
+				remote-endpoint = <&camss_port1_ep>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1 2 3>;
+			};
+		};
+	};
+};
+
+&camss {
+	ports {
+		port@0 {
+			camss_port0_ep: endpoint {
+				remote-endpoint = <&sensor_main_ep>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1 2 3>;
+			};
+		};
+
+		port@1 {
+			camss_port1_ep: endpoint {
+				remote-endpoint = <&sensor_front_ep>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1 2 3>;
+			};
+		};
+
+		port@2 {
+			camss_port2_ep: endpoint {
+				remote-endpoint = <&sensor_uw_ep>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1 2 3>;
+			};
+		};
+	};
+};
+
+/* LMH thresholds: LOS sdmmagpie base trip 95000/30000 hysteresis is
+ * overridden by every Samsung A71 overlay (r00-r07) to 85000
+ * (0x14c08), hysteresis unchanged. LOS msm_lmh_dcvs then programs
+ * ARM = trip - hysteresis = 55000, HI = 85000, LOW = HI - 500 = 84500.
+ * Generic sm7150.dtsi keeps the sdmmagpie reference set. */
+&lmh_cluster0 {
+	qcom,lmh-temp-arm-millicelsius = <55000>;
+	qcom,lmh-temp-low-millicelsius = <84500>;
+	qcom,lmh-temp-high-millicelsius = <85000>;
+};
+
+&lmh_cluster1 {
+	qcom,lmh-temp-arm-millicelsius = <55000>;
+	qcom,lmh-temp-low-millicelsius = <84500>;
+	qcom,lmh-temp-high-millicelsius = <85000>;
+};
+
+/* ABL stock dtbo fragment@22 references sde_te_active/suspend as external
+ * __fixups__; bare soc stubs so the fixup phandle resolves (same pattern as
+ * sde_te1_* in sm7150.dtsi). Mainline TE pinmux is panel_default
+ * (gpio10/mdp_vsync) on panel@0.
+ */
+&soc {
+	sde_te_active: sde_te_active {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+	};
+
+	sde_te_suspend: sde_te_suspend {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+	};
+};

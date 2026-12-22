@@ -167,6 +167,7 @@ static void __dwc3_set_mode(struct work_struct *work)
 	int ret;
 	u32 reg;
 	u32 desired_dr_role;
+	enum usb_role role;
 	int i;
 
 	mutex_lock(&dwc->mutex);
@@ -237,8 +238,36 @@ static void __dwc3_set_mode(struct work_struct *work)
 
 	spin_unlock_irqrestore(&dwc->lock, flags);
 
+	/* Derive enum usb_role from desired_dr_role for post_set_role. */
 	switch (desired_dr_role) {
 	case DWC3_GCTL_PRTCAP_HOST:
+		role = USB_ROLE_HOST;
+		break;
+	case DWC3_GCTL_PRTCAP_DEVICE:
+		role = USB_ROLE_DEVICE;
+		break;
+	default:
+		/*
+		 * DWC3_GCTL_PRTCAP_OTG: actual role is only known after
+		 * dwc3_otg_update() in the switch below.
+		 */
+		role = USB_ROLE_NONE;
+		break;
+	}
+
+	/*
+	 * Prtcap mode is set and CORESOFTRESET above may have cleared
+	 * glue-owned state. Restore before host/gadget init below:
+	 * xHCI probe runs synchronously from dwc3_host_init().
+	 */
+	dwc3_post_set_role(dwc, role);
+
+	switch (desired_dr_role) {
+	case DWC3_GCTL_PRTCAP_HOST:
+		for (i = 0; i < dwc->num_usb2_ports; i++)
+			phy_set_mode(dwc->usb2_generic_phy[i], PHY_MODE_USB_HOST);
+		for (i = 0; i < dwc->num_usb3_ports; i++)
+			phy_set_mode(dwc->usb3_generic_phy[i], PHY_MODE_USB_HOST);
 		ret = dwc3_host_init(dwc);
 		if (ret) {
 			dev_err(dwc->dev, "failed to initialize host\n");
@@ -246,10 +275,6 @@ static void __dwc3_set_mode(struct work_struct *work)
 			if (dwc->usb2_phy)
 				otg_set_vbus(dwc->usb2_phy->otg, true);
 
-			for (i = 0; i < dwc->num_usb2_ports; i++)
-				phy_set_mode(dwc->usb2_generic_phy[i], PHY_MODE_USB_HOST);
-			for (i = 0; i < dwc->num_usb3_ports; i++)
-				phy_set_mode(dwc->usb3_generic_phy[i], PHY_MODE_USB_HOST);
 
 			if (dwc->dis_split_quirk) {
 				reg = dwc3_readl(dwc, DWC3_GUCTL3);
@@ -1081,6 +1106,9 @@ static void dwc3_core_setup_global_control(struct dwc3 *dwc)
 	 */
 	if (power_opt != DWC3_GHWPARAMS1_EN_PWROPT_NO &&
 	    hw_mode != DWC3_GHWPARAMS0_MODE_GADGET && DWC3_VER_IS(DWC31, 200A))
+		reg |= DWC3_GCTL_DSBLCLKGTNG;
+
+	if (device_property_read_bool(dwc->dev, "snps,disable-clk-gating"))
 		reg |= DWC3_GCTL_DSBLCLKGTNG;
 
 	/* check if current dwc3 is on simulation board */

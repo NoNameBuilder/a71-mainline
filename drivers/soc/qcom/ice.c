@@ -562,6 +562,14 @@ static struct qcom_ice *qcom_ice_create(struct device *dev,
 	if (IS_ERR(engine->core_clk))
 		return ERR_CAST(engine->core_clk);
 
+	/* Stock scales core_clk_ice via ufshcd freq-table (75/300 MHz);
+	 * split-node mainline has no scaler: pin max rate here. Also
+	 * forces RCG configure if the bootloader left the root off. */
+	int ret = clk_set_rate(engine->core_clk, 300000000);
+	if (ret)
+		dev_warn(dev, "ice: clk_set_rate(300M) failed: %d (continuing at boot rate)\n",
+			 ret);
+
 	engine->iface_clk = devm_clk_get_optional_enabled(dev, "iface");
 	if (IS_ERR(engine->iface_clk))
 		return ERR_CAST(engine->iface_clk);

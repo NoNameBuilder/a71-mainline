@@ -163,6 +163,9 @@ static void dpu_encoder_phys_cmd_atomic_mode_set(
 	phys_enc->irq[INTR_IDX_UNDERRUN] = phys_enc->hw_intf->cap->intr_underrun;
 }
 
+static void _dpu_encoder_phys_cmd_connect_te(
+		struct dpu_encoder_phys *phys_enc, bool enable);
+
 static int _dpu_encoder_phys_cmd_handle_ppdone_timeout(
 		struct dpu_encoder_phys *phys_enc)
 {
@@ -179,9 +182,21 @@ static int _dpu_encoder_phys_cmd_handle_ppdone_timeout(
 
 	cmd_enc->pp_timeout_report_cnt++;
 	if (cmd_enc->pp_timeout_report_cnt == PP_TIMEOUT_MAX_TRIALS) {
-		frame_event |= DPU_ENCODER_FRAME_EVENT_PANEL_DEAD;
 		do_log = true;
-	} else if (cmd_enc->pp_timeout_report_cnt == 1) {
+		/*
+		 * External TE (hw_vsync_mode=1, height 0xFFF0) never
+		 * paced a completed frame in 10 kickoff windows: the
+		 * panel TE pin is dead or not toggling. Drop to the
+		 * internal counter so frames still progress instead
+		 * of timing out forever. Frames will be slow (height
+		 * stays 0xFFF0); tearcheck_config rewrites
+		 * hw_vsync_mode=1 on the next modeset, restoring
+		 * external TE. Safety fallback only; it needs hardware
+		 * validation before it can be trusted on a new panel.
+		 */
+		_dpu_encoder_phys_cmd_connect_te(phys_enc, false);
+	}
+	else if (cmd_enc->pp_timeout_report_cnt == 1) {
 		do_log = true;
 	}
 
@@ -202,6 +217,14 @@ static int _dpu_encoder_phys_cmd_handle_ppdone_timeout(
 		msm_disp_snapshot_state(drm_enc->dev);
 		dpu_core_irq_unregister_callback(phys_enc->dpu_kms,
 				phys_enc->irq[INTR_IDX_RDPTR]);
+		/* Re-register immediately: vblank_refcount was never
+		 * decremented, so control_vblank_irq() cannot restore
+		 * the TE rd_ptr IRQ on its own (orphaned vblank events).
+		 */
+		dpu_core_irq_register_callback(phys_enc->dpu_kms,
+				phys_enc->irq[INTR_IDX_RDPTR],
+				dpu_encoder_phys_cmd_te_rd_ptr_irq,
+				phys_enc);
 	}
 
 	atomic_add_unless(&phys_enc->pending_kickoff_cnt, -1, 0);
@@ -382,11 +405,17 @@ static void dpu_encoder_phys_cmd_tearcheck_config(
 				(mode->vtotal * drm_mode_vrefresh(mode));
 
 	/*
-	 * Set the sync_cfg_height to twice vtotal so that if we lose a
-	 * TE event coming from the display TE pin we won't stall immediately
+	 * Stock (sdmmagpie cmd) sets sync_cfg_height near-max so the HW
+	 * generated TE is effectively disabled and the external panel TE
+	 * paces frames; mainline's generic 2*vtotal synthetic TE (~33 ms)
+	 * would race a wired TE pin and push frames mid-scan, so the
+	 * height stays near-max. Downstream still starts internal pacing
+	 * (hw_vsync_mode=0) and connects external TE only after the first
+	 * kickoff: connecting before panel reset/TE-on paces first frames
+	 * off stale bootloader TE state = coin-flip black boots.
 	 */
-	tc_cfg.hw_vsync_mode = 1;
-	tc_cfg.sync_cfg_height = mode->vtotal * 2;
+	tc_cfg.hw_vsync_mode = 0;
+	tc_cfg.sync_cfg_height = 0xFFF0;
 	tc_cfg.vsync_init_val = mode->vdisplay;
 	tc_cfg.sync_threshold_start = DEFAULT_TEARCHECK_SYNC_THRESH_START;
 	tc_cfg.sync_threshold_continue = DEFAULT_TEARCHECK_SYNC_THRESH_CONTINUE;
@@ -479,6 +508,23 @@ static void dpu_encoder_phys_cmd_enable(struct dpu_encoder_phys *phys_enc)
 	}
 
 	dpu_encoder_phys_cmd_enable_helper(phys_enc);
+
+	/*
+	 * The bootloader leaves pingpong autorefresh fetching its splash
+	 * framebuffer. Under the kernel SMMU domain that fetch faults
+	 * (cb10, splash iova) throughout panel enable, truncating pixel
+	 * DMA on the shared DSI link while FFC/self-mask/display-on DCS
+	 * transfers are in flight. Encoder enable runs before panel
+	 * .enable, so stop autorefresh here; the disable sequence
+	 * restores external TE and prepare_for_kickoff keeps it off.
+	 */
+	dpu_encoder_phys_cmd_enable_te(phys_enc);
+
+	/* disable_autorefresh reconnects external TE internally;
+	 * undo it so first kickoff runs on internal counter until
+	 * handle_post_kickoff connects TE after first frame. */
+	_dpu_encoder_phys_cmd_connect_te(phys_enc, false);
+
 	phys_enc->enable_state = DPU_ENC_ENABLED;
 }
 
@@ -614,24 +660,36 @@ static void dpu_encoder_phys_cmd_enable_te(struct dpu_encoder_phys *phys_enc)
 	if (!dpu_encoder_phys_cmd_is_master(phys_enc))
 		return;
 
-	if (phys_enc->has_intf_te) {
-		if (!phys_enc->hw_intf->ops.disable_autorefresh)
-			return;
-
+	/* Bootloader splash autorefresh may be armed at pingpong level even
+	 * on has_intf_te parts (sm7150, PP_AUTOREFRESH_CONFIG): stopping only
+	 * INTF autorefresh leaves PP fetching splash under the kernel SMMU
+	 * domain (cb12 splash-iova faults during panel prepare, corrupting
+	 * the shared DSI link). PP disable no-ops when its config is clear.
+	 */
+	if (phys_enc->has_intf_te && phys_enc->hw_intf &&
+	    phys_enc->hw_intf->ops.disable_autorefresh)
 		phys_enc->hw_intf->ops.disable_autorefresh(
 				phys_enc->hw_intf,
 				DRMID(phys_enc->parent),
 				phys_enc->cached_mode.vdisplay);
-	} else {
-		if (!phys_enc->hw_pp ||
-		    !phys_enc->hw_pp->ops.disable_autorefresh)
-			return;
 
+	if (phys_enc->hw_pp && phys_enc->hw_pp->ops.disable_autorefresh)
 		phys_enc->hw_pp->ops.disable_autorefresh(
 				phys_enc->hw_pp,
 				DRMID(phys_enc->parent),
 				phys_enc->cached_mode.vdisplay);
-	}
+}
+
+static void dpu_encoder_phys_cmd_stop_autorefresh(
+		struct dpu_encoder_phys *phys_enc)
+{
+	/* Polling disable (drain included): clear-only defeats the
+	 * later drain poll in phys .enable (config already clear ->
+	 * early return), leaving in-flight splash DMA to corrupt
+	 * panel-prepare DCS on the shared DSI link (harness_display
+	 * #1). enable_te polls wr_ptr until the fetch drains. */
+	dpu_encoder_phys_cmd_enable_te(phys_enc);
+	_dpu_encoder_phys_cmd_connect_te(phys_enc, false);
 }
 
 static int _dpu_encoder_phys_cmd_wait_for_ctl_start(
@@ -710,6 +768,7 @@ static void dpu_encoder_phys_cmd_init_ops(
 	ops->is_master = dpu_encoder_phys_cmd_is_master;
 	ops->atomic_mode_set = dpu_encoder_phys_cmd_atomic_mode_set;
 	ops->enable = dpu_encoder_phys_cmd_enable;
+	ops->stop_autorefresh = dpu_encoder_phys_cmd_stop_autorefresh;
 	ops->disable = dpu_encoder_phys_cmd_disable;
 	ops->control_vblank_irq = dpu_encoder_phys_cmd_control_vblank_irq;
 	ops->wait_for_commit_done = dpu_encoder_phys_cmd_wait_for_commit_done;

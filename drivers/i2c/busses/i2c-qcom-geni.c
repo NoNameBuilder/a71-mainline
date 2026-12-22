@@ -45,11 +45,8 @@
 #define SLV_ADDR_MSK		GENMASK(15, 9)
 #define SLV_ADDR_SHFT		9
 /* I2C SCL COUNTER fields */
-#define HIGH_COUNTER_MSK	GENMASK(29, 20)
 #define HIGH_COUNTER_SHFT	20
-#define LOW_COUNTER_MSK		GENMASK(19, 10)
 #define LOW_COUNTER_SHFT	10
-#define CYCLE_COUNTER_MSK	GENMASK(9, 0)
 
 #define I2C_PACK_TX		BIT(0)
 #define I2C_PACK_RX		BIT(1)
@@ -79,6 +76,7 @@ enum geni_i2c_err_code {
 
 #define GENI_SE_CLK_32MHZ	(32 * HZ_PER_MHZ)
 #define GENI_SE_CLK_19P2MHZ	19200000UL
+
 
 struct geni_i2c_dev {
 	struct geni_se se;
@@ -386,6 +384,9 @@ static void geni_i2c_abort_xfer(struct geni_i2c_dev *gi2c)
 	geni_se_abort_m_cmd(&gi2c->se);
 	spin_unlock_irqrestore(&gi2c->lock, flags);
 
+	/* Fresh completion: a stale done from the timed-out transfer
+	 * would make this wait return instantly forever (busy spin). */
+	reinit_completion(&gi2c->done);
 	do {
 		time_left = wait_for_completion_timeout(&gi2c->done, time_left);
 	} while (!gi2c->abort_done && time_left);
@@ -399,6 +400,7 @@ static void geni_i2c_rx_fsm_rst(struct geni_i2c_dev *gi2c)
 	u32 val;
 	unsigned long time_left = RST_TIMEOUT;
 
+	reinit_completion(&gi2c->done);
 	writel_relaxed(1, gi2c->se.base + SE_DMA_RX_FSM_RST);
 	do {
 		time_left = wait_for_completion_timeout(&gi2c->done, time_left);
@@ -414,6 +416,7 @@ static void geni_i2c_tx_fsm_rst(struct geni_i2c_dev *gi2c)
 	u32 val;
 	unsigned long time_left = RST_TIMEOUT;
 
+	reinit_completion(&gi2c->done);
 	writel_relaxed(1, gi2c->se.base + SE_DMA_TX_FSM_RST);
 	do {
 		time_left = wait_for_completion_timeout(&gi2c->done, time_left);
@@ -466,6 +469,7 @@ static int geni_i2c_rx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	else
 		geni_se_select_mode(se, GENI_SE_FIFO);
 
+	reinit_completion(&gi2c->done);
 	writel_relaxed(len, se->base + SE_I2C_RX_TRANS_LEN);
 	geni_se_setup_m_cmd(se, I2C_READ, m_param);
 
@@ -505,6 +509,7 @@ static int geni_i2c_tx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	else
 		geni_se_select_mode(se, GENI_SE_FIFO);
 
+	reinit_completion(&gi2c->done);
 	writel_relaxed(len, se->base + SE_I2C_TX_TRANS_LEN);
 	geni_se_setup_m_cmd(se, I2C_WRITE, m_param);
 
@@ -584,6 +589,14 @@ static int geni_i2c_gpi(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	else
 		map_dirn = DMA_FROM_DEVICE;
 
+	/* Map via QUP wrapper parent (se.dev->parent), the device
+	 * carrying iommus SID 0x4c3 (sm7150.dtsi qupv3_1). SE7/GPI
+	 * transactions fault in CB9 with SID 0x4c3 (TF), while the
+	 * chan device is gpi_dma1 (SID 0x4d6): mapping there puts
+	 * the IOVA in the wrong domain. Upstream maps via parent;
+	 * downstream maps via wrapper_dev (geni_se_iommu_map_buf).
+	 * GPI ring alloc in gpi.c stays on the GPI device (both
+	 * trees). Verified on A71: CB9 faults gone, transfers complete. */
 	addr = dma_map_single(gi2c->se.dev->parent, dma_buf, msg->len, map_dirn);
 	if (dma_mapping_error(gi2c->se.dev->parent, addr)) {
 		i2c_put_dma_safe_msg_buf(dma_buf, msg, false);
@@ -591,7 +604,7 @@ static int geni_i2c_gpi(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	}
 
 	/* set the length as message for rx txn */
-	peripheral->rx_len = msg->len;
+	peripheral->rx_len = (msg->flags & I2C_M_RD) ? msg->len : 0;
 	peripheral->op = op;
 
 	ret = dmaengine_slave_config(dma_chan, config);
@@ -655,6 +668,7 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 	for (i = 0; i < num; i++) {
 		gi2c->cur = &msgs[i];
 		gi2c->err = 0;
+		reinit_completion(&gi2c->done);
 		dev_dbg(gi2c->se.dev, "msg[%d].len:%d\n", i, gi2c->cur->len);
 
 		peripheral.stretch = 0;
@@ -662,6 +676,7 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 			peripheral.stretch = 1;
 
 		peripheral.addr = msgs[i].addr;
+		peripheral.multi_msg = !!(msgs[i].flags & I2C_M_RD);
 
 		ret =  geni_i2c_gpi(gi2c, &msgs[i], &config,
 				    &tx_addr, &tx_buf, I2C_WRITE, gi2c->tx_c);
@@ -819,6 +834,7 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	const struct geni_i2c_desc *desc = NULL;
 
+
 	gi2c = devm_kzalloc(dev, sizeof(*gi2c), GFP_KERNEL);
 	if (!gi2c)
 		return -ENOMEM;
@@ -928,7 +944,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		if (ret)
 			goto err_resources;
 
-		dev_dbg(dev, "Using GPI DMA mode for I2C\n");
 	} else {
 		gi2c->gpi_mode = false;
 		tx_depth = geni_se_get_tx_fifo_depth(&gi2c->se);
@@ -948,7 +963,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		geni_se_config_packing(&gi2c->se, BITS_PER_BYTE,
 				       PACKING_BYTES_PW, true, true, true);
 
-		dev_dbg(dev, "i2c fifo/se-dma mode. fifo depth:%d\n", tx_depth);
 	}
 
 	clk_disable_unprepare(gi2c->core_clk);
@@ -975,7 +989,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		goto err_dma;
 	}
 
-	dev_dbg(dev, "Geni-I2C adaptor successfully added\n");
 
 	return ret;
 
@@ -1035,16 +1048,31 @@ static int __maybe_unused geni_i2c_runtime_resume(struct device *dev)
 	struct geni_i2c_dev *gi2c = dev_get_drvdata(dev);
 
 	ret = geni_icc_enable(&gi2c->se);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "geni icc_enable failed: %d\n", ret);
 		return ret;
+	}
 
 	ret = clk_prepare_enable(gi2c->core_clk);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "geni clk_prepare_enable(core) failed: %d\n", ret);
 		goto out_icc_disable;
+	}
 
 	ret = geni_se_resources_on(&gi2c->se);
 	if (ret)
+		dev_err(dev, "geni_se_resources_on failed: %d\n", ret);
+	if (ret)
 		goto out_clk_disable;
+
+	if (gi2c->gpi_mode) {
+		/* Re-select GSI_DMA on runtime resume. Downstream does this
+		 * after clocks-on (se_mode == UNINITIALIZED); mainline only
+		 * selects GENI_GPI_DMA at probe and then powers the SE off,
+		 * so without the re-select the GPI engine gets no events
+		 * and transfers time out (-110). */
+		geni_se_select_mode(&gi2c->se, GENI_GPI_DMA);
+	}
 
 	enable_irq(gi2c->irq);
 	gi2c->suspended = 0;

@@ -25,6 +25,7 @@
 #include <linux/of_irq.h>
 #include <linux/of_platform.h>
 #include <linux/of_reserved_mem.h>
+#include <linux/overflow.h>
 #include <linux/platform_device.h>
 #include <linux/reset-controller.h>
 #include <linux/sizes.h>
@@ -1114,16 +1115,24 @@ int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz,
 	size_t dest_sz;
 	size_t src_sz;
 	size_t ptr_sz;
-	int next_vm;
+	u64 next_vm;
 	__le32 *src;
 	int ret, i, b;
-	u64 srcvm_bits = *srcvm;
+	u64 srcvm_bits;
+
+	if (!srcvm || !newvm || !dest_cnt)
+		return -EINVAL;
+
+	srcvm_bits = *srcvm;
 
 	src_sz = hweight64(srcvm_bits) * sizeof(*src);
 	mem_to_map_sz = sizeof(*mem_to_map);
-	dest_sz = dest_cnt * sizeof(*destvm);
-	ptr_sz = ALIGN(src_sz, SZ_64) + ALIGN(mem_to_map_sz, SZ_64) +
-			ALIGN(dest_sz, SZ_64);
+	if (check_mul_overflow(dest_cnt, sizeof(*destvm), &dest_sz))
+		return -EINVAL;
+	if (check_add_overflow(ALIGN(src_sz, SZ_64),
+			       ALIGN(mem_to_map_sz, SZ_64), &ptr_sz) ||
+	    check_add_overflow(ptr_sz, ALIGN(dest_sz, SZ_64), &ptr_sz))
+		return -EINVAL;
 
 	void *ptr __free(qcom_tzmem) = qcom_tzmem_alloc(__scm->mempool,
 							ptr_sz, GFP_KERNEL);
@@ -1131,6 +1140,8 @@ int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz,
 		return -ENOMEM;
 
 	ptr_phys = qcom_tzmem_to_phys(ptr);
+	if (!ptr_phys)
+		return -ENOMEM;	/* __free(qcom_tzmem) releases ptr */
 
 	/* Fill source vmid detail */
 	src = ptr;
@@ -1151,11 +1162,13 @@ int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz,
 	destvm = ptr + ALIGN(mem_to_map_sz, SZ_64) + ALIGN(src_sz, SZ_64);
 	dest_phys = ptr_phys + ALIGN(mem_to_map_sz, SZ_64) + ALIGN(src_sz, SZ_64);
 	for (i = 0; i < dest_cnt; i++, destvm++, newvm++) {
+		if (newvm->vmid >= BITS_PER_TYPE(u64))
+			return -EINVAL;
 		destvm->vmid = cpu_to_le32(newvm->vmid);
 		destvm->perm = cpu_to_le32(newvm->perm);
 		destvm->ctx = 0;
 		destvm->ctx_size = 0;
-		next_vm |= BIT(newvm->vmid);
+		next_vm |= BIT_ULL(newvm->vmid);
 	}
 
 	ret = __qcom_scm_assign_mem(__scm->dev, mem_to_map_phys, mem_to_map_sz,
@@ -1677,7 +1690,11 @@ int qcom_scm_shm_bridge_enable(struct device *scm_dev)
 	if (res.result[0] == SHMBRIDGE_RESULT_NOTSUPP)
 		return -EOPNOTSUPP;
 
-	return res.result[0];
+	/* A positive TZ result code is an error, not a success. */
+	if (res.result[0])
+		return -EIO;
+
+	return 0;
 }
 EXPORT_SYMBOL_GPL(qcom_scm_shm_bridge_enable);
 
@@ -1787,6 +1804,24 @@ int qcom_scm_gpu_init_regs(u32 gpu_req)
 	return qcom_scm_call(__scm->dev, &desc, NULL);
 }
 EXPORT_SYMBOL_GPL(qcom_scm_gpu_init_regs);
+
+int qcom_scm_tsens_reinit(void)
+{
+	struct qcom_scm_desc desc = {
+		.svc = QCOM_SCM_SVC_TSENS,
+		.cmd = QCOM_SCM_TSENS_INIT,
+		.owner = ARM_SMCCC_OWNER_SIP,
+	};
+	struct qcom_scm_res res;
+	int ret;
+
+	ret = qcom_scm_call(__scm->dev, &desc, &res);
+	if (ret)
+		return ret;
+
+	return res.result[0] ? -EIO : 0;
+}
+EXPORT_SYMBOL_GPL(qcom_scm_tsens_reinit);
 
 static int qcom_scm_find_dload_address(struct device *dev, u64 *addr)
 {
@@ -2005,6 +2040,8 @@ int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
 
 	req_phys = qcom_tzmem_to_phys(req);
 	rsp_phys = qcom_tzmem_to_phys(rsp);
+	if (!req_phys || !rsp_phys)
+		return -EINVAL;
 
 	desc.owner = QSEECOM_TZ_OWNER_TZ_APPS;
 	desc.svc = QSEECOM_TZ_SVC_APP_ID_PLACEHOLDER;
@@ -2351,7 +2388,7 @@ int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
 	if (IS_ERR(wq))
 		return PTR_ERR(wq);
 
-	wait_for_completion(wq);
+	wait_for_completion_state(wq, TASK_IDLE);
 
 	return 0;
 }

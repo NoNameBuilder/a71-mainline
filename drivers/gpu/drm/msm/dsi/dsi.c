@@ -131,7 +131,8 @@ static int dsi_bind(struct device *dev, struct device *master, void *data)
 		ext_bridge = devm_drm_of_get_bridge(&msm_dsi->pdev->dev,
 						    msm_dsi->pdev->dev.of_node, 1, 0);
 		if (IS_ERR(ext_bridge))
-			return PTR_ERR(ext_bridge);
+			return dev_err_probe(&msm_dsi->pdev->dev, PTR_ERR(ext_bridge),
+					     "failed to get bridge\n");
 
 		msm_dsi->next_bridge = ext_bridge;
 	}

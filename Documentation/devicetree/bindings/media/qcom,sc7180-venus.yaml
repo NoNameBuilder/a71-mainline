@@ -24,6 +24,7 @@ properties:
               - qcom,qcs615-venus
           - const: qcom,sc7180-venus
       - const: qcom,sc7180-venus
+      - const: qcom,sm7150-venus
 
   power-domains:
     minItems: 2

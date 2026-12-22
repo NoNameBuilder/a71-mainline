@@ -294,40 +294,58 @@ sys_get_prop_image_version(struct venus_core *core,
 {
 	struct device *dev = core->dev;
 	u8 *smem_tbl_ptr;
-	u8 *img_ver;
+	char img_ver[VER_STR_SZ + 1];
 	int req_bytes;
 	size_t smem_blk_sz;
-	int ret;
+	int ret, i;
 
 	req_bytes = pkt->hdr.size - sizeof(*pkt);
 
-	if (req_bytes < VER_STR_SZ || !pkt->data[0] || pkt->num_properties > 1)
+	if (req_bytes < VER_STR_SZ || pkt->num_properties > 1)
 		/* bad packet */
 		return;
 
-	img_ver = pkt->data;
-	if (!img_ver)
+	/*
+	 * The firmware version string is padded and separated with NUL
+	 * bytes (see the downstream parser); replace them with spaces so
+	 * sscanf() sees the complete string instead of stopping at the
+	 * first NUL.
+	 */
+	for (i = 0; i < VER_STR_SZ; i++)
+		img_ver[i] = pkt->data[i] ?: ' ';
+	img_ver[VER_STR_SZ] = '\0';
+
+	{
+		char *ver = img_ver;
+
+		if (!strncmp(ver, "14:", 3))
+			ver += 3;
+
+		ret = sscanf(ver, "video-firmware.%u.%u-%u",
+			     &core->venus_ver.major, &core->venus_ver.minor,
+			     &core->venus_ver.rev);
+		if (ret <= 0)
+			ret = sscanf(ver, "VIDEO.VPU.%u.%u-%u",
+				     &core->venus_ver.major,
+				     &core->venus_ver.minor,
+				     &core->venus_ver.rev);
+		if (ret <= 0)
+			ret = sscanf(ver, "VIDEO.VE.%u.%u-%u",
+				     &core->venus_ver.major,
+				     &core->venus_ver.minor,
+				     &core->venus_ver.rev);
+		if (ret <= 0)
+			ret = sscanf(ver, "VIDEO.IR.%u.%u-%u",
+				     &core->venus_ver.major,
+				     &core->venus_ver.minor,
+				     &core->venus_ver.rev);
+	}
+	if (ret <= 0) {
+		dev_dbg(dev, VDBGL "unparsed F/W version string: %s\n",
+			img_ver);
 		return;
+	}
 
-	ret = sscanf(img_ver, "14:video-firmware.%u.%u-%u",
-		     &core->venus_ver.major, &core->venus_ver.minor, &core->venus_ver.rev);
-	if (ret)
-		goto done;
-
-	ret = sscanf(img_ver, "14:VIDEO.VPU.%u.%u-%u",
-		     &core->venus_ver.major, &core->venus_ver.minor, &core->venus_ver.rev);
-	if (ret)
-		goto done;
-
-	ret = sscanf(img_ver, "14:VIDEO.VE.%u.%u-%u",
-		     &core->venus_ver.major, &core->venus_ver.minor, &core->venus_ver.rev);
-	if (ret)
-		goto done;
-
-	dev_err(dev, VDBGL "error reading F/W version\n");
-	return;
-
-done:
 	dev_dbg(dev, VDBGL "F/W version: %s, major %u, minor %u, revision %u\n",
 		img_ver, core->venus_ver.major, core->venus_ver.minor, core->venus_ver.rev);
 
@@ -335,7 +353,7 @@ done:
 		SMEM_IMG_VER_TBL, &smem_blk_sz);
 	if (!IS_ERR(smem_tbl_ptr) && smem_blk_sz >= SMEM_IMG_OFFSET_VENUS + VER_STR_SZ)
 		memcpy(smem_tbl_ptr + SMEM_IMG_OFFSET_VENUS,
-		       img_ver, VER_STR_SZ);
+		       pkt->data, VER_STR_SZ);
 
 	/* core_init could have had to wait for a version check */
 	if (core->res->min_fw)
