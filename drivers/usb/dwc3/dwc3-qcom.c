@@ -33,7 +33,7 @@
 #define QSCRATCH_GENERAL_CFG			0x08
 #define QSCRATCH_CGCTL				0x28
 /* Master clocks for the controller RAMs (downstream CGCTL bitmask). */
-#define QSCRATCH_CGCTL_RAM_MASTER_CLK_MASK	GENMASK(4, 3)
+#define QSCRATCH_CGCTL_RAM_MASTER_CLK_MASK	(BIT(3) | BIT(4))
 #define PIPE_UTMI_CLK_SEL			BIT(0)
 #define PIPE3_PHYSTATUS_SW			BIT(3)
 #define PIPE_UTMI_CLK_DIS			BIT(8)

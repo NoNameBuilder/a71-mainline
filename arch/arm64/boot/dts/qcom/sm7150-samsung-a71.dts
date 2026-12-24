@@ -2963,19 +2963,22 @@
 	status = "okay";
 
 	zap-shader {
-		firmware-name = "qcom/a615_zap.mdt";
+		firmware-name = "qcom/sm7150/samsung/a71/a615_zap.mdt";
 	};
 };
 
 &remoteproc_adsp {
+	firmware-name = "qcom/sm7150/samsung/a71/adsp.mdt";
 	status = "okay";
 };
 
 &remoteproc_cdsp {
+	firmware-name = "qcom/sm7150/samsung/a71/cdsp.mdt";
 	status = "okay";
 };
 
 &remoteproc_mpss {
+	firmware-name = "qcom/sm7150/samsung/a71/modem.mdt";
 	status = "okay";
 };
 
