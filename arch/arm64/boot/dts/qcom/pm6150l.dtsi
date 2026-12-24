@@ -33,14 +33,14 @@
 			};
 		};
 
-		/* Raw VBUS/VPH values (millivolts), read-only as above. */
+		/* Negated VBUS/VPH millivolts, low-limit trips as above. */
 		pm6150l-vph-lvl0 {
 			polling-delay = <1000>;
 			thermal-sensors = <&pm6150l_bcl 2>;
 
 			trips {
 				vph_lvl0: vph-lvl0 {
-					temperature = <3000>;
+					temperature = <(-3000)>;
 					hysteresis = <200>;
 					type = "passive";
 				};
@@ -52,7 +52,7 @@
 
 			trips {
 				vph_lvl1: vph-lvl1 {
-					temperature = <2750>;
+					temperature = <(-2750)>;
 					hysteresis = <200>;
 					type = "passive";
 				};
@@ -64,7 +64,7 @@
 
 			trips {
 				vph_lvl2: vph-lvl2 {
-					temperature = <2500>;
+					temperature = <(-2500)>;
 					hysteresis = <200>;
 					type = "passive";
 				};
@@ -78,7 +78,7 @@
 			trips {
 				l_bcl_lvl0: l-bcl-lvl0 {
 					temperature = <1>;
-					hysteresis = <1>;
+					hysteresis = <0>;
 					type = "passive";
 				};
 			};
@@ -91,7 +91,7 @@
 			trips {
 				l_bcl_lvl1: l-bcl-lvl1 {
 					temperature = <1>;
-					hysteresis = <1>;
+					hysteresis = <0>;
 					type = "passive";
 				};
 			};
@@ -104,7 +104,7 @@
 			trips {
 				l_bcl_lvl2: l-bcl-lvl2 {
 					temperature = <1>;
-					hysteresis = <1>;
+					hysteresis = <0>;
 					type = "passive";
 				};
 			};

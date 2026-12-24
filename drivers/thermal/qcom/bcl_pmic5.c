@@ -292,10 +292,15 @@ static int bcl_read_vbat(struct thermal_zone_device *tz, int *adc_value)
 	} else {
 		*adc_value = val;
 		convert_adc_to_vbat_val(adc_value);
+		/*
+		 * Thermal trips are rising thresholds. Report negated millivolts
+		 * so a falling battery voltage crosses the low-voltage trip.
+		 */
+		*adc_value = -*adc_value;
 		bat_data->last_val = *adc_value;
 		bat_data->last_valid = true;
 	}
-	pr_debug("vbat:%d mv\n", bat_data->last_val);
+	pr_debug("vbat:%d (negated mV)\n", bat_data->last_val);
 
 bcl_read_exit:
 	return ret;

@@ -32,11 +32,10 @@
 		};
 
 		/*
-		 * IBAT/VBAT sensors are read-only here: their raw values are in
-		 * microamps/millivolts, while the thermal framework treats
-		 * temperatures as millidegrees Celsius. The per-level sensors
-		 * below carry trips in the framework's own units and drive the
-		 * cooling maps in the board DTS.
+		 * IBAT reports milliamp current that rises with battery load.
+		 * VBAT reports negated millivolts and SOC reports negated
+		 * percentage, so a falling battery voltage or capacity maps to
+		 * a rising thermal value and crosses the low-limit trips below.
 		 */
 		pm6150-ibat-lvl0 {
 			polling-delay = <1000>;
@@ -68,7 +67,7 @@
 
 			trips {
 				vbat_lvl0: vbat-lvl0 {
-					temperature = <3000>;
+					temperature = <(-3000)>;
 					hysteresis = <200>;
 					type = "passive";
 				};
@@ -80,7 +79,7 @@
 
 			trips {
 				vbat_lvl1: vbat-lvl1 {
-					temperature = <2800>;
+					temperature = <(-2800)>;
 					hysteresis = <200>;
 					type = "passive";
 				};
@@ -92,7 +91,7 @@
 
 			trips {
 				vbat_lvl2: vbat-lvl2 {
-					temperature = <2600>;
+					temperature = <(-2600)>;
 					hysteresis = <200>;
 					type = "passive";
 				};
@@ -106,7 +105,7 @@
 			trips {
 				bcl_lvl0: bcl-lvl0 {
 					temperature = <1>;
-					hysteresis = <1>;
+					hysteresis = <0>;
 					type = "passive";
 				};
 			};
@@ -119,7 +118,7 @@
 			trips {
 				bcl_lvl1: bcl-lvl1 {
 					temperature = <1>;
-					hysteresis = <1>;
+					hysteresis = <0>;
 					type = "passive";
 				};
 			};
@@ -132,7 +131,7 @@
 			trips {
 				bcl_lvl2: bcl-lvl2 {
 					temperature = <1>;
-					hysteresis = <1>;
+					hysteresis = <0>;
 					type = "passive";
 				};
 			};
@@ -144,7 +143,7 @@
 
 			trips {
 				pm6150_bcl_soc_trip: soc-trip {
-					temperature = <10>;
+					temperature = <(-10)>;
 					hysteresis = <0>;
 					type = "passive";
 				};

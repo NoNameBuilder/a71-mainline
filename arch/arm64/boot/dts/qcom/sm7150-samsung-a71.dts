@@ -84,7 +84,7 @@
 				pm6150l_trip0: soc_trip: reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 
 				pm6150_trip1: pm6150l_trip1: active-config0 {
@@ -109,7 +109,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 			cooling-maps {
@@ -134,7 +134,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 			cooling-maps {
@@ -159,7 +159,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 			cooling-maps {
@@ -184,7 +184,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 			cooling-maps {
@@ -209,7 +209,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 			cooling-maps {
@@ -234,7 +234,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 			cooling-maps {
@@ -252,7 +252,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 
 				active-config0 {
@@ -270,7 +270,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 
 				active-config0 {
@@ -295,7 +295,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 			cooling-maps {
@@ -320,7 +320,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 			cooling-maps {
@@ -345,7 +345,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 			cooling-maps {
@@ -370,7 +370,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 			cooling-maps {
@@ -395,7 +395,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 			cooling-maps {
@@ -420,7 +420,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 			cooling-maps {
@@ -438,7 +438,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 
 				active-config0 {
@@ -456,7 +456,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 
 				active-config0 {
@@ -474,7 +474,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 
 				active-config0 {
@@ -492,7 +492,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 
 				active-config0 {
@@ -510,7 +510,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 
 				active-config0 {
@@ -528,7 +528,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 
 				active-config0 {
@@ -546,7 +546,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 
 				active-config0 {
@@ -564,7 +564,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 
 				active-config0 {
@@ -582,7 +582,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 
 				active-config0 {
@@ -600,7 +600,7 @@
 				reset-mon-cfg {
 					temperature = <115000>;
 					hysteresis = <5000>;
-					type = "passive";
+					type = "critical";
 				};
 
 				active-config0 {
@@ -619,7 +619,7 @@
 				active-config0 {
 					temperature = <125000>;
 					hysteresis = <1000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 		};
@@ -631,7 +631,7 @@
 				active-config0 {
 					temperature = <125000>;
 					hysteresis = <1000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 		};
@@ -643,7 +643,7 @@
 				active-config0 {
 					temperature = <125000>;
 					hysteresis = <1000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 		};
@@ -655,7 +655,7 @@
 				active-config0 {
 					temperature = <125000>;
 					hysteresis = <1000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 		};
@@ -667,7 +667,7 @@
 				active-config0 {
 					temperature = <125000>;
 					hysteresis = <1000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 		};
@@ -679,7 +679,7 @@
 				active-config0 {
 					temperature = <125000>;
 					hysteresis = <1000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 		};
@@ -691,7 +691,7 @@
 				active-config0 {
 					temperature = <125000>;
 					hysteresis = <1000>;
-					type = "passive";
+					type = "critical";
 				};
 			};
 		};
@@ -760,6 +760,20 @@
 
 				ibat_cpu7 {
 					trip = <&bcl_lvl2>;
+					cooling-device = <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		soc {
+			cooling-maps {
+				soc_cpu6 {
+					trip = <&pm6150_bcl_soc_trip>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+
+				soc_cpu7 {
+					trip = <&pm6150_bcl_soc_trip>;
 					cooling-device = <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
