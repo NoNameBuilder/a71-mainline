@@ -33,82 +33,6 @@
 			};
 		};
 
-		/* Negated VBUS/VPH millivolts, low-limit trips as above. */
-		pm6150l-vph-lvl0 {
-			polling-delay = <1000>;
-			thermal-sensors = <&pm6150l_bcl 2>;
-
-			trips {
-				vph_lvl0: vph-lvl0 {
-					temperature = <(-3000)>;
-					hysteresis = <200>;
-					type = "passive";
-				};
-			};
-		};
-		pm6150l-vph-lvl1 {
-			polling-delay = <1000>;
-			thermal-sensors = <&pm6150l_bcl 3>;
-
-			trips {
-				vph_lvl1: vph-lvl1 {
-					temperature = <(-2750)>;
-					hysteresis = <200>;
-					type = "passive";
-				};
-			};
-		};
-		pm6150l-vph-lvl2 {
-			polling-delay = <1000>;
-			thermal-sensors = <&pm6150l_bcl 4>;
-
-			trips {
-				vph_lvl2: vph-lvl2 {
-					temperature = <(-2500)>;
-					hysteresis = <200>;
-					type = "passive";
-				};
-			};
-		};
-
-		pm6150l-bcl-lvl0 {
-			polling-delay = <1000>;
-			thermal-sensors = <&pm6150l_bcl 5>;
-
-			trips {
-				l_bcl_lvl0: l-bcl-lvl0 {
-					temperature = <1>;
-					hysteresis = <0>;
-					type = "passive";
-				};
-			};
-		};
-
-		pm6150l-bcl-lvl1 {
-			polling-delay = <1000>;
-			thermal-sensors = <&pm6150l_bcl 6>;
-
-			trips {
-				l_bcl_lvl1: l-bcl-lvl1 {
-					temperature = <1>;
-					hysteresis = <0>;
-					type = "passive";
-				};
-			};
-		};
-
-		pm6150l-bcl-lvl2 {
-			polling-delay = <1000>;
-			thermal-sensors = <&pm6150l_bcl 7>;
-
-			trips {
-				l_bcl_lvl2: l-bcl-lvl2 {
-					temperature = <1>;
-					hysteresis = <0>;
-					type = "passive";
-				};
-			};
-		};
 	};
 };
 
@@ -124,18 +48,6 @@
 			reg = <0x2400>;
 			interrupts = <0x4 0x24 0x0 IRQ_TYPE_EDGE_BOTH>;
 			#thermal-sensor-cells = <0>;
-		};
-
-		pm6150l_bcl: bcl@3d00 {
-			compatible = "qcom,bcl-v5";
-			reg = <0x3d00>;
-			interrupts = <0x4 0x3d 0x0 IRQ_TYPE_NONE>,
-				     <0x4 0x3d 0x1 IRQ_TYPE_NONE>,
-				     <0x4 0x3d 0x2 IRQ_TYPE_NONE>;
-			interrupt-names = "bcl-lvl0",
-					  "bcl-lvl1",
-					  "bcl-lvl2";
-			#thermal-sensor-cells = <1>;
 		};
 
 		pm6150l_vadc: pm6150l_adc: adc@3100 {
