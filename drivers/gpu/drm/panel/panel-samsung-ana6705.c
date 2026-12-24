@@ -102,8 +102,8 @@ static void ana6705_read_elvss(struct ana6705_panel *ctx)
 		return;
 	ret = mipi_dsi_dcs_read(dsi, 0xb7, buf, sizeof(buf));
 	mipi_dsi_dcs_write(dsi, 0xf0, (const u8[]){ 0xa5, 0xa5 }, 2);
-	if (ret < 0) {
-		dev_dbg(&dsi->dev, "B7 OTP read failed: %zd\n", ret);
+	if (ret != sizeof(buf)) {
+		dev_dbg(&dsi->dev, "B7 OTP read failed/short: %zd\n", ret);
 		return;
 	}
 	ctx->elvss_value1 = buf[7];

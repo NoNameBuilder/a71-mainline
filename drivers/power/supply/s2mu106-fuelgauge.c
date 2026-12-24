@@ -481,10 +481,13 @@ static int s2mu106_get_temperature(struct s2mu106_fuelgauge_data *fuelgauge)
 	u8 data[2];
 	u16 compliment;
 	int temperature = 0;
+	int ret;
 
 	mutex_lock(&fuelgauge->fg_lock);
 
-	s2mu106_write_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x18);
+	ret = s2mu106_write_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x18);
+	if (ret < 0)
+		goto err;
 	if (s2mu106_read_reg(fuelgauge->i2c, S2MU106_REG_MONOUT, data) < 0)
 		goto err;
 /*	pr_debug("%s temp data = 0x%x 0x%x\n", __func__, data[0], data[1]); */

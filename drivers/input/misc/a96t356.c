@@ -62,6 +62,7 @@ struct a96_data {
 	bool irq_wake_enabled;
 	bool skip_event;
 	bool sar_mode;
+	bool sar_only_suspend_set;
 };
 
 static int a96_i2c_read(struct a96_data *data, u8 reg, u8 *val, unsigned int len)
@@ -97,14 +98,19 @@ static int a96_i2c_write(struct a96_data *data, u8 reg, u8 val)
 	return ret == sizeof(buf) ? 0 : -EIO;
 }
 
-static void a96_power_cycle(struct a96_data *data)
+static int a96_power_cycle(struct a96_data *data)
 {
+	int ret;
+
 	if (!data->regulator)
-		return;
+		return 0;
 	regulator_disable(data->regulator);
 	usleep_range(A96_POWER_CYCLE_MS * 1000, A96_POWER_CYCLE_MS * 1000);
-	if (regulator_enable(data->regulator))
-		dev_warn(&data->client->dev, "grip regulator re-enable failed\n");
+	ret = regulator_enable(data->regulator);
+	if (ret)
+		dev_err(&data->client->dev, "grip regulator re-enable failed: %d\n",
+			ret);
+	return ret;
 }
 
 static int a96_diff_getdata(struct a96_data *data)
@@ -169,7 +175,7 @@ static int __a96_set_enable(struct a96_data *data, bool enable, bool force)
 		if (ret < 0)
 			goto err_off;
 
-		if (device_may_wakeup(dev)) {
+		if (device_may_wakeup(dev) && !data->irq_wake_enabled) {
 			ret = enable_irq_wake(data->client->irq);
 			if (ret) {
 				dev_err(dev, "failed to enable IRQ wake: %d\n", ret);
@@ -187,6 +193,10 @@ static int __a96_set_enable(struct a96_data *data, bool enable, bool force)
 
 err_off:
 		a96_i2c_write(data, A96_REG_SAR_ENABLE, A96_CMD_OFF);
+		if (data->irq_wake_enabled) {
+			disable_irq_wake(data->client->irq);
+			data->irq_wake_enabled = false;
+		}
 		return ret;
 	}
 
@@ -267,9 +277,23 @@ static int a96_reset(struct a96_data *data)
 		data->irq_active = false;
 	}
 	data->enabled = false;
-	a96_power_cycle(data);
+	/*
+	 * The power cycle resets the controller, including SAR-only mode.
+	 * Reapply the previously requested mode after re-enabling.
+	 */
+	ret = a96_power_cycle(data);
+	if (ret)
+		goto unlock;
 	usleep_range(A96_RESET_DELAY_MS * 1000, A96_RESET_DELAY_MS * 1000);
-	ret = __a96_set_enable(data, true, true);
+	{
+		bool sar_mode = data->sar_mode;
+
+		data->sar_mode = false;
+		ret = __a96_set_enable(data, true, true);
+		if (!ret && sar_mode)
+			ret = __a96_sar_only_mode(data, true);
+	}
+unlock:
 	mutex_unlock(&data->state_lock);
 	if (ret)
 		dev_err(dev, "grip sensor reset failed: %d\n", ret);
@@ -319,7 +343,12 @@ static int a96_read_versions(struct a96_data *data, u8 *fw_ver, u8 *md_ver)
 	ret = a96_i2c_read(data, A96_REG_MODEL_NO, md_ver, 1);
 	if (!ret)
 		ret = a96_i2c_read(data, A96_REG_FW_VER, fw_ver, 1);
-	a96_always_active(data, false);
+	{
+		int ret2 = a96_always_active(data, false);
+
+		if (!ret)
+			ret = ret2;
+	}
 	return ret;
 }
 
@@ -604,8 +633,12 @@ static int a96_suspend(struct device *dev)
 	int ret = 0;
 
 	mutex_lock(&data->state_lock);
-	if (data->enabled)
+	data->sar_only_suspend_set = false;
+	if (data->enabled && !data->sar_mode) {
 		ret = __a96_sar_only_mode(data, true);
+		if (!ret)
+			data->sar_only_suspend_set = true;
+	}
 	mutex_unlock(&data->state_lock);
 	return ret;
 }
@@ -616,8 +649,11 @@ static int a96_resume(struct device *dev)
 	int ret = 0;
 
 	mutex_lock(&data->state_lock);
-	if (data->enabled)
+	if (data->enabled && data->sar_only_suspend_set) {
 		ret = __a96_sar_only_mode(data, false);
+		if (!ret)
+			data->sar_only_suspend_set = false;
+	}
 	mutex_unlock(&data->state_lock);
 	return ret;
 }
