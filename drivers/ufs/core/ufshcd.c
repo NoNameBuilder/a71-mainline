@@ -10760,7 +10760,7 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 	int err;
 	struct Scsi_Host *host = hba->host;
 	struct device *dev = hba->dev;
-	bool init_full_reset;
+	bool init_full_reset = false;
 
 	/*
 	 * dev_set_drvdata() must be called before any callbacks are registered
