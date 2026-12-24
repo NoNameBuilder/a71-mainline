@@ -235,15 +235,12 @@ EXPORT_SYMBOL_GPL(qcom_mdt_read_metadata);
  * @pas_id:	PAS identifier
  * @mem_phys:	physical address of allocated memory region
  * @ctx:	PAS metadata context, to be released by caller
- * @mem_setup_done:	set when this function already called
- *			qcom_scm_pas_mem_setup()
  *
  * Returns 0 on success, negative errno otherwise.
  */
 int qcom_mdt_pas_init(struct device *dev, const struct firmware *fw,
 		      const char *fw_name, int pas_id, phys_addr_t mem_phys,
-		      struct qcom_scm_pas_metadata *ctx,
-		      bool *mem_setup_done)
+		      struct qcom_scm_pas_metadata *ctx)
 {
 	const struct elf32_phdr *phdrs;
 	const struct elf32_phdr *phdr;
@@ -255,9 +252,6 @@ int qcom_mdt_pas_init(struct device *dev, const struct firmware *fw,
 	void *metadata;
 	int ret;
 	int i;
-
-	if (mem_setup_done)
-		*mem_setup_done = false;
 
 	if (!mdt_header_valid(fw))
 		return -EINVAL;
@@ -303,8 +297,6 @@ int qcom_mdt_pas_init(struct device *dev, const struct firmware *fw,
 			dev_err(dev, "error %d setting up firmware %s\n", ret, fw_name);
 			goto out;
 		}
-		if (mem_setup_done)
-			*mem_setup_done = true;
 	}
 
 out:
@@ -464,7 +456,7 @@ int qcom_mdt_load(struct device *dev, const struct firmware *fw,
 {
 	int ret;
 
-	ret = qcom_mdt_pas_init(dev, fw, firmware, pas_id, mem_phys, NULL, NULL);
+	ret = qcom_mdt_pas_init(dev, fw, firmware, pas_id, mem_phys, NULL);
 	if (ret)
 		return ret;
 
