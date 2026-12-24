@@ -242,9 +242,9 @@ static long p61_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	case P61_GET_ESE_ACCESS:
 		/*
 		 * Downstream blocks on the NFCC DWP lock (arg = timeout ms).
-		 * Phase 1 is SPI-direct with exclusive open() as the lock,
-		 * so access is always granted.
+		 * This driver does not implement NFCC arbitration yet.
 		 */
+		ret = -EOPNOTSUPP;
 		break;
 	case P61_SET_DWNLD_STATUS:
 		ret = -EOPNOTSUPP;	/* JCOP download is DWP: phase 2 */

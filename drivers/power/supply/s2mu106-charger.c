@@ -438,9 +438,19 @@ static void s2mu106_jeita_work(struct work_struct *work)
 
 	if (charger->is_charging) {
 		temp = s2mu106_jeita_fg_temp(charger);
-		if (temp < 0)
-			goto skip_poll;
-		if (charger->jeita_tapered ?
+		if (temp < 0) {
+			/* Telemetry loss: fall back to the conservative taper. */
+			dev_warn_ratelimited(&charger->i2c->dev,
+				"JEITA battery temperature unavailable (%d), tapering\n",
+				temp);
+			taper = true;
+			want_in = S2MU106_JEITA_INPUT_MA;
+			if (charger->input_current > 0)
+				want_in = min(want_in, charger->input_current);
+			want_chg = S2MU106_JEITA_CHARGING_MA;
+			if (charger->charging_current > 0)
+				want_chg = min(want_chg, charger->charging_current);
+		} else if (charger->jeita_tapered ?
 			   temp > S2MU106_JEITA_EXIT_DECI :
 			   temp >= S2MU106_JEITA_ENTER_DECI) {
 			taper = true;

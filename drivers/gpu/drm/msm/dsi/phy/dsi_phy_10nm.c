@@ -7,6 +7,7 @@
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/iopoll.h>
+#include <linux/of.h>
 #include <linux/pm_runtime.h>
 
 #include "dsi_phy.h"
@@ -755,9 +756,13 @@ static int dsi_pll_10nm_init(struct msm_dsi_phy *phy)
 	phy->vco_hw = &pll_10nm->clk_hw;
 
 	/* TODO: Remove this when we have proper display handover support */
-	ret = pm_runtime_resume_and_get(&pdev->dev);
-	if (ret)
-		return ret;
+	if (pdev->dev.of_node && pdev->dev.of_node->parent &&
+	    of_device_is_compatible(pdev->dev.of_node->parent,
+				    "qcom,sm7150-mdss")) {
+		ret = pm_runtime_resume_and_get(&pdev->dev);
+		if (ret)
+			return ret;
+	}
 
 	msm_dsi_phy_pll_save_state(phy);
 
@@ -768,7 +773,10 @@ static int dsi_pll_10nm_init(struct msm_dsi_phy *phy)
 	if (!dsi_pll_10nm_vco_recalc_rate(&pll_10nm->clk_hw, VCO_REF_CLK_RATE))
 		pll_10nm->vco_current_rate = pll_10nm->phy->cfg->min_pll_rate;
 
-	pm_runtime_put_sync(&pdev->dev);
+	if (pdev->dev.of_node && pdev->dev.of_node->parent &&
+	    of_device_is_compatible(pdev->dev.of_node->parent,
+				    "qcom,sm7150-mdss"))
+		pm_runtime_put_sync(&pdev->dev);
 
 	return 0;
 }

@@ -5,6 +5,7 @@
 
 #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
 #include <linux/delay.h>
+#include <linux/of.h>
 #include <linux/string_choices.h>
 #include "dpu_encoder_phys.h"
 #include "dpu_hw_interrupts.h"
@@ -44,6 +45,18 @@ static void dpu_encoder_phys_cmd_enable_te(struct dpu_encoder_phys *phys_enc);
 static bool dpu_encoder_phys_cmd_is_master(struct dpu_encoder_phys *phys_enc)
 {
 	return (phys_enc->split_role != ENC_ROLE_SLAVE);
+}
+
+static bool dpu_encoder_phys_cmd_is_sm7150(struct dpu_encoder_phys *phys_enc)
+{
+	struct device *mdss_dev;
+
+	if (!phys_enc->dpu_kms || !phys_enc->dpu_kms->dev)
+		return false;
+
+	mdss_dev = phys_enc->dpu_kms->dev->dev->parent;
+	return mdss_dev && mdss_dev->of_node &&
+	       of_device_is_compatible(mdss_dev->of_node, "qcom,sm7150-mdss");
 }
 
 static void _dpu_encoder_phys_cmd_update_intf_cfg(
@@ -385,12 +398,17 @@ static void dpu_encoder_phys_cmd_tearcheck_config(
 				(mode->vtotal * drm_mode_vrefresh(mode));
 
 	/*
-	 * Disable HW-generated TE and let the panel TE paces frames.
-	 * Start with internal pacing; external TE is connected after
-	 * the first kickoff.
+	 * SM7150 starts with internal pacing; external TE is connected
+	 * after the first kickoff. Keep the upstream lost-TE fallback on
+	 * other platforms.
 	 */
-	tc_cfg.hw_vsync_mode = 0;
-	tc_cfg.sync_cfg_height = 0xFFF0;
+	if (dpu_encoder_phys_cmd_is_sm7150(phys_enc)) {
+		tc_cfg.hw_vsync_mode = 0;
+		tc_cfg.sync_cfg_height = 0xFFF0;
+	} else {
+		tc_cfg.hw_vsync_mode = 1;
+		tc_cfg.sync_cfg_height = mode->vtotal * 2;
+	}
 	tc_cfg.vsync_init_val = mode->vdisplay;
 	tc_cfg.sync_threshold_start = DEFAULT_TEARCHECK_SYNC_THRESH_START;
 	tc_cfg.sync_threshold_continue = DEFAULT_TEARCHECK_SYNC_THRESH_CONTINUE;
@@ -484,9 +502,11 @@ static void dpu_encoder_phys_cmd_enable(struct dpu_encoder_phys *phys_enc)
 
 	dpu_encoder_phys_cmd_enable_helper(phys_enc);
 
-	/* Stop bootloader splash autorefresh before panel enable. */
-	dpu_encoder_phys_cmd_enable_te(phys_enc);
-	_dpu_encoder_phys_cmd_connect_te(phys_enc, false);
+	if (dpu_encoder_phys_cmd_is_sm7150(phys_enc)) {
+		/* Stop bootloader splash autorefresh before panel enable. */
+		dpu_encoder_phys_cmd_enable_te(phys_enc);
+		_dpu_encoder_phys_cmd_connect_te(phys_enc, false);
+	}
 
 	phys_enc->enable_state = DPU_ENC_ENABLED;
 }
@@ -623,24 +643,41 @@ static void dpu_encoder_phys_cmd_enable_te(struct dpu_encoder_phys *phys_enc)
 	if (!dpu_encoder_phys_cmd_is_master(phys_enc))
 		return;
 
-	/* Bootloader may arm autorefresh at pingpong level too. */
-	if (phys_enc->has_intf_te && phys_enc->hw_intf &&
-	    phys_enc->hw_intf->ops.disable_autorefresh)
+	if (phys_enc->has_intf_te) {
+		if (!phys_enc->hw_intf->ops.disable_autorefresh)
+			return;
+
 		phys_enc->hw_intf->ops.disable_autorefresh(
 				phys_enc->hw_intf,
 				DRMID(phys_enc->parent),
 				phys_enc->cached_mode.vdisplay);
 
-	if (phys_enc->hw_pp && phys_enc->hw_pp->ops.disable_autorefresh)
+		/* Bootloader may arm autorefresh at pingpong level too. */
+		if (dpu_encoder_phys_cmd_is_sm7150(phys_enc) &&
+		    phys_enc->hw_pp &&
+		    phys_enc->hw_pp->ops.disable_autorefresh)
+			phys_enc->hw_pp->ops.disable_autorefresh(
+					phys_enc->hw_pp,
+					DRMID(phys_enc->parent),
+					phys_enc->cached_mode.vdisplay);
+	} else {
+		if (!phys_enc->hw_pp ||
+		    !phys_enc->hw_pp->ops.disable_autorefresh)
+			return;
+
 		phys_enc->hw_pp->ops.disable_autorefresh(
 				phys_enc->hw_pp,
 				DRMID(phys_enc->parent),
 				phys_enc->cached_mode.vdisplay);
+	}
 }
 
 static void dpu_encoder_phys_cmd_stop_autorefresh(
 		struct dpu_encoder_phys *phys_enc)
 {
+	if (!dpu_encoder_phys_cmd_is_sm7150(phys_enc))
+		return;
+
 	dpu_encoder_phys_cmd_enable_te(phys_enc);
 	_dpu_encoder_phys_cmd_connect_te(phys_enc, false);
 }

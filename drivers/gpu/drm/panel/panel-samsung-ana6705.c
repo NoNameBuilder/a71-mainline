@@ -35,6 +35,8 @@ struct ana6705_panel {
 	struct gpio_desc *reset_gpio;
 	struct regulator_bulk_data supplies[2];
 	u16 brightness;
+	u8 elvss_value1;
+	u8 elvss_value2;
 	bool is_ana_uk01;
 };
 
@@ -85,6 +87,29 @@ static int ana6705_panel_on(struct mipi_dsi_device *dsi, bool is_ana_uk01)
 	return dsi_ctx.accum_err;
 }
 
+static void ana6705_read_elvss(struct ana6705_panel *ctx)
+{
+	struct mipi_dsi_device *dsi = ctx->dsi;
+	ssize_t ret;
+	u8 buf[9];
+
+	/*
+	 * Stock reads B7 bytes 8 and 9 (0-based payload offsets 7 and 8)
+	 * through a 9-byte DCS read while level-1 keys are enabled.
+	 */
+	ret = mipi_dsi_dcs_write(dsi, 0xf0, (const u8[]){ 0x5a, 0x5a }, 2);
+	if (ret < 0)
+		return;
+	ret = mipi_dsi_dcs_read(dsi, 0xb7, buf, sizeof(buf));
+	mipi_dsi_dcs_write(dsi, 0xf0, (const u8[]){ 0xa5, 0xa5 }, 2);
+	if (ret < 0) {
+		dev_dbg(&dsi->dev, "B7 OTP read failed: %zd\n", ret);
+		return;
+	}
+	ctx->elvss_value1 = buf[7];
+	ctx->elvss_value2 = buf[8];
+}
+
 static int ana6705_panel_prepare(struct drm_panel *panel)
 {
 	struct ana6705_panel *ctx = to_ana6705_panel(panel);
@@ -104,9 +129,12 @@ static int ana6705_panel_prepare(struct drm_panel *panel)
 		usleep_range(1000, 1100);
 		gpiod_set_value_cansleep(ctx->reset_gpio, 0);
 		regulator_bulk_disable(ARRAY_SIZE(ctx->supplies), ctx->supplies);
+		return ret;
 	}
 
-	return ret;
+	ana6705_read_elvss(ctx);
+
+	return 0;
 }
 
 static int ana6705_panel_unprepare(struct drm_panel *panel)
@@ -287,6 +315,10 @@ static int ana6705_panel_bl_update_status(struct backlight_device *bl)
 	memcpy(b7, ctx->is_ana_uk01 ? ana6705_uk01_b7_gamma :
 				      ana6705_td01_b7_gamma, sizeof(b7));
 	b7[6] = ctx->is_ana_uk01 ? 0x16 : 0x10;
+	b7[8] = ctx->elvss_value1;
+	b7[9] = ctx->elvss_value2;
+	/* Stock defaults panel temperature to 20 degrees C until updated. */
+	b7[46] = 20;
 	p51[1] = (cd >> 8) & 3;
 	p51[2] = cd & 0xff;
 
