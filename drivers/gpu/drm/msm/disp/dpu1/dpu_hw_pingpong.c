@@ -214,16 +214,6 @@ static u32 dpu_hw_pp_get_line_count(struct dpu_hw_pingpong *pp)
 	return line;
 }
 
-/* Clear-only (no drain poll): early stop at crtc_enable must not burn
- * up to 84 ms polling wr_ptr under enc_lock before tearcheck exists. */
-static void dpu_hw_pp_clear_autorefresh(struct dpu_hw_pingpong *pp)
-{
-	if (!dpu_hw_pp_get_autorefresh_config(pp, NULL))
-		return;
-	dpu_hw_pp_connect_external_te(pp, false);
-	dpu_hw_pp_setup_autorefresh_config(pp, 0, false);
-}
-
 static void dpu_hw_pp_disable_autorefresh(struct dpu_hw_pingpong *pp,
 					  uint32_t encoder_id, u16 vdisplay)
 {
@@ -328,14 +318,7 @@ struct dpu_hw_pingpong *dpu_hw_pingpong_init(struct drm_device *dev,
 		c->ops.get_line_count = dpu_hw_pp_get_line_count;
 	}
 
-	/*
-	 * PP autorefresh register exists on >= 5.0 parts too, and
-	 * bootloader firmware may arm it there (splash scanout on
-	 * sm7150). Keep the disarm available regardless of where
-	 * tearcheck lives; it no-ops when the config bit is clear.
-	 */
 	c->ops.disable_autorefresh = dpu_hw_pp_disable_autorefresh;
-	c->ops.clear_autorefresh = dpu_hw_pp_clear_autorefresh;
 
 	if (mdss_rev->core_major_ver < 7) {
 		c->ops.setup_dsc = dpu_hw_pp_setup_dsc;

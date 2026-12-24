@@ -212,8 +212,11 @@ dsi_get_config(struct msm_dsi_host *msm_host)
 	u32 major = 0, minor = 0;
 
 	ahb_clk = msm_clk_get(msm_host->pdev, "iface");
-	if (IS_ERR(ahb_clk))
-		return ERR_CAST(ahb_clk);
+	if (IS_ERR(ahb_clk)) {
+		dev_err_probe(dev, PTR_ERR(ahb_clk), "%s: cannot get interface clock\n",
+			      __func__);
+		goto exit;
+	}
 
 	pm_runtime_get_sync(dev);
 
@@ -237,6 +240,7 @@ disable_clks:
 	clk_disable_unprepare(ahb_clk);
 runtime_put:
 	pm_runtime_put_sync(dev);
+exit:
 	return cfg_hnd;
 }
 
@@ -2076,9 +2080,6 @@ int msm_dsi_host_init(struct msm_dsi *msm_dsi)
 	pm_runtime_enable(&pdev->dev);
 
 	msm_host->cfg_hnd = dsi_get_config(msm_host);
-	if (IS_ERR(msm_host->cfg_hnd))
-		return dev_err_probe(&pdev->dev, PTR_ERR(msm_host->cfg_hnd),
-				     "%s: get config deferred\n", __func__);
 	if (!msm_host->cfg_hnd)
 		return dev_err_probe(&pdev->dev, -EINVAL,
 				     "%s: get config failed\n", __func__);
@@ -2305,13 +2306,6 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 	buf = msm_host->rx_buf;
 	end = 0;
 	while (!end) {
-		int attempt;
-		u32 rdbk_cnt = 0;
-		bool rdbk_checked;
-
-		rdbk_checked = (cfg_hnd->major == MSM_DSI_VER_MAJOR_6G) &&
-			       (cfg_hnd->minor >= MSM_DSI_6G_VER_MINOR_V1_1);
-		for (attempt = 0; attempt < 3; attempt++) {
 		u8 tx[2] = {pkt_size & 0xff, pkt_size >> 8};
 		struct mipi_dsi_msg max_pkt_size_msg = {
 			.channel = msg->channel,
@@ -2325,18 +2319,13 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 
 		ret = dsi_cmds2buf_tx(msm_host, &max_pkt_size_msg);
 		if (ret < 2) {
-			if ((ret == -ETIMEDOUT || ret == -EIO) && attempt < 2) {
-				pr_warn("%s: max pkt size tx transient %d attempt=%d cnt=%u pkt=%d rlen=%d, retry\n",
-					__func__, ret, attempt, rdbk_cnt, pkt_size, rlen);
-				usleep_range(5000, 6000);
-				continue;
-			}
 			pr_err("%s: Set max pkt size failed, %d\n",
 				__func__, ret);
-			return ret < 0 ? ret : -EINVAL;
+			return -EINVAL;
 		}
 
-		if (rdbk_checked) {
+		if ((cfg_hnd->major == MSM_DSI_VER_MAJOR_6G) &&
+		    (cfg_hnd->minor >= MSM_DSI_6G_VER_MINOR_V1_1)) {
 			/* Clear the RDBK_DATA registers */
 			dsi_write(msm_host, REG_DSI_RDBK_DATA_CTRL,
 					DSI_RDBK_DATA_CTRL_CLR);
@@ -2347,12 +2336,6 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 
 		ret = dsi_cmds2buf_tx(msm_host, msg);
 		if (ret < 0) {
-			if ((ret == -ETIMEDOUT || ret == -EIO) && attempt < 2) {
-				pr_warn("%s: read tx transient %d attempt=%d cnt=%u pkt=%d rlen=%d, retry\n",
-					__func__, ret, attempt, rdbk_cnt, pkt_size, rlen);
-				usleep_range(5000, 6000);
-				continue;
-			}
 			pr_err("%s: Read cmd Tx failed, %d\n", __func__, ret);
 			return ret;
 		} else if (ret < msg->tx_len) {
@@ -2360,29 +2343,19 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 			return -ECOMM;
 		}
 
-		if (rdbk_checked) {
-			/* Poll COUNT briefly: CMD_DMA_DONE can fire on TX
-			 * completion while LP response is still in flight. */
+		if ((cfg_hnd->major == MSM_DSI_VER_MAJOR_6G) &&
+		    (cfg_hnd->minor >= MSM_DSI_6G_VER_MINOR_V1_1)) {
+			/* Wait for LP response data to land in RDBK registers. */
 			u32 v = 0;
 
 			read_poll_timeout(dsi_read, v,
 				((v >> 16) & 0xff) != 0, 500, 10000, false,
 				msm_host, REG_DSI_RDBK_DATA_CTRL);
-			rdbk_cnt = (v >> 16) & 0xff;
-		}
-		if (!rdbk_checked || rdbk_cnt)
-			break;
-		if (attempt < 2) {
-			pr_warn("%s: no RDBK data arrived type=0x%x attempt=%d cnt=%u pkt=%d rlen=%d, retry\n",
-				__func__, msg->type, attempt, rdbk_cnt, pkt_size, rlen);
-			usleep_range(5000, 6000);
-		}
-		} /* for attempt */
-
-		if (rdbk_checked && !rdbk_cnt) {
-			pr_err("%s: no response data arrived type=0x%x after 3 attempts cnt=%u pkt=%d rlen=%d\n",
-			       __func__, msg->type, rdbk_cnt, pkt_size, rlen);
-			return -ETIMEDOUT;
+			if (!((v >> 16) & 0xff)) {
+				pr_err("%s: no response data arrived type=0x%x\n",
+				       __func__, msg->type);
+				return -ETIMEDOUT;
+			}
 		}
 
 		/*
@@ -2451,7 +2424,7 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 		ret = dsi_long_read_resp(buf, msg);
 		break;
 	default:
-		pr_warn("%s:Invalid response cmd 0x%02x\n", __func__, (u8)cmd);
+		pr_warn("%s:Invalid response cmd\n", __func__);
 		ret = 0;
 	}
 
@@ -2484,7 +2457,6 @@ void msm_dsi_host_reset_phy(struct mipi_dsi_host *host)
 	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
 
 	DBG("");
-	/* DS phy_sw_reset pulses BIT0 only (all generations); ML regdef names BIT0. */
 	dsi_write(msm_host, REG_DSI_PHY_RESET, DSI_PHY_RESET_RESET);
 	/* Make sure fully reset */
 	wmb();
@@ -2607,7 +2579,7 @@ int msm_dsi_host_power_on(struct mipi_dsi_host *host,
 	if (ret) {
 		pr_err("%s:Failed to enable vregs.ret=%d\n",
 			__func__, ret);
-		goto fail_disable_sfpb;
+		goto unlock_ret;
 	}
 
 	pm_runtime_get_sync(&msm_host->pdev->dev);
@@ -2617,7 +2589,7 @@ int msm_dsi_host_power_on(struct mipi_dsi_host *host,
 	if (ret) {
 		pr_err("%s: failed to enable link clocks. ret=%d\n",
 		       __func__, ret);
-		goto fail_put_pm;
+		goto fail_disable_reg;
 	}
 
 	ret = pinctrl_pm_select_default_state(&msm_host->pdev->dev);
@@ -2638,12 +2610,10 @@ int msm_dsi_host_power_on(struct mipi_dsi_host *host,
 
 fail_disable_clk:
 	cfg_hnd->ops->link_clk_disable(msm_host);
-fail_put_pm:
+fail_disable_reg:
 	pm_runtime_put(&msm_host->pdev->dev);
 	regulator_bulk_disable(msm_host->cfg_hnd->cfg->num_regulators,
 			       msm_host->supplies);
-fail_disable_sfpb:
-	msm_dsi_sfpb_config(msm_host, false);
 unlock_ret:
 	mutex_unlock(&msm_host->dev_mutex);
 	return ret;

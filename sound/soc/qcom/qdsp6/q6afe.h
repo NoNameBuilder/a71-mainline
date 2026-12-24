@@ -272,6 +272,4 @@ int q6afe_vote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
 			     const char *client_name, uint32_t *client_handle);
 int q6afe_unvote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
 			       uint32_t client_handle);
-bool q6afe_is_instance_id_supported(void);
-void q6afe_update_instance_id_support(bool supported);
 #endif /* __Q6AFE_H__ */

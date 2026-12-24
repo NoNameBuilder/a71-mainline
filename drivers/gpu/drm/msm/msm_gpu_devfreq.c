@@ -142,7 +142,6 @@ void msm_devfreq_init(struct msm_gpu *gpu)
 	struct msm_drm_private *priv = gpu->dev->dev_private;
 	int ret;
 
-
 	/* We need target support to do devfreq */
 	if (!gpu->funcs->gpu_busy)
 		return;

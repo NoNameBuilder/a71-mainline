@@ -270,7 +270,7 @@ static int pmic_spmi_probe(struct spmi_device *sdev)
 	if (sdev->usid % ctx->num_usids == 0) {
 		ret = pmic_spmi_load_revid(regmap, &sdev->dev, &ctx->pmic);
 		if (ret < 0)
-			dev_warn(&sdev->dev, "revid read failed (%d), continuing\n", ret);
+			return ret;
 	} else {
 		ret = pmic_spmi_get_base_revid(sdev, ctx);
 		if (ret)

@@ -654,7 +654,6 @@ static struct qcom_pdm_data *qcom_pdm_start(void)
 		goto err_stop;
 	}
 
-
 	return data;
 
 err_stop:

@@ -2628,8 +2628,6 @@ static bool wcd937x_swap_gnd_mic(struct snd_soc_component *component)
 	struct wcd937x_priv *wcd937x;
 
 	wcd937x = snd_soc_component_get_drvdata(component);
-	if (!wcd937x->us_euro_gpio)
-		return false;
 
 	value = gpiod_get_value_cansleep(wcd937x->us_euro_gpio);
 	gpiod_set_value_cansleep(wcd937x->us_euro_gpio, !value);

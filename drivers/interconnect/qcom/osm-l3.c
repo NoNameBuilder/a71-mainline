@@ -129,7 +129,6 @@ static int qcom_osm_l3_set(struct icc_node *src, struct icc_node *dst)
 	}
 
 	writel_relaxed(index, qp->base + qp->reg_perf_state);
-	readl_relaxed(qp->base + REG_ENABLE); /* clk_osm_mb() fence (LOS) */
 
 	return 0;
 }
@@ -155,7 +154,6 @@ static int qcom_osm_l3_probe(struct platform_device *pdev)
 	size_t num_nodes;
 	struct clk *clk;
 	int ret;
-
 
 	clk = clk_get(&pdev->dev, "xo");
 	if (IS_ERR(clk))

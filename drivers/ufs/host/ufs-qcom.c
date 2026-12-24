@@ -722,16 +722,15 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 	return err;
 }
 
-static int ufs_qcom_device_reset_ctrl(struct ufs_hba *hba, bool asserted)
+static void ufs_qcom_device_reset_ctrl(struct ufs_hba *hba, bool asserted)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 
 	/* reset gpio is optional */
 	if (!host->device_reset)
-		return -EOPNOTSUPP;
+		return;
 
 	gpiod_set_value_cansleep(host->device_reset, asserted);
-	return 0;
 }
 
 static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
@@ -1966,7 +1965,6 @@ static void ufs_qcom_dump_dbg_regs(struct ufs_hba *hba)
 static int ufs_qcom_device_reset(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	int err;
 
 	/* reset gpio is optional */
 	if (!host->device_reset)
@@ -1976,15 +1974,13 @@ static int ufs_qcom_device_reset(struct ufs_hba *hba)
 	 * The UFS device shall detect reset pulses of 1us, sleep for 10us to
 	 * be on the safe side.
 	 */
-	err = ufs_qcom_device_reset_ctrl(hba, true);
-	if (err)
-		return err;
+	ufs_qcom_device_reset_ctrl(hba, true);
 	usleep_range(10, 15);
 
-	err = ufs_qcom_device_reset_ctrl(hba, false);
+	ufs_qcom_device_reset_ctrl(hba, false);
 	usleep_range(10, 15);
 
-	return err;
+	return 0;
 }
 
 static void ufs_qcom_config_scaling_param(struct ufs_hba *hba,

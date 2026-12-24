@@ -1105,29 +1105,6 @@ static int msm_routing_probe(struct snd_soc_component *c)
 	return 0;
 }
 
-static int q6routing_instance_id_get(struct snd_kcontrol *kcontrol,
-				     struct snd_ctl_elem_value *ucontrol)
-{
-	ucontrol->value.integer.value[0] = q6afe_is_instance_id_supported();
-	return 0;
-}
-
-static int q6routing_instance_id_put(struct snd_kcontrol *kcontrol,
-				     struct snd_ctl_elem_value *ucontrol)
-{
-	bool supported = !!ucontrol->value.integer.value[0];
-	bool changed = supported != q6afe_is_instance_id_supported();
-
-	q6afe_update_instance_id_support(supported);
-	return changed;
-}
-
-static const struct snd_kcontrol_new q6routing_controls[] = {
-	SOC_SINGLE_BOOL_EXT("Instance ID Support", 0,
-			    q6routing_instance_id_get,
-			    q6routing_instance_id_put),
-};
-
 static unsigned int q6routing_reg_read(struct snd_soc_component *component,
 				       unsigned int reg)
 {
@@ -1145,8 +1122,6 @@ static int q6routing_reg_write(struct snd_soc_component *component,
 static const struct snd_soc_component_driver msm_soc_routing_component = {
 	.probe = msm_routing_probe,
 	.name = DRV_NAME,
-	.controls = q6routing_controls,
-	.num_controls = ARRAY_SIZE(q6routing_controls),
 	.hw_params = routing_hw_params,
 	.dapm_widgets = msm_qdsp6_widgets,
 	.num_dapm_widgets = ARRAY_SIZE(msm_qdsp6_widgets),

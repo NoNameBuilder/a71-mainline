@@ -16,7 +16,6 @@
 #include <linux/pm_opp.h>
 #include <linux/scatterlist.h>
 
-#include <drm/drm_atomic.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_file.h>
 #include <drm/drm_framebuffer.h>
@@ -35,8 +34,6 @@
 #include "dpu_encoder.h"
 #include "dpu_formats.h"
 #include "dpu_hw_vbif.h"
-#include "dpu_hw_pingpong.h"
-#include "dpu_hw_intf.h"
 #include "dpu_kms.h"
 #include "dpu_plane.h"
 #include "dpu_vbif.h"
@@ -1108,30 +1105,9 @@ static void _dpu_kms_splash_unmap(struct dpu_kms *dpu_kms)
 
 	mmu = to_msm_vm(dpu_kms->base.vm)->mmu;
 	mmu->funcs->unmap(mmu, dpu_kms->splash_base, dpu_kms->splash_size);
-	dev_info(dpu_kms->dev->dev,
-		 "dispmap: splash unmapped iova=0x%llx size=0x%zx\n",
-		 (unsigned long long)dpu_kms->splash_base,
-		 dpu_kms->splash_size);
 	dpu_kms->splash_mapped = false;
 }
 
-/*
- * 1:1-map the bootloader splash region into the MDP SMMU domain.
- *
- * Stock (UN1CA sde_kms.c _sde_kms_map_all_splash_regions) maps the
- * ABL framebuffer base->base at MMU init and keeps the bootloader
- * scan valid until first kickoff completes. Mainline has no
- * one_to_one_map in msm_mmu_funcs; the display MMU (MSM_MMU_IOMMU)
- * map op takes an sg_table, so describe the physically contiguous
- * reserved region with one sg entry and let msm_iommu_map() ->
- * iommu_map_sgtable() build the 1:1 mapping. Reserve the iova in
- * the managed VM's drm_mm first so no GEM buffer can collide.
- *
- * Failure is non-fatal (feature absent / unusable): probe
- * continues, matching stock splash-parse failure handling, but
- * logs loudly - without the mapping the ABL autorefresh fetch
- * faults on cb12 throughout panel prepare.
- */
 static int _dpu_kms_splash_map(struct dpu_kms *dpu_kms)
 {
 	struct device_node *parent, *child = NULL;
@@ -1152,17 +1128,12 @@ static int _dpu_kms_splash_map(struct dpu_kms *dpu_kms)
 	mmu = vm->mmu;
 	if (!mmu || !mmu->funcs->map || !mmu->funcs->unmap)
 		return -ENODEV;
-	/* Direct map op bypasses pagetable prealloc; display VM is
-	 * MSM_MMU_IOMMU today, refuse anything else. */
 	if (mmu->type != MSM_MMU_IOMMU)
 		return -ENODEV;
 
 	parent = of_find_node_by_path("/reserved-memory");
-	if (!parent) {
-		dev_info(dpu_kms->dev->dev,
-			 "dispmap: no reserved-memory, no splash map\n");
+	if (!parent)
 		return 0;
-	}
 
 	for_each_child_of_node(parent, child) {
 		if (!of_address_to_resource(child, 0, &res) &&
@@ -1176,12 +1147,8 @@ static int _dpu_kms_splash_map(struct dpu_kms *dpu_kms)
 		of_node_put(child);
 	of_node_put(parent);
 
-	if (!found) {
-		dev_info(dpu_kms->dev->dev,
-			 "dispmap: no splash region at 0x%llx, skipping\n",
-			 (unsigned long long)DPU_SPLASH_PHYS);
+	if (!found)
 		return 0;
-	}
 
 	base = ALIGN_DOWN(res.start, PAGE_SIZE);
 	size = ALIGN(res.end + 1, PAGE_SIZE) - base;
@@ -1189,11 +1156,8 @@ static int _dpu_kms_splash_map(struct dpu_kms *dpu_kms)
 	dpu_kms->splash_node.start = base;
 	dpu_kms->splash_node.size = size;
 	ret = drm_mm_reserve_node(&vm->mm, &dpu_kms->splash_node);
-	if (ret) {
-		dev_err(dpu_kms->dev->dev,
-			"dispmap: splash iova reserve failed ret=%d\n", ret);
+	if (ret)
 		return ret;
-	}
 	dpu_kms->splash_node_reserved = true;
 
 	sg_init_table(&sg, 1);
@@ -1206,8 +1170,6 @@ static int _dpu_kms_splash_map(struct dpu_kms *dpu_kms)
 	ret = mmu->funcs->map(mmu, base, &sgt, 0, size,
 			      IOMMU_READ | IOMMU_NOEXEC);
 	if (ret) {
-		dev_err(dpu_kms->dev->dev,
-			"dispmap: splash map failed ret=%d\n", ret);
 		drm_mm_remove_node(&dpu_kms->splash_node);
 		dpu_kms->splash_node_reserved = false;
 		return ret;
@@ -1216,9 +1178,6 @@ static int _dpu_kms_splash_map(struct dpu_kms *dpu_kms)
 	dpu_kms->splash_base = base;
 	dpu_kms->splash_size = size;
 	dpu_kms->splash_mapped = true;
-	dev_info(dpu_kms->dev->dev,
-		 "dispmap: splash mapped iova=0x%llx phys=0x%llx size=0x%zx prot=READ|NOEXEC\n",
-		 (unsigned long long)base, (unsigned long long)base, size);
 
 	return 0;
 }
@@ -1255,12 +1214,9 @@ static int _dpu_kms_mmu_init(struct dpu_kms *dpu_kms)
 
 	dpu_kms->base.vm = vm;
 
-	/* Map splash before any panel/encoder activity (see helper). */
 	ret = _dpu_kms_splash_map(dpu_kms);
 	if (ret)
-		dev_err(dpu_kms->dev->dev,
-			"dispmap: splash map unavailable ret=%d, continuing\n",
-			ret);
+		dev_err(dpu_kms->dev->dev, "splash map failed: %d\n", ret);
 
 	return 0;
 }
@@ -1353,17 +1309,6 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
 		DPU_ERROR("rm init failed: %d\n", rc);
 		goto err_pm_put;
 	}
-
-	/*
-	 * Splash scanout is kept valid by the 1:1 SMMU mapping installed
-	 * in _dpu_kms_mmu_init() and kept mapped until MMU destroy
-	 * (_dpu_kms_mmu_destroy is the sole unmap path); autorefresh
-	 * is stopped at encoder enable / prepare_for_kickoff with a
-	 * valid vdisplay poll. (The early stop that used to live here
-	 * was unreachable at 17bc938ac - inside if (rc) after goto -
-	 * and even brace-fixed in e9d466844 it polls with vdisplay=0
-	 * and reconnects external TE.)
-	 */
 
 	dpu_kms->hw_mdp = dpu_hw_mdptop_init(dev,
 					     dpu_kms->catalog->mdp,
@@ -1704,7 +1649,6 @@ static struct platform_driver dpu_driver = {
 		.pm = &dpu_pm_ops,
 	},
 };
-
 
 void __init msm_dpu_register(void)
 {

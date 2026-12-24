@@ -247,20 +247,17 @@ struct adreno_platform_config {
 
 #define ADRENO_IDLE_TIMEOUT msecs_to_jiffies(1000)
 
-#define spin_until_ms(X, ms) ({                            \
+#define spin_until(X) ({                                   \
 	int __ret = -ETIMEDOUT;                            \
-	unsigned long __t = jiffies + msecs_to_jiffies(ms); \
+	unsigned long __t = jiffies + ADRENO_IDLE_TIMEOUT; \
 	do {                                               \
 		if (X) {                                   \
 			__ret = 0;                         \
 			break;                             \
 		}                                          \
-		cpu_relax();                               \
 	} while (time_before(jiffies, __t));               \
 	__ret;                                             \
 })
-
-#define spin_until(X) spin_until_ms(X, 1000)
 
 static inline uint8_t adreno_patchid(const struct adreno_gpu *gpu)
 {

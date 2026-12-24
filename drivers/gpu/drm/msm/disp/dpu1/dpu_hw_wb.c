@@ -43,6 +43,8 @@
 #define WB_CREQ_LUT_1                         0x09C
 #define WB_UBWC_STATIC_CTRL                   0x144
 #define WB_MUX                                0x150
+#define WB_CROP_CTRL                          0x154
+#define WB_CROP_OFFSET                        0x158
 #define WB_CLK_CTRL                           0x178
 #define WB_CSC_BASE                           0x260
 #define WB_DST_ADDR_SW_STATUS                 0x2B0

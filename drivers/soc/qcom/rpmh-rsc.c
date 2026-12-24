@@ -268,10 +268,8 @@ static void tcs_invalidate(struct rsc_drv *drv, int type)
 	if (bitmap_empty(tcs->slots, MAX_TCS_SLOTS))
 		return;
 
-	for (m = tcs->offset; m < tcs->offset + tcs->num_tcs; m++) {
+	for (m = tcs->offset; m < tcs->offset + tcs->num_tcs; m++)
 		write_tcs_reg_sync(drv, drv->regs[RSC_DRV_CMD_ENABLE], m, 0);
-		write_tcs_reg_sync(drv, drv->regs[RSC_DRV_CMD_WAIT_FOR_CMPL], m, 0);
-	}
 
 	bitmap_zero(tcs->slots, MAX_TCS_SLOTS);
 }
@@ -462,7 +460,6 @@ static irqreturn_t tcs_tx_done(int irq, void *p)
 skip:
 		/* Reclaim the TCS */
 		write_tcs_reg(drv, drv->regs[RSC_DRV_CMD_ENABLE], i, 0);
-		write_tcs_reg(drv, drv->regs[RSC_DRV_CMD_WAIT_FOR_CMPL], i, 0);
 		writel_relaxed(BIT(i), drv->tcs_base + drv->regs[RSC_DRV_IRQ_CLEAR]);
 		spin_lock(&drv->lock);
 		clear_bit(i, drv->tcs_in_use);
@@ -498,21 +495,15 @@ static void __tcs_buffer_write(struct rsc_drv *drv, int tcs_id, int cmd_id,
 	u32 msgid;
 	u32 cmd_msgid = CMD_MSGID_LEN | CMD_MSGID_WRITE;
 	u32 cmd_enable = 0;
-	u32 wait_for_cmpl = 0;
 	struct tcs_cmd *cmd;
 	int i, j;
 
 	/* Convert all commands to RR when the request has wait_for_compl set */
 	cmd_msgid |= msg->wait_for_compl ? CMD_MSGID_RESP_REQ : 0;
 
-	/* Read the wait-for-completion flag for those already in TCS */
-	wait_for_cmpl = read_tcs_reg(drv, drv->regs[RSC_DRV_CMD_WAIT_FOR_CMPL],
-				     tcs_id);
-
 	for (i = 0, j = cmd_id; i < msg->num_cmds; i++, j++) {
 		cmd = &msg->cmds[i];
 		cmd_enable |= BIT(j);
-		wait_for_cmpl |= cmd->wait ? BIT(j) : 0;
 		msgid = cmd_msgid;
 		/*
 		 * Additionally, if the cmd->wait is set, make the command
@@ -525,10 +516,6 @@ static void __tcs_buffer_write(struct rsc_drv *drv, int tcs_id, int cmd_id,
 		write_tcs_cmd(drv, drv->regs[RSC_DRV_CMD_DATA], tcs_id, j, cmd->data);
 		trace_rpmh_send_msg(drv, tcs_id, msg->state, j, msgid, cmd);
 	}
-
-	/* Write the wait-for-completion bits for the batch */
-	write_tcs_reg(drv, drv->regs[RSC_DRV_CMD_WAIT_FOR_CMPL], tcs_id,
-		      wait_for_cmpl);
 
 	cmd_enable |= read_tcs_reg(drv, drv->regs[RSC_DRV_CMD_ENABLE], tcs_id);
 	write_tcs_reg(drv, drv->regs[RSC_DRV_CMD_ENABLE], tcs_id, cmd_enable);
@@ -593,14 +580,10 @@ static int find_free_tcs(struct tcs_group *tcs)
 	unsigned long max = tcs->offset + tcs->num_tcs;
 
 	i = find_next_zero_bit(drv->tcs_in_use, max, tcs->offset);
-	while (i < max) {
-		u32 sts = read_tcs_reg(drv, drv->regs[RSC_DRV_STATUS], i);
+	if (i >= max)
+		return -EBUSY;
 
-		if (sts)
-			return i;
-		i = find_next_zero_bit(drv->tcs_in_use, max, i + 1);
-	}
-	return -EBUSY;
+	return i;
 }
 
 /**
@@ -669,16 +652,10 @@ int rpmh_rsc_send_data(struct rsc_drv *drv, const struct tcs_request *msg)
 
 	spin_lock_irq(&drv->lock);
 
-	if (!wait_event_lock_irq_timeout(drv->tcs_wait,
+	/* Wait forever for a free tcs. It better be there eventually! */
+	wait_event_lock_irq(drv->tcs_wait,
 			    (tcs_id = claim_tcs_for_req(drv, tcs, msg)) >= 0,
-			    drv->lock,
-			    msg->batch ?
-			    msecs_to_jiffies(100) : msecs_to_jiffies(10000))) {
-		spin_unlock_irq(&drv->lock);
-		pr_err("rpmh: TCS claim timeout state=%d addr=%#x\n",
-		       msg->state, msg->num_cmds ? msg->cmds[0].addr : 0);
-		return -ETIMEDOUT;
-	}
+			    drv->lock);
 
 	tcs->req[tcs_id - tcs->offset] = msg;
 	set_bit(tcs_id, drv->tcs_in_use);
@@ -689,15 +666,19 @@ int rpmh_rsc_send_data(struct rsc_drv *drv, const struct tcs_request *msg)
 		 * cleaned from rpmh_flush() by invoking rpmh_rsc_invalidate()
 		 */
 		write_tcs_reg_sync(drv, drv->regs[RSC_DRV_CMD_ENABLE], tcs_id, 0);
-		write_tcs_reg_sync(drv, drv->regs[RSC_DRV_CMD_WAIT_FOR_CMPL], tcs_id, 0);
 		enable_tcs_irq(drv, tcs_id, true);
 	}
-	/* Buffer write inside the lock: a second claimant's inflight
-	 * check reads CMD_ENABLE/ADDR, so programming must be atomic
-	 * with the claim (perf P1-5). Trigger stays outside (sync poll). */
-	__tcs_buffer_write(drv, tcs_id, 0, msg);
 	spin_unlock_irq(&drv->lock);
 
+	/*
+	 * These two can be done after the lock is released because:
+	 * - We marked "tcs_in_use" under lock.
+	 * - Once "tcs_in_use" has been marked nobody else could be writing
+	 *   to these registers until the interrupt goes off.
+	 * - The interrupt can't go off until we trigger w/ the last line
+	 *   of __tcs_set_trigger() below.
+	 */
+	__tcs_buffer_write(drv, tcs_id, 0, msg);
 	__tcs_set_trigger(drv, tcs_id, true);
 
 	return 0;

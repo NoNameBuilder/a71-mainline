@@ -23,7 +23,6 @@
 #include "rpmh-internal.h"
 
 #define RPMH_TIMEOUT_MS			msecs_to_jiffies(10000)
-#define RPMH_MAX_RETRIES		4
 
 #define DEFINE_RPMH_MSG_ONSTACK(device, s, q, name)	\
 	struct rpmh_request name = {			\
@@ -115,6 +114,7 @@ static struct cache_req *cache_rpm_request(struct rpmh_ctrlr *ctrlr,
 {
 	struct cache_req *req;
 	unsigned long flags;
+	u32 old_sleep_val, old_wake_val;
 
 	spin_lock_irqsave(&ctrlr->cache_lock, flags);
 	req = __find_req(ctrlr, cmd->addr);
@@ -132,29 +132,23 @@ static struct cache_req *cache_rpm_request(struct rpmh_ctrlr *ctrlr,
 	list_add_tail(&req->list, &ctrlr->cache);
 
 existing:
+	old_sleep_val = req->sleep_val;
+	old_wake_val = req->wake_val;
+
 	switch (state) {
 	case RPMH_ACTIVE_ONLY_STATE:
-		/* ACTIVE only updates wake cache once a SLEEP vote exists
-		 * (LOS parity; avoids clobbering/seeding wake from every
-		 * regulator ACTIVE vote). */
-		if (req->sleep_val != UINT_MAX && req->wake_val != cmd->data) {
-			req->wake_val = cmd->data;
-			ctrlr->dirty = true;
-		}
-		break;
 	case RPMH_WAKE_ONLY_STATE:
-		if (req->wake_val != cmd->data) {
-			req->wake_val = cmd->data;
-			ctrlr->dirty = true;
-		}
+		req->wake_val = cmd->data;
 		break;
 	case RPMH_SLEEP_STATE:
-		if (req->sleep_val != cmd->data) {
-			req->sleep_val = cmd->data;
-			ctrlr->dirty = true;
-		}
+		req->sleep_val = cmd->data;
 		break;
 	}
+
+	ctrlr->dirty |= (req->sleep_val != old_sleep_val ||
+			 req->wake_val != old_wake_val) &&
+			 req->sleep_val != UINT_MAX &&
+			 req->wake_val != UINT_MAX;
 
 unlock:
 	spin_unlock_irqrestore(&ctrlr->cache_lock, flags);
@@ -184,29 +178,18 @@ static int __rpmh_write(const struct device *dev, enum rpmh_state state,
 	/* Cache the request in our store and link the payload */
 	for (i = 0; i < rpm_msg->msg.num_cmds; i++) {
 		req = cache_rpm_request(ctrlr, state, &rpm_msg->msg.cmds[i]);
-		if (IS_ERR(req)) {
-			ret = PTR_ERR(req);
-			goto err;
-		}
+		if (IS_ERR(req))
+			return PTR_ERR(req);
 	}
 
 	if (state == RPMH_ACTIVE_ONLY_STATE) {
 		ret = rpmh_rsc_send_data(ctrlr_to_drv(ctrlr), &rpm_msg->msg);
-		if (ret)
-			goto err;
 	} else {
 		/* Clean up our call by spoofing tx_done */
 		ret = 0;
 		rpmh_tx_done(&rpm_msg->msg);
 	}
 
-	return ret;
-
-err:
-	/* Not queued anywhere yet: freeing via tx_done is safe (async
-	 * completion==NULL just frees when needs_free). */
-	if (state == RPMH_ACTIVE_ONLY_STATE)
-		rpmh_tx_done(&rpm_msg->msg);
 	return ret;
 }
 
@@ -282,29 +265,9 @@ int rpmh_write(const struct device *dev, enum rpmh_state state,
 	if (ret)
 		return ret;
 
-	/* Never return while the TCS still points at our stack slot:
-	 * retry (LOS wait_for_tx_done shape) instead of freeing on
-	 * timeout. Claim timeouts happen pre-queue in rsc. Cap at
-	 * RPMH_MAX_RETRIES then BUG like LOS: a silent infinite wait
-	 * here wedges boot with no evidence (watchdog reset only). */
-	{
-		int retries = 0;
-
-		do {
-			ret = wait_for_completion_timeout(&compl, RPMH_TIMEOUT_MS);
-			if (!ret) {
-				pr_err("RPMH response timeout addr=%#x data=%#x, retrying\n",
-				       cmd[0].addr, cmd[0].data);
-				if (++retries >= RPMH_MAX_RETRIES) {
-					pr_err("RPMH: giving up after %d retries addr=%#x data=%#x (TCS may still point at stack msg)\n",
-					       retries, cmd[0].addr, cmd[0].data);
-					BUG();
-				}
-			}
-		} while (!ret);
-	}
-
-	return 0;
+	ret = wait_for_completion_timeout(&compl, RPMH_TIMEOUT_MS);
+	WARN_ON(!ret);
+	return (ret > 0) ? 0 : -ETIMEDOUT;
 }
 EXPORT_SYMBOL_GPL(rpmh_write);
 
@@ -365,7 +328,7 @@ int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 	struct rpmh_ctrlr *ctrlr = get_rpmh_ctrlr(dev);
 	unsigned long time_left;
 	int count = 0;
-	int ret = 0, i;
+	int ret, i;
 	void *ptr;
 
 	if (!cmd || !n)
@@ -373,7 +336,7 @@ int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 
 	while (n[count] > 0)
 		count++;
-	if (!count || count > 10)
+	if (!count)
 		return -EINVAL;
 
 	ptr = kzalloc(sizeof(*req) +
@@ -389,10 +352,7 @@ int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 	rpm_msgs = req->rpm_msgs;
 
 	for (i = 0; i < count; i++) {
-		ret = __fill_rpmh_msg(rpm_msgs + i, state, cmd, n[i]);
-		if (ret)
-			goto exit;
-		rpm_msgs[i].msg.batch = true;
+		__fill_rpmh_msg(rpm_msgs + i, state, cmd, n[i]);
 		cmd += n[i];
 	}
 
@@ -414,24 +374,19 @@ int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 		}
 	}
 
+	time_left = RPMH_TIMEOUT_MS;
 	while (i--) {
-		int retries = 0;
-
-		/* Retry-until-done: freeing while TCS points at compls[]
-		 * would UAF (see rpmh_write). Cap then BUG (LOS parity). */
-		do {
-			time_left = wait_for_completion_timeout(&compls[i],
-								RPMH_TIMEOUT_MS);
-			if (!time_left) {
-				pr_err("RPMH batch response timeout idx=%d addr=%#x, retrying\n",
-				       i, rpm_msgs[i].msg.cmds[0].addr);
-				if (++retries >= RPMH_MAX_RETRIES) {
-					pr_err("RPMH batch: giving up after %d retries idx=%d addr=%#x\n",
-					       retries, i, rpm_msgs[i].msg.cmds[0].addr);
-					BUG();
-				}
-			}
-		} while (!time_left);
+		time_left = wait_for_completion_timeout(&compls[i], time_left);
+		if (!time_left) {
+			/*
+			 * Better hope they never finish because they'll signal
+			 * the completion that we're going to free once
+			 * we've returned from this function.
+			 */
+			WARN_ON(1);
+			ret = -ETIMEDOUT;
+			goto exit;
+		}
 	}
 
 exit:

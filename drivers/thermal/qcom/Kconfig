@@ -3,7 +3,6 @@ config QCOM_TSENS
 	tristate "Qualcomm TSENS Temperature Alarm"
 	depends on NVMEM_QCOM_QFPROM
 	depends on ARCH_QCOM || COMPILE_TEST
-	select QCOM_SCM
 	help
 	  This enables the thermal sysfs driver for the TSENS device. It shows
 	  up in Sysfs as a thermal zone with multiple trip points. Disabling the
@@ -45,21 +44,6 @@ config QCOM_LMH
 	  However, on certain SoCs like sdm845 LMh has to be configured from kernel.
 
 config QTI_BCL_PMIC5
-	tristate "Qualcomm PMIC5 Battery Current Limit driver"
-	depends on OF && SPMI
-	help
-	  This enables the Battery Current Limit (BCL) driver for Qualcomm
-	  PMIC5 PMICs. It exposes IBAT, VBAT and per-level current limit
-	  sensors as thermal zones.
-
-config QTI_BCL_SOC_DRIVER
-	tristate "Qualcomm BCL State of Charge driver"
-	depends on OF && POWER_SUPPLY
-	help
-	  This enables the BCL State of Charge (SOC) sensor driver. It
-	  exposes the battery capacity as a thermal sensor.
-
-config QTI_BCL_PMIC5
 	tristate "Qualcomm BCL PMIC5 driver"
 	depends on OF && SPMI
 	select REGMAP_SPMI
@@ -70,7 +54,7 @@ config QTI_BCL_PMIC5
 
 config QTI_BCL_SOC_DRIVER
 	tristate "Qualcomm BCL SOC peripheral driver"
-	depends on OF
+	depends on OF && POWER_SUPPLY
 	help
 	  This enables the battery state-of-charge (SOC) based thermal
 	  sensor used by the Qualcomm BCL cooling maps.

@@ -704,7 +704,7 @@ static const struct memdev {
 	[11] = { "kmsg", &kmsg_fops, 0, 0644 },
 #endif
 #ifdef CONFIG_MST_LDO
-	[12] = { "mst_ctrl", 0666, &mst_ctrl_fops, 0 },
+	[12] = { "mst_ctrl", &mst_ctrl_fops, 0, 0666 },
 #endif
 };
 

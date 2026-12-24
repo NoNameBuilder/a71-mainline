@@ -197,23 +197,17 @@ err_put_dev:
  * DRM operations:
  */
 
-static int load_gpu(struct drm_device *dev)
+static void load_gpu(struct drm_device *dev)
 {
 	static DEFINE_MUTEX(init_lock);
 	struct msm_drm_private *priv = dev->dev_private;
-	int ret = 0;
 
 	mutex_lock(&init_lock);
 
-	if (!priv->gpu) {
+	if (!priv->gpu)
 		priv->gpu = adreno_load_gpu(dev);
-		if (!priv->gpu)
-			ret = -ENODEV;
-	}
 
 	mutex_unlock(&init_lock);
-
-	return ret;
 }
 
 /**
@@ -252,9 +246,7 @@ struct drm_gpuvm *msm_context_vm(struct drm_device *dev, struct msm_context *ctx
 static int context_init(struct drm_device *dev, struct drm_file *file)
 {
 	static atomic_t ident = ATOMIC_INIT(0);
-	struct msm_drm_private *priv = dev->dev_private;
 	struct msm_context *ctx;
-	int ret;
 
 	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
 	if (!ctx)
@@ -264,15 +256,7 @@ static int context_init(struct drm_device *dev, struct drm_file *file)
 	rwlock_init(&ctx->queuelock);
 
 	kref_init(&ctx->ref);
-	/* No GPU loaded (firmware absent): display-only contexts must
-	 * still open. GPU ioctls fail -ENXIO while priv->gpu is NULL. */
-	if (priv->gpu) {
-		ret = msm_submitqueue_init(dev, ctx);
-		if (ret) {
-			kfree(ctx);
-			return ret;
-		}
-	}
+	msm_submitqueue_init(dev, ctx);
 
 	file->driver_priv = ctx;
 
@@ -284,9 +268,7 @@ static int context_init(struct drm_device *dev, struct drm_file *file)
 static int msm_open(struct drm_device *dev, struct drm_file *file)
 {
 	/* For now, load gpu on open.. to avoid the requirement of having
-	 * firmware in the initrd. Failure must not fail the open:
-	 * display-only clients (fbdev) open before any GPU firmware
-	 * exists, and GPU ioctls fail cleanly without a GPU.
+	 * firmware in the initrd.
 	 */
 	load_gpu(dev);
 
@@ -735,7 +717,7 @@ static int msm_ioctl_wait_fence(struct drm_device *dev, void *data,
 	}
 
 	if (!priv->gpu)
-		return -ENXIO;
+		return 0;
 
 	queue = msm_submitqueue_get(file->driver_priv, args->queueid);
 	if (!queue)

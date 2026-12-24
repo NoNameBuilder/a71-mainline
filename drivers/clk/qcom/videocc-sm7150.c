@@ -21,7 +21,7 @@
 #include "clk-pll.h"
 #include "gdsc.h"
 
-/* LOS: efuse bit disabling iris multipipe (LOS name: IRIS_DISBALE_MULTIPIPE, sic) */
+/* Efuse bit disabling iris multipipe. */
 #define IRIS_DISABLE_MULTIPIPE	10
 
 enum {
@@ -99,7 +99,7 @@ static const struct freq_tbl ftbl_videocc_iris_clk_src[] = {
 	{ }
 };
 
-/* LOS ftbl_video_cc_iris_multipipe_clk_src (efuse fixup only) */
+/* Single-rate iris table when multipipe is fused off. */
 static const struct freq_tbl ftbl_videocc_iris_multipipe_clk_src[] = {
 	F(200000000, P_VIDEOCC_PLL0_OUT_MAIN, 2, 0, 0),
 	{ }
@@ -339,13 +339,9 @@ static const struct of_device_id videocc_sm7150_match_table[] = {
 MODULE_DEVICE_TABLE(of, videocc_sm7150_match_table);
 
 /*
- * LOS video_multipipe_fixup(): if efuse bit10 (IRIS_DISABLE_MULTIPIPE)
- * is set, PLL0 must be programmed with l=0x14 (not 0x19) and iris is
- * single-rate 200 MHz. LOS also rewrites rate_max[VDD_*]; mainline
- * clk_rcg2 has no vdd_class/rate_max, so those writes are dropped.
- * Must run before clk_fabia_pll_configure(). Runtime-guarded: no
- * "efuse" resource, a short resource, or a failed mapping is a
- * no-op (assume multipipe capable, stock rates).
+ * If efuse bit 10 disables iris multipipe, program PLL0 with l=0x14
+ * instead of 0x19 and use the single-rate 200 MHz table. Run before
+ * clk_fabia_pll_configure().
  */
 static void videocc_multipipe_fixup(struct platform_device *pdev)
 {
@@ -370,7 +366,6 @@ static void videocc_multipipe_fixup(struct platform_device *pdev)
 		videocc_pll0_config.l = 0x14;
 		videocc_iris_clk_src.freq_tbl =
 			ftbl_videocc_iris_multipipe_clk_src;
-		dev_info(&pdev->dev, "iris multipipe disabled by efuse\n");
 	}
 }
 

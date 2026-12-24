@@ -18,13 +18,11 @@
 #include <linux/i2c.h>
 #include <linux/input.h>
 #include <linux/interrupt.h>
-#include <linux/jiffies.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/pm.h>
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
-#include <linux/workqueue.h>
 
 /* Registers (downstream a96t3x6.h, values unchanged). */
 #define A96_REG_FW_VER		0x01
@@ -52,7 +50,6 @@ struct a96_data {
 	struct input_dev *input;
 	struct regulator *regulator;	/* optional dvdd rail */
 	struct mutex lock;
-	struct delayed_work enable_work;
 
 	u16 diff;
 	u16 diff_d;
@@ -281,38 +278,6 @@ static int a96_read_versions(struct a96_data *data, u8 *fw_ver, u8 *md_ver)
 	return ret;
 }
 
-/*
- * Deferred enable phase (LOS FW_VENDOR firmware_work parity: LOS
- * a96t3x6.c :520 firmware_work_func, :607 set_firmware_work, :2441
- * scheduled 1 ms after device_init_wakeup). Downstream probe powers
- * the chip, then waits RESET_DELAY before the version read; here that
- * sleep + version read + set_enable(true) run off the probe path, so
- * a frozen tick stalls this work instead of wedging boot in probe.
- * Version-read failure leaves the IRQ disabled and the device
- * registered (no probe fail); grip_sar_enable sysfs can re-try.
- */
-static void a96_enable_work(struct work_struct *work)
-{
-	struct a96_data *data = container_of(work, struct a96_data,
-					     enable_work.work);
-	struct i2c_client *client = data->client;
-	u8 fw_ver = 0, md_ver = 0;
-	int ret;
-
-	usleep_range(A96_RESET_DELAY_MS * 1000, A96_RESET_DELAY_MS * 1000);
-
-	ret = a96_read_versions(data, &fw_ver, &md_ver);
-	if (ret) {
-		dev_err(&client->dev, "i2c read of model_no failed (%d)\n",
-			ret);
-		return;
-	}
-	dev_info(&client->dev, "model_no=0x%02x fw_ver=0x%02x addr=0x%02x\n",
-		 md_ver, fw_ver, client->addr);
-
-	a96_set_enable(data, true, false);
-}
-
 static irqreturn_t a96_interrupt(int irq, void *dev_id)
 {
 	struct a96_data *data = dev_id;
@@ -477,6 +442,7 @@ static int a96_probe(struct i2c_client *client)
 	struct a96_data *data;
 	struct input_dev *input;
 	const char *input_name;
+	u8 fw_ver = 0, md_ver = 0;
 	int ret;
 
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
@@ -489,7 +455,6 @@ static int a96_probe(struct i2c_client *client)
 		return -ENOMEM;
 	data->client = client;
 	mutex_init(&data->lock);
-	INIT_DELAYED_WORK(&data->enable_work, a96_enable_work);
 	i2c_set_clientdata(client, data);
 
 	data->regulator = devm_regulator_get_optional(dev, "dvdd");
@@ -504,9 +469,16 @@ static int a96_probe(struct i2c_client *client)
 		if (ret)
 			return ret;
 	}
-	/* RESET_DELAY sleep, version read and enable are deferred to
-	 * enable_work, scheduled below after bus registration.
-	 */
+	/* Downstream probe powers the chip, then waits RESET_DELAY. */
+	usleep_range(A96_RESET_DELAY_MS * 1000, A96_RESET_DELAY_MS * 1000);
+
+	ret = a96_read_versions(data, &fw_ver, &md_ver);
+	if (ret) {
+		dev_err(dev, "i2c read of model_no failed (%d)\n", ret);
+		goto err_regulator;
+	}
+	dev_info(dev, "model_no=0x%02x fw_ver=0x%02x addr=0x%02x\n",
+		 md_ver, fw_ver, client->addr);
 
 	input_name = (uintptr_t)i2c_get_match_data(client) ?
 			"grip_sensor_sub" : "grip_sensor";
@@ -540,11 +512,8 @@ static int a96_probe(struct i2c_client *client)
 
 	device_init_wakeup(dev, true);
 
-	/* Start sensing from delayed work (LOS set_firmware_work parity,
-	 * 1 ms): probe returns with the IRQ still disabled; enable_work
-	 * runs RESET_DELAY + version read + a96_set_enable(true).
-	 */
-	schedule_delayed_work(&data->enable_work, msecs_to_jiffies(1));
+	/* Start sensing (downstream leaves this to the HAL via sysfs). */
+	a96_set_enable(data, true, false);
 	return 0;
 
 err_regulator:
@@ -557,7 +526,6 @@ static void a96_remove(struct i2c_client *client)
 {
 	struct a96_data *data = i2c_get_clientdata(client);
 
-	cancel_delayed_work_sync(&data->enable_work);
 	if (data->enabled)
 		a96_set_enable(data, false, false);
 	device_init_wakeup(&client->dev, false);

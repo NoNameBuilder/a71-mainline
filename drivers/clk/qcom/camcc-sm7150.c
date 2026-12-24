@@ -933,24 +933,6 @@ static struct clk_rcg2 camcc_xo_clk_src = {
 	},
 };
 
-static struct clk_branch camcc_gdsc_clk = {
-	.halt_reg = 0xc1a0,
-	.halt_check = BRANCH_HALT,
-	.clkr = {
-		.enable_reg = 0xc1a0,
-		.enable_mask = BIT(0),
-		.hw.init = &(const struct clk_init_data) {
-			.name = "camcc_gdsc_clk",
-			.parent_hws = (const struct clk_hw*[]) {
-				&camcc_xo_clk_src.clkr.hw,
-			},
-			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT | CLK_IS_CRITICAL,
-			.ops = &clk_branch2_ops,
-		},
-	},
-};
-
 static struct clk_branch camcc_bps_ahb_clk = {
 	.halt_reg = 0x7070,
 	.halt_check = BRANCH_HALT,
@@ -2004,7 +1986,6 @@ static struct clk_regmap *camcc_sm7150_clocks[] = {
 	[CAMCC_SLEEP_CLK_SRC] = &camcc_sleep_clk_src.clkr,
 	[CAMCC_SLOW_AHB_CLK_SRC] = &camcc_slow_ahb_clk_src.clkr,
 	[CAMCC_XO_CLK_SRC] = &camcc_xo_clk_src.clkr,
-	[CAMCC_GDSC_CLK] = &camcc_gdsc_clk.clkr,
 };
 
 static struct gdsc *camcc_sm7150_gdscs[] = {
@@ -2054,6 +2035,8 @@ static int camcc_sm7150_probe(struct platform_device *pdev)
 	clk_fabia_pll_configure(&camcc_pll3, regmap, &camcc_pll3_config);
 	clk_fabia_pll_configure(&camcc_pll4, regmap, &camcc_pll3_config);
 
+	/* Keep some clocks always-on */
+	qcom_branch_set_clk_en(regmap, 0xc1a0); /* CAMCC_GDSC_CLK */
 
 	return qcom_cc_really_probe(&pdev->dev, &camcc_sm7150_desc, regmap);
 }

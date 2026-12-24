@@ -62,6 +62,10 @@ static u32 dpu_hw_util_log_mask = DPU_DBG_MASK_NONE;
 	(QSEED3_LUT_SIZE * QSEED3_SEPARABLE_LUTS * sizeof(u32))
 
 /* DPU_SCALER_QSEED3LITE */
+#define QSEED3LITE_COEF_LUT_Y_SEP_BIT         4
+#define QSEED3LITE_COEF_LUT_UV_SEP_BIT        5
+#define QSEED3LITE_COEF_LUT_CTRL              0x4C
+#define QSEED3LITE_COEF_LUT_SWAP_BIT          0
 #define QSEED3LITE_DIR_FILTER_WEIGHT          0x60
 #define QSEED3LITE_FILTERS                 2
 #define QSEED3LITE_SEPARABLE_LUTS             10
@@ -79,6 +83,9 @@ static u32 dpu_hw_util_log_mask = DPU_DBG_MASK_NONE;
 
 /* QOS_QOS_CTRL */
 #define QOS_QOS_CTRL_DANGER_SAFE_EN       BIT(0)
+#define QOS_QOS_CTRL_DANGER_VBLANK_MASK   GENMASK(5, 4)
+#define QOS_QOS_CTRL_VBLANK_EN            BIT(16)
+#define QOS_QOS_CTRL_CREQ_VBLANK_MASK     GENMASK(21, 20)
 
 void dpu_reg_write(struct dpu_hw_blk_reg_map *c,
 		u32 reg_off,

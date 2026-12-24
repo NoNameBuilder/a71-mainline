@@ -552,11 +552,10 @@ static int venus_probe(struct platform_device *pdev)
 		goto err_of_depopulate;
 
 	ret = pm_runtime_put_sync(dev);
-	if (ret && ret != -EAGAIN) {
+	if (ret) {
 		pm_runtime_get_noresume(dev);
 		goto err_of_depopulate;
 	}
-	/* -EAGAIN: FW busy at probe; device stays ACTIVE, later put retries. */
 
 	venus_dbgfs_init(core);
 
@@ -642,8 +641,6 @@ static __maybe_unused int venus_runtime_suspend(struct device *dev)
 	int ret;
 
 	ret = hfi_core_suspend(core);
-	if (ret == -EAGAIN)
-		pm_runtime_mark_last_busy(dev);
 	if (ret)
 		return ret;
 
@@ -715,23 +712,8 @@ static __maybe_unused int venus_runtime_resume(struct device *dev)
 	return hfi_core_resume(core, false);
 }
 
-static int venus_system_suspend(struct device *dev)
-{
-	struct venus_core *core = dev_get_drvdata(dev);
-	int ret;
-
-	/* LOS system suspend falls through to power_off after PC polls
-	 * expire instead of aborting suspend on -EAGAIN (see
-	 * venus_suspend_3xx). Flag selects that path; runtime suspend
-	 * keeps -EAGAIN skip semantics. */
-	core->in_system_suspend = true;
-	ret = pm_runtime_force_suspend(dev);
-	core->in_system_suspend = false;
-	return ret;
-}
-
 static const struct dev_pm_ops venus_pm_ops = {
-	SET_SYSTEM_SLEEP_PM_OPS(venus_system_suspend,
+	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
 				pm_runtime_force_resume)
 	SET_RUNTIME_PM_OPS(venus_runtime_suspend, venus_runtime_resume, NULL)
 };
@@ -1259,7 +1241,6 @@ static struct platform_driver qcom_venus_driver = {
 	.driver = {
 		.name = "qcom-venus",
 		.of_match_table = venus_dt_match,
-		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.pm = &venus_pm_ops,
 	},
 	.shutdown = venus_core_shutdown,

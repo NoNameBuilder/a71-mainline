@@ -326,31 +326,6 @@ static int nxp_nci_i2c_probe(struct i2c_client *client)
 		return PTR_ERR(phy->gpiod_clkreq);
 	}
 
-	/* Verify that an NFCC is present at the probed address. */
-	{
-		u8 probe_cmd[4] = { 0x20, 0x00, 0x01, 0x01 };
-		int tries, pret = -ENODEV;
-
-		gpiod_set_value_cansleep(phy->gpiod_en, 1);
-		usleep_range(4900, 5000);
-		gpiod_set_value_cansleep(phy->gpiod_en, 0);
-		usleep_range(4900, 5000);
-		gpiod_set_value_cansleep(phy->gpiod_en, 1);
-		usleep_range(4900, 5000);
-		for (tries = 0; tries < 3; tries++) {
-			pret = i2c_master_send(client, probe_cmd,
-					       sizeof(probe_cmd));
-			if (pret > 0)
-				break;
-		}
-		gpiod_set_value_cansleep(phy->gpiod_en, 0);
-		if (pret <= 0) {
-			nfc_err(dev, "NFCC not present at 0x%02x\n",
-				client->addr);
-			return -ENODEV;
-		}
-	}
-
 	r = nxp_nci_probe(phy, &client->dev, &i2c_phy_ops,
 			  NXP_NCI_I2C_MAX_PAYLOAD, &phy->ndev);
 	if (r < 0)

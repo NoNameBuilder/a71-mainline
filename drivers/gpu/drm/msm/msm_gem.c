@@ -1171,17 +1171,7 @@ int msm_gem_new_handle(struct drm_device *dev, struct drm_file *file,
 
 	if (flags & MSM_BO_NO_SHARE) {
 		struct msm_context *ctx = file->driver_priv;
-		struct drm_gem_object *r_obj;
-
-		/* ponytail: ctx->vm is lazily created and NULL until
-		 * first VM-touching ioctl; NO_SHARE as first ioctl on
-		 * a no-GPU fd NULL-derefed here (lane_gpu BUG-1).
-		 * Create lazily like vm_bind; fail clean if no GPU. */
-		if (!msm_context_vm(dev, ctx)) {
-			drm_gem_object_put(obj);
-			return -ENXIO;
-		}
-		r_obj = drm_gpuvm_resv_obj(ctx->vm);
+		struct drm_gem_object *r_obj = drm_gpuvm_resv_obj(ctx->vm);
 
 		drm_gem_object_get(r_obj);
 

@@ -328,16 +328,10 @@ static void fastrpc_free_map(struct kref *ref)
 			err = qcom_scm_assign_mem(map->dma_addr, map->len,
 				&src_perms, &perm, 1);
 			if (err) {
-				/*
-				 * Log and fall through: returning here
-				 * would leak the map, dma_buf attachment
-				 * and list node permanently. Freeing
-				 * anyway matches the unassign path in
-				 * qcom_q6v5_pas and LOS memshare.
-				 */
 				dev_err(map->fl->sctx->dev,
 					"Failed to assign memory dma_addr %pad size 0x%llx err %d\n",
 					&map->dma_addr, map->len, err);
+				return;
 			}
 		}
 		dma_buf_unmap_attachment_unlocked(map->attach, map->table,

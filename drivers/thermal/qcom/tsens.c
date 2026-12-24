@@ -4,14 +4,10 @@
  * Copyright (c) 2019, 2020, Linaro Ltd.
  */
 
-#include <linux/delay.h>
 #include <linux/debugfs.h>
 #include <linux/err.h>
-#include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/io.h>
-#include <linux/list.h>
 #include <linux/module.h>
-#include <linux/mutex.h>
 #include <linux/nvmem-consumer.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -23,7 +19,6 @@
 #include <linux/slab.h>
 #include <linux/suspend.h>
 #include <linux/thermal.h>
-#include <linux/workqueue.h>
 #include "../thermal_hwmon.h"
 #include "tsens.h"
 
@@ -59,15 +54,6 @@ struct tsens_irq_data {
 	u32 crit_irq_mask;
 	u32 crit_irq_clear;
 };
-
-/* All probed tsens_priv instances; SCM reinit must redo hw init on
- * every controller (LOS tsens_device_list in msm-tsens.c).
- */
-static LIST_HEAD(tsens_priv_list);
-/* Serialises SCM reinit across controllers (LOS in_tsens_reinit atomic,
- * tsens2xxx.c). Taken with mutex_trylock() from get_temp paths.
- */
-static DEFINE_MUTEX(tsens_reinit_mutex);
 
 char *qfprom_read(struct device *dev, const char *cname)
 {
@@ -647,8 +633,7 @@ static irqreturn_t tsens_critical_irq_thread(int irq, void *data)
 	int temp, ret, i;
 	u32 wdog_status, wdog_count;
 
-	if (priv->has_watchdog && priv->rf[WDOG_BARK_STATUS] &&
-	    priv->rf[WDOG_BARK_CLEAR] && priv->rf[WDOG_BARK_COUNT]) {
+	if (priv->feat->has_watchdog) {
 		ret = regmap_field_read(priv->rf[WDOG_BARK_STATUS],
 					&wdog_status);
 		if (ret)
@@ -676,44 +661,8 @@ static irqreturn_t tsens_critical_irq_thread(int irq, void *data)
 
 		if (!s->tzd)
 			continue;
-		ret = tsens_threshold_violated(priv, hw_id, &d);
-		if (ret < 0) {
-			/* LOS masks from status reg without read dependency;
-			 * a failed status read must not leave level IRQ asserted. */
-			tsens_set_interrupt(priv, hw_id, CRITICAL, false);
-			dev_warn_ratelimited(priv->dev, "[%u] crit mask on read-error\n", hw_id);
+		if (!tsens_threshold_violated(priv, hw_id, &d))
 			continue;
-		}
-		if (!ret)
-			continue;
-
-		/*
-		 * Mask the critical interrupt before reading the temperature,
-		 * like LOS tsens_tm_critical_irq_thread(): this is a level IRQ
-		 * and get_temp_tsens_valid() can fail (e.g. TRDY first round
-		 * incomplete) long after the violation latched. Masking only
-		 * on get_temp success leaves the line asserted and the threaded
-		 * handler re-fires indefinitely (IRQ storm). Masking via
-		 * tsens_set_interrupt() is idempotent, so do it even if the
-		 * irq-state read itself fails.
-		 */
-		if (d.crit_viol) {
-			int tries;
-
-			for (tries = 0; tries < 2; tries++) {
-				ret = tsens_read_irq_state(priv, hw_id, s, &d);
-				if (!ret && masked_irq(hw_id, d.crit_irq_mask,
-						       tsens_version(priv)))
-					break;
-				tsens_set_interrupt(priv, hw_id, CRITICAL, false);
-			}
-			if (tries == 2)
-				dev_warn_ratelimited(priv->dev, "[%u] crit mask write failing\n", hw_id);
-			else if (ret)
-				dev_warn(priv->dev, "[%u] %s: error reading irq state\n",
-					 hw_id, __func__);
-		}
-
 		ret = get_temp_tsens_valid(s, &temp);
 		if (ret) {
 			dev_err(priv->dev, "[%u] %s: error reading sensor\n",
@@ -721,11 +670,12 @@ static irqreturn_t tsens_critical_irq_thread(int irq, void *data)
 			continue;
 		}
 
-		/* Critical IRQ masked above; let the core re-evaluate trips
-		 * now that a temperature could be read. Mirrors the uplow
-		 * handler (tsens_irq_thread).
-		 */
-		thermal_zone_device_update(s->tzd, THERMAL_EVENT_UNSPECIFIED);
+		tsens_read_irq_state(priv, hw_id, s, &d);
+		if (d.crit_viol &&
+		    !masked_irq(hw_id, d.crit_irq_mask, tsens_version(priv))) {
+			/* Mask critical interrupts, unused on Linux */
+			tsens_set_interrupt(priv, hw_id, CRITICAL, false);
+		}
 	}
 
 	return IRQ_HANDLED;
@@ -859,209 +809,11 @@ static void tsens_disable_irq(struct tsens_priv *priv)
 	regmap_field_write(priv->rf[INT_EN], 0);
 }
 
-#define TSENS_TRDY_RECOVERY_LOOP_COUNT	5
-#define TSENS_REINIT_WRITE_MAX		100
-#define TSENS_REINIT_SCM_MAX		3
-#define TSENS_REINIT_MAX_CONSECUTIVE	3
-#define TSENS_REINIT_COOLDOWN_MS		10000
-
-static void tsens_therm_fwk_notify(struct work_struct *work)
-{
-	struct tsens_priv *priv = container_of(work, struct tsens_priv,
-					       therm_fwk_notify_work);
-	int i;
-
-	for (i = 0; i < priv->num_sensors; i++) {
-		if (!priv->sensor[i].tzd)
-			continue;
-		thermal_zone_device_update(priv->sensor[i].tzd,
-					   THERMAL_EVENT_UNSPECIFIED);
-	}
-}
-
-/* Mainline equivalent of LOS __tsens2xxx_hw_init() (tsens2xxx.c:85-141),
- * restricted to v2 register semantics. init_common() cannot be re-run
- * here: it re-maps MMIO and re-allocates every regmap field.
- */
-static int tsens_hw_reinit(struct tsens_priv *priv)
-{
-	u32 enabled;
-	int ret, i;
-
-	if (tsens_version(priv) != VER_2_X)
-		return 0;
-
-	ret = regmap_field_read(priv->rf[TSENS_EN], &enabled);
-	if (ret)
-		return ret;
-	if (!enabled)
-		return -ENODEV;
-
-	if (priv->has_watchdog && priv->rf[WDOG_BARK_MASK] &&
-	    priv->rf[CC_MON_MASK]) {
-		regmap_field_write(priv->rf[WDOG_BARK_MASK], 0);
-		regmap_field_write(priv->rf[CC_MON_MASK], 1);
-	}
-
-	for (i = 0; i < priv->feat->max_sensors; i++) {
-		regmap_field_write(priv->rf[LOW_INT_MASK_0 + i], 1);
-		regmap_field_write(priv->rf[UP_INT_MASK_0 + i], 1);
-	}
-
-	return tsens_enable_irq(priv);
-}
-
-/* Caller must hold tsens_reinit_mutex. Mainline-shaped port of the SCM
- * recovery loop in LOS tsens2xxx_get_temp() (tsens2xxx.c:186-284),
- * with BUG() replaced by error returns.
- */
-static int tsens_reinit_controller(struct tsens_priv *priv)
-{
-	struct tsens_priv *itr;
-	int ret = 0, scm_cnt = 0, reg_write_cnt;
-	u32 code;
-
-	for (;;) {
-		/* SCM call only once a register write is reflected in the
-		 * controller (LOS: write BIT(2) to INT_EN, read it back).
-		 */
-		for (reg_write_cnt = 0; ; reg_write_cnt++) {
-			if (reg_write_cnt >= TSENS_REINIT_WRITE_MAX) {
-				dev_err(priv->dev, "%s: TSENS write not reflected, cnt:%d\n",
-					__func__, reg_write_cnt);
-				return -ETIMEDOUT;
-			}
-			ret = regmap_write(priv->tm_map,
-					   priv->fields[INT_EN].reg, BIT(2));
-			if (ret)
-				return ret;
-			ret = regmap_read(priv->tm_map, priv->fields[INT_EN].reg,
-					  &code);
-			if (ret)
-				return ret;
-			if (code & BIT(2))
-				break;
-			udelay(2000);
-		}
-
-		ret = qcom_scm_tsens_reinit();
-		if (ret) {
-			dev_err(priv->dev, "%s: SCM TSENS reinit failed: %d\n",
-				__func__, ret);
-			return ret;
-		}
-		scm_cnt++;
-
-		ret = 0;
-		list_for_each_entry(itr, &tsens_priv_list, list) {
-			ret = tsens_hw_reinit(itr);
-			if (ret) {
-				dev_err(priv->dev, "%s: TSENS hw reinit failed: %d\n",
-					__func__, ret);
-				break;
-			}
-		}
-		if (!ret)
-			break;
-		if (scm_cnt >= TSENS_REINIT_SCM_MAX) {
-			dev_err(priv->dev, "%s: TSENS not up after %d SCM calls\n",
-				__func__, scm_cnt);
-			return -ETIMEDOUT;
-		}
-		udelay(2000);
-	}
-
-	priv->tsens_reinit_cnt++;
-	list_for_each_entry(itr, &tsens_priv_list, list)
-		schedule_work(&itr->therm_fwk_notify_work);
-
-	return 0;
-}
-
-/* TRDY first-round gate from LOS tsens2xxx_get_temp() (tsens2xxx.c:158-179).
- * Returns 0 when the first round completed, -EAGAIN when a reinit was
- * performed or is in progress on another instance (next poll re-reads),
- * or a negative errno on failure. No-op unless tsens-reinit-wa is set.
- */
-static int tsens_check_first_round(struct tsens_priv *priv)
-{
-	u32 trdy;
-	int ret, count = 0;
-
-	if (!priv->tsens_reinit_wa || tsens_version(priv) != VER_2_X)
-		return 0;
-
-	ret = regmap_field_read(priv->rf[TRDY_FIRST_ROUND], &trdy);
-	if (ret)
-		return ret;
-	if (trdy) {
-		/* First round completed: clear any reinit backoff. */
-		priv->tsens_reinit_fail_cnt = 0;
-		priv->tsens_reinit_backoff_until = 0;
-		priv->tsens_reinit_backoff_lvl = 0;
-		return 0;
-	}
-
-	/*
-	 * Bound SCM reinits across polls: if TRDY bit3 stays clear after
-	 * a reinitialisation, every thermal poll would otherwise repeat
-	 * the full write-reflection + SCM sequence (~200-600ms busy)
-	 * forever, since -EAGAIN polls are rechecked at a fixed rate and
-	 * never disable the zone. After TSENS_REINIT_MAX_CONSECUTIVE
-	 * ineffective attempts, return -EAGAIN without SCM until the
-	 * cooldown expires; a completed first round (above) or resume
-	 * re-arms immediately.
-	 */
-	if (priv->tsens_reinit_backoff_until) {
-		if (time_before(jiffies, priv->tsens_reinit_backoff_until))
-			return -EAGAIN;
-		priv->tsens_reinit_fail_cnt = 0;
-		priv->tsens_reinit_backoff_until = 0;
-	}
-
-	if (!mutex_trylock(&tsens_reinit_mutex))
-		return -EAGAIN;
-
-	ret = regmap_field_read(priv->rf[TRDY_FIRST_ROUND], &trdy);
-	if (!ret && !trdy) {
-		do {
-			udelay(500);
-			ret = regmap_field_read(priv->rf[TRDY_FIRST_ROUND], &trdy);
-			if (ret)
-				break;
-		} while (!trdy && ++count < TSENS_TRDY_RECOVERY_LOOP_COUNT);
-
-		if (!ret && !trdy) {
-			dev_err(priv->dev, "%s: first round not complete, reinitialising TSENS\n",
-				__func__);
-			ret = tsens_reinit_controller(priv);
-			if (++priv->tsens_reinit_fail_cnt >=
-			    TSENS_REINIT_MAX_CONSECUTIVE) {
-				unsigned int lvl = min(priv->tsens_reinit_backoff_lvl, 3u);
-
-				priv->tsens_reinit_backoff_until = jiffies +
-					msecs_to_jiffies(TSENS_REINIT_COOLDOWN_MS << lvl);
-				priv->tsens_reinit_backoff_lvl++;
-			}
-			if (!ret)
-				ret = -EAGAIN;
-		}
-	}
-
-	mutex_unlock(&tsens_reinit_mutex);
-	return ret;
-}
-
 int get_temp_tsens_valid(const struct tsens_sensor *s, int *temp)
 {
-	struct tsens_priv *priv = s->priv;
 	int hw_id = s->hw_id;
 	u32 temp_idx = LAST_TEMP_0 + hw_id;
 	int ret;
-
-	ret = tsens_check_first_round(priv);
-	if (ret)
-		return ret;
 
 	ret = tsens_read_temp(s, temp_idx, temp);
 	if (!ret)
@@ -1304,15 +1056,6 @@ int __init init_common(struct tsens_priv *priv)
 		goto err_put_device;
 	}
 
-	if (tsens_version(priv) == VER_2_X) {
-		priv->rf[TRDY_FIRST_ROUND] =
-			devm_regmap_field_alloc(dev, priv->tm_map, priv->fields[TRDY_FIRST_ROUND]);
-		if (IS_ERR(priv->rf[TRDY_FIRST_ROUND])) {
-			ret = PTR_ERR(priv->rf[TRDY_FIRST_ROUND]);
-			goto err_put_device;
-		}
-	}
-
 	/* This loop might need changes if enum regfield_ids is reordered */
 	for (j = LAST_TEMP_0; j <= UP_THRESH_15; j += 16) {
 		for (i = 0; i < priv->feat->max_sensors; i++) {
@@ -1347,14 +1090,8 @@ int __init init_common(struct tsens_priv *priv)
 	}
 
 	if (tsens_version(priv) >= VER_2_X &&  ver_minor > 2) {
-		/*
-		 * Watchdog is present only on v2.3+. Record it per-instance:
-		 * priv->feat points at a shared static tsens_features, so
-		 * setting feat->has_watchdog here would make a sibling
-		 * controller with ver_minor <= 2 enter the watchdog paths
-		 * with rf[WDOG_BARK_*] == NULL.
-		 */
-		priv->has_watchdog = true;
+		/* Watchdog is present only on v2.3+ */
+		priv->feat->has_watchdog = 1;
 		for (i = WDOG_BARK_STATUS; i <= CC_MON_MASK; i++) {
 			priv->rf[i] = devm_regmap_field_alloc(dev, priv->tm_map,
 							      priv->fields[i]);
@@ -1522,16 +1259,11 @@ static int tsens_register_irq(struct tsens_priv *priv, char *irqname,
 static int tsens_reinit(struct tsens_priv *priv)
 {
 	if (tsens_version(priv) >= VER_2_X) {
-		/* Resume may legitimately restart the first round. */
-		priv->tsens_reinit_fail_cnt = 0;
-		priv->tsens_reinit_backoff_until = 0;
-		priv->tsens_reinit_backoff_lvl = 0;
 		/*
 		 * Re-enable the watchdog, unmask the bark.
 		 * Disable cycle completion monitoring
 		 */
-		if (priv->has_watchdog && priv->rf[WDOG_BARK_MASK] &&
-		    priv->rf[CC_MON_MASK]) {
+		if (priv->feat->has_watchdog) {
 			regmap_field_write(priv->rf[WDOG_BARK_MASK], 0);
 			regmap_field_write(priv->rf[CC_MON_MASK], 1);
 		}
@@ -1651,12 +1383,6 @@ static int tsens_probe(struct platform_device *pdev)
 	}
 	priv->feat = data->feat;
 	priv->fields = data->fields;
-	priv->tsens_reinit_wa = of_property_read_bool(np, "tsens-reinit-wa");
-	if (priv->tsens_reinit_wa && !qcom_scm_is_available()) {
-		dev_warn(dev, "SCM unavailable, disabling tsens-reinit-wa\n");
-		priv->tsens_reinit_wa = false;
-	}
-	INIT_LIST_HEAD(&priv->list);
 
 	platform_set_drvdata(pdev, priv);
 
@@ -1677,11 +1403,8 @@ static int tsens_probe(struct platform_device *pdev)
 	}
 
 	ret = tsens_register(priv);
-	if (!ret) {
-		INIT_WORK(&priv->therm_fwk_notify_work, tsens_therm_fwk_notify);
-		list_add_tail(&priv->list, &tsens_priv_list);
+	if (!ret)
 		tsens_debug_init(pdev);
-	}
 
 	return ret;
 }
@@ -1690,8 +1413,6 @@ static void tsens_remove(struct platform_device *pdev)
 {
 	struct tsens_priv *priv = platform_get_drvdata(pdev);
 
-	list_del(&priv->list);
-	cancel_work_sync(&priv->therm_fwk_notify_work);
 	debugfs_remove_recursive(priv->debug_root);
 	tsens_disable_irq(priv);
 	if (priv->ops->disable)

@@ -239,14 +239,6 @@ properties:
     minimum: 1
     maximum: 16
 
-  tsens-reinit-wa:
-    type: boolean
-    description:
-      TSENS controller-reset workaround. If the first conversion round
-      never completes (TM_TRDY bit 3 clear), reinitialise the TSENS
-      controller through the SCM TSENS service instead of reporting
-      stale temperatures forever. Only valid for qcom,tsens-v2.
-
   "#thermal-sensor-cells":
     const: 1
 

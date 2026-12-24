@@ -5,7 +5,6 @@
 
 #include <linux/clk.h>
 #include <linux/delay.h>
-#include <linux/iopoll.h>
 #include <linux/err.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
@@ -79,7 +78,7 @@
 #define HSTX_TRIM_MASK				GENMASK(7, 4)
 #define HSTX_TRIM_SHIFT				0x4
 #define PREEMPH_WIDTH_HALF_BIT			BIT(2)
-/* LOS qusb_phy_update_tune1(): clamp(efuse + diff) into this range */
+/* TUNE1 trim clamp range */
 #define QUSB2_TUNE1_TRIM_MIN		1
 #define QUSB2_TUNE1_TRIM_MAX		7
 #define PREEMPHASIS_EN_MASK			GENMASK(1, 0)
@@ -637,14 +636,9 @@ static void qusb2_phy_set_tune2_param(struct qusb2_phy *qphy)
 }
 
 /*
- * Re-apply TUNE1 high nibble for a role change (LOS
- * qusb_phy_update_tune1 + host_init BIT(7)): trim =
- * clamp(efuse + diff_tune_<mode>, 1, 7); HOST also sets
- * BIT(7). HSTX_TRIM_MASK (GENMASK(7, 4)) covers both the
- * trim field and BIT(7), and preserves TUNE1 bits [3:0]
- * (pre-emphasis). No-op unless the mode's diff-tune DT
- * property is present, the PHY is initialized, and a valid
- * (non-zero) efuse trim was cached at init.
+ * Re-apply the TUNE1 high nibble on role change: trim =
+ * clamp(efuse + diff_tune_<mode>, 1, 7), and HOST also sets BIT(7).
+ * HSTX_TRIM_MASK preserves the pre-emphasis bits [3:0].
  */
 static void qusb2_phy_update_tune1(struct qusb2_phy *qphy,
 				   enum phy_mode mode)
@@ -804,37 +798,6 @@ static int __maybe_unused qusb2_phy_runtime_resume(struct device *dev)
 		qusb2_clrbits(qphy->base,
 			      cfg->regs[QUSB2PHY_PLL_CORE_INPUT_OVERRIDE],
 			      CORE_RESET | CORE_RESET_MUX);
-	}
-
-	/* Recheck PLL lock (LOS qusb_phy_set_suspend): if FW/CX-off
-	 * dropped it during suspend, toggle core reset once. */
-	{
-		u8 val = 0;
-
-		ret = read_poll_timeout(readb, val,
-			(val & cfg->mask_core_ready) != 0,
-			100, 5000, false,
-			qphy->base + cfg->regs[QUSB2PHY_PLL_STATUS]);
-		if (ret) {
-			if (cfg->has_pll_override) {
-				qusb2_setbits(qphy->base,
-					cfg->regs[QUSB2PHY_PLL_CORE_INPUT_OVERRIDE],
-					CORE_RESET | CORE_RESET_MUX);
-				udelay(20);
-				qusb2_clrbits(qphy->base,
-					cfg->regs[QUSB2PHY_PLL_CORE_INPUT_OVERRIDE],
-					CORE_RESET | CORE_RESET_MUX);
-				ret = read_poll_timeout(readb, val,
-					(val & cfg->mask_core_ready) != 0,
-					100, 5000, false,
-					qphy->base + cfg->regs[QUSB2PHY_PLL_STATUS]);
-			}
-			if (ret) {
-				dev_err(dev, "QUSB2PHY pll lock lost on resume: status=%x\n", val);
-				ret = -EBUSY;
-				goto disable_ahb_clk;
-			}
-		}
 	}
 
 	return 0;
@@ -1017,7 +980,6 @@ static int qusb2_phy_exit(struct phy *phy)
 	regulator_bulk_disable(ARRAY_SIZE(qphy->vregs), qphy->vregs);
 
 	qphy->phy_initialized = false;
-	qphy->mode = PHY_MODE_INVALID;
 	qphy->has_efuse_hstx_trim = false;
 
 	return 0;

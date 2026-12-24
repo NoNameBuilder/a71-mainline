@@ -48,49 +48,4 @@
 #define ADSP_ENOTEXIST    0x00000015
 /* Max count for adsp error code sent to HLOS*/
 
-static inline int q6dsp_err_to_linux_errno(u32 err)
-{
-	switch (err) {
-	case ADSP_EOK:
-		return 0;
-	case ADSP_EFAILED:
-	case ADSP_EUNEXPECTED:
-	case ADSP_EPANIC:
-		return -ENOTRECOVERABLE;
-	case ADSP_EBADPARAM:
-		return -EINVAL;
-	case ADSP_EUNSUPPORTED:
-		return -EOPNOTSUPP;
-	case ADSP_EVERSION:
-		return -ENOPROTOOPT;
-	case ADSP_ENORESOURCE:
-		return -ENOSPC;
-	case ADSP_EHANDLE:
-		return -EBADR;
-	case ADSP_EALREADY:
-		return -EALREADY;
-	case ADSP_ENOTREADY:
-		return -EPERM;
-	case ADSP_EPENDING:
-		return -EINPROGRESS;
-	case ADSP_EBUSY:
-		return -EBUSY;
-	case ADSP_EABORTED:
-		return -ECANCELED;
-	case ADSP_EPREEMPTED:
-	case ADSP_ECONTINUE:
-	case ADSP_EIMMEDIATE:
-	case ADSP_ENOTIMPL:
-		return -EAGAIN;
-	case ADSP_ENEEDMORE:
-		return -ENODATA;
-	case ADSP_ENOMEMORY:
-		return -ENOMEM;
-	case ADSP_ENOTEXIST:
-		return -ENODEV;
-	default:
-		return -EADV;
-	}
-}
-
 #endif /*__Q6DSP_ERR_NO_H__ */
