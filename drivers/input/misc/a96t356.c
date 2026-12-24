@@ -256,7 +256,6 @@ static void a96_always_active(struct a96_data *data, bool on)
 /*
  * Reliability check only (v1 has no firmware download): the chip must
  * answer REG_MODEL_NO, as in downstream's non-FW_VENDOR probe path.
- * FW version is logged for bench triage.
  */
 static int a96_read_versions(struct a96_data *data, u8 *fw_ver, u8 *md_ver)
 {

@@ -990,16 +990,18 @@ static int s6sy761_resume(struct device *dev)
 {
 	struct s6sy761_data *sdata = dev_get_drvdata(dev);
 	u8 cmd = S6SY761_SENSE_ON;
-	int err;
+	int err = 0;
 
-	if (device_may_wakeup(dev))
+	if (device_may_wakeup(dev)) {
+		/* Suspend kept the IC powered for wake; no power-on needed. */
 		disable_irq_wake(sdata->client->irq);
-
-	err = s6sy761_power_on(sdata);
-	if (err) {
-		s6sy761_release_all(sdata);
-		enable_irq(sdata->client->irq);
-		return err;
+	} else {
+		err = s6sy761_power_on(sdata);
+		if (err) {
+			s6sy761_release_all(sdata);
+			enable_irq(sdata->client->irq);
+			return err;
+		}
 	}
 
 	mutex_lock(&sdata->input->mutex);

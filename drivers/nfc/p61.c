@@ -162,7 +162,7 @@ static ssize_t p61_read(struct file *filp, char __user *buf, size_t count,
 	mutex_lock(&p61->io_lock);
 
 	/* Poll for T=1 SOF; IRQ mode is stored but reads always poll
-	 * (ponytail: no irq gpio in binding; add when hardware IRQ is wired).
+	 * because the binding has no IRQ GPIO yet.
 	 */
 	do {
 		ret = spi_read(p61->spi, &sof, 1);

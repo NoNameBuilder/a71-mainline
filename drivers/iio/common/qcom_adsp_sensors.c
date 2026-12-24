@@ -36,7 +36,7 @@ enum sns_sensor {
 	SNS_NUM,
 };
 
-/* ponytail: RAW-LSB scale anchors only, valid if captured SNS stream
+/* RAW-LSB scale anchors only, valid if a captured SNS stream
  * carries raw LSB like the direct ICM42600 tables (+/-4G, +/-250dps).
  * Replace when capture shows fused units. Mag/light/prox: no scale.
  */

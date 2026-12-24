@@ -2,7 +2,7 @@
 /*
  * Driver for Hynix H11336 rear ultra-wide sensor (A71).
  *
- * DRAFT (lane_camport): modeled on drivers/media/i2c/gc08a3.c structure
+ * DRAFT: modeled on drivers/media/i2c/gc08a3.c structure
  * (v4l2-cci regmap, PM runtime, async subdev). Downstream names the
  * chip HYNIX_H11336 (cam_sysfs_init.c:1718) while the SM7125 OTP
  * code calls it HI1336 (hi1336_otp.h); H11336 == HI1336 is treated
@@ -10,7 +10,7 @@
  * until the HAL harvest proves it. Chip-ID register/value and the
  * streaming init table are HAL-only (absent from every downstream
  * kernel tree checked); probe logs a sourced OTP register read as
- * the bus falsifier, streamon fails loudly. No values invented.
+ * probe/streaming check; streamon fails loudly. No values invented.
  */
 
 #include <linux/clk.h>
@@ -485,7 +485,7 @@ static int hi1336_power_on(struct device *dev)
 	struct hi1336 *hi1336 = to_hi1336(sd);
 	int ret;
 
-	/* LOS HI1336 setfile: VANA gpio first, then VDIG,VIO, MCLK,
+	/* Stock HI1336 setfile: VANA gpio first, then VDIG,VIO, MCLK,
 	 * RESET release 1ms, +5ms A71 guard. MIPI_SEL (CGPIO1) step
 	 * unowned on mainline (follow-up). */
 	if (hi1336->vana_gpio)
@@ -554,7 +554,7 @@ static int hi1336_identify_module(struct hi1336 *hi1336)
 	u64 val;
 	int ret;
 
-	/* Chip-ID register UNKNOWN (HAL slave_info). Bus falsifier: read
+	/* Chip-ID register UNKNOWN (HAL slave_info). Probe check: read
 	 * the sourced OTP control register and log it raw. */
 	ret = cci_read(hi1336->regmap, HI1336_OTP_CONTROL_REG, &val, NULL);
 	if (ret)
@@ -584,7 +584,7 @@ static int hi1336_s_stream(struct v4l2_subdev *sd, int enable)
 	ret = pm_runtime_resume_and_get(hi1336->dev);
 	if (ret < 0)
 		return ret;
-	/* ponytail: streaming init table UNKNOWN (DS applies the HAL
+	/* Streaming init table UNKNOWN (DS applies the HAL
 	 * packet at cam_sensor_core.c cam_sensor_apply_settings). The
 	 * OTP tables above are baked for the OTP reader, not for
 	 * streaming. Upgrade: bake harvested init table here. */
