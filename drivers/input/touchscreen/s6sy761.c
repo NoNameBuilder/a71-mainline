@@ -668,8 +668,8 @@ static int s6sy761_fw_update(struct s6sy761_data *sdata, bool force)
 	if (!sdata->fw_name)
 		return 0;
 
-	dev_info(&sdata->client->dev, "initial firmware update %s\n",
-		 sdata->fw_name);
+	dev_dbg(&sdata->client->dev, "initial firmware update %s\n",
+		sdata->fw_name);
 	ret = request_firmware(&fw, sdata->fw_name, &sdata->client->dev);
 	if (ret)
 		return ret;
@@ -721,7 +721,7 @@ static int s6sy761_fw_update(struct s6sy761_data *sdata, bool force)
 	}
 
 	if (!need && !force) {
-		dev_info(&sdata->client->dev, "skip fw update\n");
+		dev_dbg(&sdata->client->dev, "skip fw update\n");
 		release_firmware(fw);
 		return 0;
 	}
@@ -731,7 +731,7 @@ static int s6sy761_fw_update(struct s6sy761_data *sdata, bool force)
 	if (ret)
 		return ret;
 
-	dev_info(&sdata->client->dev, "fw update success\n");
+	dev_dbg(&sdata->client->dev, "fw update success\n");
 	return 0;
 }
 

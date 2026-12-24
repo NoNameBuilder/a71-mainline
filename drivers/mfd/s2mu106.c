@@ -166,7 +166,7 @@ static int s2mu106_i2c_probe(struct i2c_client *i2c)
 		return dev_err_probe(&i2c->dev, ret, "PMICID read failed\n");
 
 	s2mu106->pmic_ver = temp & S2MU106_REG_PMICID_MASK;
-	dev_info(&i2c->dev, "S2MU106 PMIC version 0x%x\n", s2mu106->pmic_ver);
+	dev_dbg(&i2c->dev, "S2MU106 PMIC version 0x%x\n", s2mu106->pmic_ver);
 
 	ret = s2mu106_irq_init(s2mu106);
 	if (ret)

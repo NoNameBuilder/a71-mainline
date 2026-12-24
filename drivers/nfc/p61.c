@@ -282,7 +282,7 @@ static int p61_probe(struct spi_device *spi)
 	if (IS_ERR(p61->ese_det))
 		return PTR_ERR(p61->ese_det);
 	if (p61->ese_det && !gpiod_get_value_cansleep(p61->ese_det)) {
-		dev_info(&spi->dev, "ese not populated\n");
+		dev_dbg(&spi->dev, "ese not populated\n");
 		return -ENODEV;
 	}
 

@@ -262,8 +262,8 @@ int s2mu106_irq_init(struct s2mu106_dev *s2mu106)
 	ipint_mask = 0xff;
 	ipint_mask &= ~(S2MU106_IRQSRC_CHG | S2MU106_IRQSRC_FLED);
 	s2mu106_write_reg(i2c, S2MU106_REG_IPINT_MASK, ipint_mask);
-	dev_info(s2mu106->dev, "%s: init top-irq mask(0x%02x)\n",
-		 __func__, ipint_mask);
+	dev_dbg(s2mu106->dev, "%s: init top-irq mask(0x%02x)\n",
+		__func__, ipint_mask);
 
 	ret = request_threaded_irq(s2mu106->irq, NULL, s2mu106_irq_thread,
 				   IRQF_TRIGGER_LOW | IRQF_ONESHOT,

@@ -228,8 +228,8 @@ static void a96_sar_only_mode(struct a96_data *data, bool on)
 			data->sar_mode = on;
 			return;
 		}
-		dev_info(&data->client->dev, "sar mode change fail, retry %d\n",
-			 attempt + 1);
+		dev_dbg(&data->client->dev, "sar mode change fail, retry %d\n",
+			attempt + 1);
 	}
 
 	a96_reset(data);
@@ -477,8 +477,8 @@ static int a96_probe(struct i2c_client *client)
 		dev_err(dev, "i2c read of model_no failed (%d)\n", ret);
 		goto err_regulator;
 	}
-	dev_info(dev, "model_no=0x%02x fw_ver=0x%02x addr=0x%02x\n",
-		 md_ver, fw_ver, client->addr);
+	dev_dbg(dev, "model_no=0x%02x fw_ver=0x%02x addr=0x%02x\n",
+		md_ver, fw_ver, client->addr);
 
 	input_name = (uintptr_t)i2c_get_match_data(client) ?
 			"grip_sensor_sub" : "grip_sensor";

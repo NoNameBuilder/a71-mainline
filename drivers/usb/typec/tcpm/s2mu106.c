@@ -64,10 +64,10 @@ static int s2mu106_probe(struct i2c_client *client)
 		return ret;
 	}
 
-	dev_info(&client->dev,
-		 "INT_STATUS0..5 = %02x %02x %02x %02x %02x %02x\n",
-		 status[0], status[1], status[2], status[3], status[4],
-		 status[5]);
+	dev_dbg(&client->dev,
+		"INT_STATUS0..5 = %02x %02x %02x %02x %02x %02x\n",
+		status[0], status[1], status[2], status[3], status[4],
+		status[5]);
 
 	/* ponytail: IRQ intentionally not requested. Handler read
 	 * INT_STATUS but never cleared chip pending bits (status4
@@ -75,9 +75,7 @@ static int s2mu106_probe(struct i2c_client *client)
 	 * at 8.8s, wedged boot before panel probe, flooded ramoops).
 	 * Proper fix needs downstream clear semantics (write-back?);
 	 * until then request no IRQ. Re-add then. */
-	dev_info(&client->dev, "irq not requested (read-only probe)\n");
-
-	dev_info(&client->dev, "probe ok (read-only, no register writes)\n");
+	dev_dbg(&client->dev, "irq not requested (read-only probe)\n");
 
 	return 0;
 }

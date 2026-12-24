@@ -894,7 +894,7 @@ static int s2mu106_charger_probe(struct platform_device *pdev)
 		 * supplier. Do not park the child in deferred probe. */
 		return ret;
 	}
-	dev_info(&pdev->dev, "S2MU106 charger PMICID 0x%x\n", data);
+	dev_dbg(&pdev->dev, "S2MU106 charger PMICID 0x%x\n", data);
 
 	s2mu106_chg_init(charger);
 	/* topoff (full-check) current: register value, else A71 650 mA */
@@ -931,7 +931,6 @@ static int s2mu106_charger_probe(struct platform_device *pdev)
 	schedule_delayed_work(&charger->jeita_work,
 			      msecs_to_jiffies(S2MU106_JEITA_POLL_MS));
 
-	dev_info(&pdev->dev, "S2MU106 charger driver loaded\n");
 	return 0;
 }
 

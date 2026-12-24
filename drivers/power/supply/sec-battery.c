@@ -607,9 +607,9 @@ static int sec_battery_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, bat);
 	schedule_delayed_work(&bat->thermal_work,
 		msecs_to_jiffies(SEC_BAT_THERMAL_POLL_MS));
-	dev_info(&pdev->dev, "sec-battery hub: fg=%s main=%s direct=%s (deferred)\n",
-		 bat->fuelgauge_name, bat->main_charger_name,
-		 bat->direct_charger_name);
+	dev_dbg(&pdev->dev, "sec-battery hub: fg=%s main=%s direct=%s\n",
+		bat->fuelgauge_name, bat->main_charger_name,
+		bat->direct_charger_name);
 	return 0;
 }
 

@@ -929,8 +929,8 @@ static void et713_type_check(struct et713 *et)
 
 	/* ET713A: 0x07/0x0D; ET711A and ET715 share this register layout. */
 	if (b0 == 0x07 && (b1 == 0x0d || b1 == 0x1d || b1 == 0x0b || b1 == 0x0f))
-		dev_info(&et->spi->dev, "ET713 type check ok: %02x/%02x/%02x\n",
-			 b0, b1, b2);
+		dev_dbg(&et->spi->dev, "ET713 type check ok: %02x/%02x/%02x\n",
+			b0, b1, b2);
 	else
 		dev_warn(&et->spi->dev, "ET713 type check failed: %02x/%02x/%02x\n",
 			 b0, b1, b2);
@@ -997,7 +997,6 @@ static int et713_probe(struct spi_device *spi)
 	if (ret)
 		return ret;
 
-	dev_info(dev, "Egis ET713 ready (/dev/esfp0)\n");
 	return 0;
 }
 

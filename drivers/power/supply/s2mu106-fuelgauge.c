@@ -702,7 +702,6 @@ static void s2mu106_temperature_compensation(struct s2mu106_fuelgauge_data *fuel
 	data[1] = 0;
 	s2mu106_write_reg(fuelgauge->i2c, S2MU106_REG_RSOC_R, data);
 
-	/* TODO: Print UI SOC & saved value for debugging */
 	s2mu106_read_reg(fuelgauge->i2c, S2MU106_REG_RSOC_R, data);
 	ui_soc = (data[1] << 8) | (data[0]);
 	pr_debug("%s: saved UI SOC = %d, data[1] = 0x%02x, data[0] = 0x%02x\n",
@@ -979,7 +978,7 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 			}
 		}
 
-		dev_info(&fuelgauge->i2c->dev, "%s: FG reset\n", __func__);
+		dev_dbg(&fuelgauge->i2c->dev, "%s: FG reset\n", __func__);
 		s2mu106_reset_fg(fuelgauge);
 		por_state = 0x00;
 		s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1F, por_state);
