@@ -338,6 +338,11 @@ static const struct file_operations cmd_db_debugfs_ops = {
 	.release = single_release,
 };
 
+/*
+ * SM7150 firmware exposes the Command DB base/size pair in the reserved
+ * region instead of placing the header there directly (the downstream
+ * cmd-db driver reads and remaps it the same way).
+ */
 static void __iomem *cmd_db_map_indirect(struct device *dev,
 					 struct reserved_mem *rmem)
 {

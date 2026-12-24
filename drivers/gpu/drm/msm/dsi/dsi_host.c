@@ -5,7 +5,6 @@
 
 #include <linux/clk.h>
 #include <linux/delay.h>
-#include <linux/iopoll.h>
 #include <linux/dma-mapping.h>
 #include <linux/err.h>
 #include <linux/interrupt.h>
@@ -1364,9 +1363,7 @@ static int dsi_cmd_dma_add(struct msm_dsi_host *msm_host,
 	}
 	len = (packet.size + 3) & (~0x3);
 
-	if (offset + len > msm_host->tx_size ||
-	    (mipi_dsi_packet_format_is_long(msg->type) &&
-	     offset + 4 + packet.payload_length > msm_host->tx_size)) {
+	if (offset + len > msm_host->tx_size) {
 		pr_err("%s: packet size is too big\n", __func__);
 		msm_host->cmd_chain_len = 0;
 		return -EINVAL;
@@ -2282,12 +2279,8 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 	int data_byte, rx_byte, dlen, end;
 	int short_response, diff, pkt_size, ret = 0;
 	char cmd;
-	int rlen;
+	int rlen = msg->rx_len;
 	u8 *buf;
-
-	if (msg->rx_len > SZ_4K - 16)
-		return -EINVAL;
-	rlen = msg->rx_len;
 
 	if (rlen <= 2) {
 		short_response = 1;
@@ -2325,7 +2318,7 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 		}
 
 		if ((cfg_hnd->major == MSM_DSI_VER_MAJOR_6G) &&
-		    (cfg_hnd->minor >= MSM_DSI_6G_VER_MINOR_V1_1)) {
+			(cfg_hnd->minor >= MSM_DSI_6G_VER_MINOR_V1_1)) {
 			/* Clear the RDBK_DATA registers */
 			dsi_write(msm_host, REG_DSI_RDBK_DATA_CTRL,
 					DSI_RDBK_DATA_CTRL_CLR);
@@ -2341,21 +2334,6 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 		} else if (ret < msg->tx_len) {
 			pr_err("%s: Read cmd Tx failed, too short: %d\n", __func__, ret);
 			return -ECOMM;
-		}
-
-		if ((cfg_hnd->major == MSM_DSI_VER_MAJOR_6G) &&
-		    (cfg_hnd->minor >= MSM_DSI_6G_VER_MINOR_V1_1)) {
-			/* Wait for LP response data to land in RDBK registers. */
-			u32 v = 0;
-
-			read_poll_timeout(dsi_read, v,
-				((v >> 16) & 0xff) != 0, 500, 10000, false,
-				msm_host, REG_DSI_RDBK_DATA_CTRL);
-			if (!((v >> 16) & 0xff)) {
-				pr_err("%s: no response data arrived type=0x%x\n",
-				       __func__, msg->type);
-				return -ETIMEDOUT;
-			}
 		}
 
 		/*

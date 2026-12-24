@@ -27,9 +27,7 @@ properties:
     maxItems: 1
 
   "#pwm-cells":
-    enum: [2, 3]
-    description: |
-      3 cells carries the polarity flag (legacy 2-cell form omits it).
+    const: 2
 
 unevaluatedProperties: false
 

@@ -226,7 +226,6 @@ static struct platform_driver vib_reg_driver = {
 	.probe		= vib_reg_probe,
 	.driver		= {
 		.name		= "qcom-pm6150-vib-regulator",
-		.probe_type	= PROBE_PREFER_ASYNCHRONOUS,
 		.of_match_table	= vib_reg_match,
 	},
 };

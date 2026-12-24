@@ -205,7 +205,6 @@ static struct i2c_driver s2mpb03_driver = {
 	.driver = {
 		.name		= "s2mpb03-regulator",
 		.of_match_table	= s2mpb03_of_match,
-		.probe_type	= PROBE_PREFER_ASYNCHRONOUS,
 	},
 	.probe		= s2mpb03_probe,
 	.id_table	= s2mpb03_i2c_id,
