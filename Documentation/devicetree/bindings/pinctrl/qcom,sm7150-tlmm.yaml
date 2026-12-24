@@ -39,13 +39,6 @@ properties:
   gpio-line-names:
     maxItems: 119
 
-  qcom,valid-pins:
-    description:
-      List of GPIOs exposed as valid GPIO lines. Pins whose control
-      registers are inaccessible (e.g. behind a power domain the
-      bootloader left off) must be omitted.
-    maxItems: 120
-
   power-domains:
     maxItems: 1
 

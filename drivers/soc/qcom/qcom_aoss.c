@@ -259,11 +259,7 @@ int __printf(2, 3) qmp_send(struct qmp *qmp, const char *fmt, ...)
 
 	time_left = wait_event_interruptible_timeout(qmp->event,
 						     qmp_message_empty(qmp), HZ);
-	if (time_left < 0) {
-		ret = time_left;
-		/* Discard message, mirror timeout path */
-		writel(0, qmp->msgram + qmp->offset);
-	} else if (!time_left) {
+	if (!time_left) {
 		dev_err(qmp->dev, "ucore did not ack channel\n");
 		ret = -ETIMEDOUT;
 
@@ -421,10 +417,8 @@ static int qmp_cooling_devices_register(struct qmp *qmp)
 			goto unroll;
 	}
 
-	if (!count) {
+	if (!count)
 		devm_kfree(qmp->dev, qmp->cooling_devs);
-		qmp->cooling_devs = NULL;
-	}
 
 	return 0;
 
@@ -433,16 +427,16 @@ unroll:
 		thermal_cooling_device_unregister
 			(qmp->cooling_devs[count].cdev);
 	devm_kfree(qmp->dev, qmp->cooling_devs);
-	qmp->cooling_devs = NULL;
 
 	return ret;
 }
 
 static void qmp_cooling_devices_remove(struct qmp *qmp)
 {
-	/* devm_thermal_of_cooling_device_register() unregisters via
-	 * devres on remove; cooling_devs may be NULL/freed (count==0
-	 * path). Nothing to do here. */
+	int i;
+
+	for (i = 0; i < QMP_NUM_COOLING_RESOURCES; i++)
+		thermal_cooling_device_unregister(qmp->cooling_devs[i].cdev);
 }
 
 /**
@@ -601,8 +595,7 @@ static int qmp_probe(struct platform_device *pdev)
 	qmp->mbox_client.knows_txdone = true;
 	qmp->mbox_chan = mbox_request_channel(&qmp->mbox_client, 0);
 	if (IS_ERR(qmp->mbox_chan)) {
-		if (PTR_ERR(qmp->mbox_chan) != -EPROBE_DEFER)
-			dev_err(&pdev->dev, "failed to acquire ipc mailbox\n");
+		dev_err(&pdev->dev, "failed to acquire ipc mailbox\n");
 		return PTR_ERR(qmp->mbox_chan);
 	}
 

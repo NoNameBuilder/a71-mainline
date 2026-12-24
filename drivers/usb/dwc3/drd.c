@@ -377,6 +377,7 @@ void dwc3_otg_update(struct dwc3 *dwc, bool ignore_idstatus)
 
 	switch (dwc->desired_otg_role) {
 	case DWC3_OTG_ROLE_HOST:
+		dwc3_post_set_role(dwc, USB_ROLE_HOST);
 		spin_lock_irqsave(&dwc->lock, flags);
 		dwc3_otgregs_init(dwc);
 		dwc3_otg_host_init(dwc);
@@ -396,6 +397,7 @@ void dwc3_otg_update(struct dwc3 *dwc, bool ignore_idstatus)
 		}
 		break;
 	case DWC3_OTG_ROLE_DEVICE:
+		dwc3_post_set_role(dwc, USB_ROLE_DEVICE);
 		spin_lock_irqsave(&dwc->lock, flags);
 		dwc3_otgregs_init(dwc);
 		dwc3_otg_device_init(dwc);

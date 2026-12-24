@@ -162,7 +162,7 @@ static ssize_t p61_read(struct file *filp, char __user *buf, size_t count,
 	mutex_lock(&p61->io_lock);
 
 	/* Poll for T=1 SOF; IRQ mode is stored but reads always poll
-	 * (ponytail: no irq gpio in binding; add when hardware IRQ is wired).
+	 * because the binding has no IRQ GPIO yet.
 	 */
 	do {
 		ret = spi_read(p61->spi, &sof, 1);
@@ -242,9 +242,9 @@ static long p61_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	case P61_GET_ESE_ACCESS:
 		/*
 		 * Downstream blocks on the NFCC DWP lock (arg = timeout ms).
-		 * Phase 1 is SPI-direct with exclusive open() as the lock,
-		 * so access is always granted.
+		 * This driver does not implement NFCC arbitration yet.
 		 */
+		ret = -EOPNOTSUPP;
 		break;
 	case P61_SET_DWNLD_STATUS:
 		ret = -EOPNOTSUPP;	/* JCOP download is DWP: phase 2 */
@@ -282,7 +282,7 @@ static int p61_probe(struct spi_device *spi)
 	if (IS_ERR(p61->ese_det))
 		return PTR_ERR(p61->ese_det);
 	if (p61->ese_det && !gpiod_get_value_cansleep(p61->ese_det)) {
-		dev_info(&spi->dev, "ese not populated\n");
+		dev_dbg(&spi->dev, "ese not populated\n");
 		return -ENODEV;
 	}
 

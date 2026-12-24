@@ -18,6 +18,9 @@
 
 /* Manufacturer Command Set */
 #define MCS_AIDCTL		0xb2
+#define MCS_ADAPTIVECTL		0xb5
+#define MCS_ELVSS		0xb6
+#define MCS_TEMPERCTL		0xb8
 #define MCS_PENTILE		0xc0
 #define MCS_GAMMACTL		0xca
 #define MCS_LTPSCTL		0xcb

@@ -729,19 +729,11 @@ static const struct pinconf_ops pmic_gpio_pinconf_ops = {
 static int pmic_gpio_direction_input(struct gpio_chip *chip, unsigned pin)
 {
 	struct pmic_gpio_state *state = gpiochip_get_data(chip);
-	unsigned long config[2];
+	unsigned long config;
 
-	/*
-	 * Pure input: also clear output_enabled. PIN_CONFIG_INPUT_ENABLE
-	 * alone leaves a previously set output flag in place, so
-	 * pmic_gpio_config_set() recomputes DIGITAL_INPUT_OUTPUT and the
-	 * pad keeps driving. Both flags are applied before any register
-	 * write in pmic_gpio_config_set().
-	 */
-	config[0] = pinconf_to_config_packed(PIN_CONFIG_INPUT_ENABLE, 1);
-	config[1] = pinconf_to_config_packed(PIN_CONFIG_OUTPUT_ENABLE, 0);
+	config = pinconf_to_config_packed(PIN_CONFIG_INPUT_ENABLE, 1);
 
-	return pmic_gpio_config_set(state->ctrl, pin, config, 2);
+	return pmic_gpio_config_set(state->ctrl, pin, &config, 1);
 }
 
 static int pmic_gpio_direction_output(struct gpio_chip *chip,
@@ -1122,16 +1114,6 @@ static int pmic_gpio_probe(struct platform_device *pdev)
 	pctrldesc->custom_conf_items = pmic_conf_items;
 #endif
 
-	/* parent domain first: defer must cost 0 SPMI txns and must not
-	 * transiently register pinctrl. */
-	parent_node = of_irq_find_parent(state->dev->of_node);
-	if (!parent_node)
-		return -EPROBE_DEFER;
-	parent_domain = irq_find_host(parent_node);
-	of_node_put(parent_node);
-	if (!parent_domain)
-		return -EPROBE_DEFER;
-
 	for (i = 0; i < npins; i++, pindesc++) {
 		pad = &pads[i];
 		pindesc->drv_data = pad;
@@ -1142,8 +1124,7 @@ static int pmic_gpio_probe(struct platform_device *pdev)
 
 		ret = pmic_gpio_populate(state, pad);
 		if (ret < 0)
-			return (ret == -ETIMEDOUT || ret == -EIO) ?
-				-EPROBE_DEFER : ret;
+			return ret;
 	}
 
 	state->chip = pmic_gpio_gpio_template;
@@ -1157,6 +1138,15 @@ static int pmic_gpio_probe(struct platform_device *pdev)
 	state->ctrl = devm_pinctrl_register(dev, pctrldesc, state);
 	if (IS_ERR(state->ctrl))
 		return PTR_ERR(state->ctrl);
+
+	parent_node = of_irq_find_parent(state->dev->of_node);
+	if (!parent_node)
+		return -ENXIO;
+
+	parent_domain = irq_find_host(parent_node);
+	of_node_put(parent_node);
+	if (!parent_domain)
+		return -ENXIO;
 
 	girq = &state->chip.irq;
 	gpio_irq_chip_set_chip(girq, &spmi_gpio_irq_chip);

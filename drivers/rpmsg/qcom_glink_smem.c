@@ -312,17 +312,9 @@ struct qcom_glink_smem *qcom_glink_smem_register(struct device *parent,
 	}
 
 	smem->irq = of_irq_get(smem->dev.of_node, 0);
-	/*
-	 * Run the RX parser in a threaded handler.  The QRTR/QMI receive
-	 * path takes socket BH locks when it queues data, which is illegal
-	 * in hard IRQ context and triggers the __local_bh_enable_ip()
-	 * warning; process context is also the context every rpmsg client
-	 * may assume for callbacks.
-	 */
-	ret = devm_request_threaded_irq(&smem->dev, smem->irq, NULL,
-					qcom_glink_smem_intr,
-					IRQF_ONESHOT | IRQF_NO_SUSPEND | IRQF_NO_AUTOEN,
-					"glink-smem", smem);
+	ret = devm_request_irq(&smem->dev, smem->irq, qcom_glink_smem_intr,
+			       IRQF_NO_SUSPEND | IRQF_NO_AUTOEN,
+			       "glink-smem", smem);
 	if (ret) {
 		dev_err(&smem->dev, "failed to request IRQ\n");
 		goto err_put_dev;

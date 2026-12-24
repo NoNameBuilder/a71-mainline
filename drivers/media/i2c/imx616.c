@@ -2,9 +2,9 @@
 /*
  * Driver for Sony IMX616 front sensor (A71).
  *
- * DRAFT (lane_camportfix): modeled on drivers/media/i2c/gc08a3.c
+ * DRAFT: modeled on drivers/media/i2c/gc08a3.c
  * structure (v4l2-cci regmap, PM runtime, async subdev), same shape
- * as lane_camport s5kgw1.c/hi1336.c drafts. No IMX616 driver or
+ * as the s5kgw1.c/hi1336.c drafts. No IMX616 driver or
  * binding exists in the mainline tree (bounded grep, camportfix
  * lane), so this skeleton exists only to carry the sourced node
  * facts below; the DTS node alone would bind nothing.
@@ -72,7 +72,7 @@ static int imx616_power_on(struct device *dev)
 	struct imx616 *imx616 = to_imx616(sd);
 	int ret;
 
-	/* LOS IMX616 setfile: VANA,VDIG,VIO,CREG1 (1ms each), MCLK 1ms,
+	/* Stock IMX616 setfile: VANA,VDIG,VIO,CREG1 (1ms each), MCLK 1ms,
 	 * RESET release 10ms, +5ms A71 guard. */
 	ret = regulator_enable(imx616->supplies[1].consumer); /* vana */
 	if (ret)
@@ -171,7 +171,7 @@ static int imx616_s_stream(struct v4l2_subdev *sd, int enable)
 	ret = pm_runtime_resume_and_get(imx616->dev);
 	if (ret < 0)
 		return ret;
-	/* ponytail: full init table UNKNOWN (DS applies the HAL packet at
+	/* Full init table UNKNOWN (DS applies the HAL packet at
 	 * cam_sensor_core.c cam_sensor_apply_settings). No init fragment
 	 * for IMX616 exists in bounds. Upgrade: apply harvested init
 	 * table + chip-id reg check here. */

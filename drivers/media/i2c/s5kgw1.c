@@ -2,7 +2,7 @@
 /*
  * Driver for Samsung S5KGW1 / Sony IMX682 rear main sensor (A71).
  *
- * DRAFT (lane_camport): modeled on drivers/media/i2c/gc08a3.c structure
+ * DRAFT: modeled on drivers/media/i2c/gc08a3.c structure
  * (v4l2-cci regmap, PM runtime, async subdev). Dual-source slot:
  * GW1 IDs {0x0971, 0xf971} XOR IMX682 ID 0x0682, never both
  * (CAMFULL lane; accept-both per gw1id lane, see ID block below).
@@ -33,7 +33,7 @@
  * SM7125 cam_sensor_util.h:34,41 (GW1P) = 0xf971. Accept both (gw1id lane):
  * masked-variant (mask 0x0fff) unproven, per-tree conventions proven.
  * Probe: accept (raw == 0x0971 || raw == 0xf971) for GW1 slot; log raw.
- * GW1 version reg 0x0002 read (>>8) stays a log/falsifier, not ID reg.
+ * GW1 version reg 0x0002 read (>>8) stays a probe log, not an ID reg.
  * Chip-ID reg addr + sensor_id_mask: UNKNOWN-HAL (probe_info only). */
 #define S5KGW1_CHIP_ID_GW1	0x0971
 #define S5KGW1_CHIP_ID_GW1P	0xf971
@@ -113,7 +113,7 @@ static int s5kgw1_power_on(struct device *dev)
 	struct s5kgw1 *s5kgw1 = to_s5kgw1(sd);
 	int ret;
 
-	/* LOS GW1 setfile order: VANA,VDIG,VIO,VAF (1ms each), RESET
+	/* Stock GW1 setfile order: VANA,VDIG,VIO,VAF (1ms each), RESET
 	 * release (10ms), MCLK (2ms), +5ms A71 guard. custom1 has no
 	 * setfile step on GW1 (flagged follow-up). */
 	ret = regulator_enable(s5kgw1->supplies[2].consumer); /* vana */
@@ -140,7 +140,7 @@ static int s5kgw1_power_on(struct device *dev)
 	if (ret)
 		goto err_vaf;
 	usleep_range(2000, 3000);
-	msleep(5); /* A71 MCLK-I2C timing guard (LOS cam_sensor_core) */
+	msleep(5); /* A71 MCLK-I2C timing guard (stock cam_sensor_core) */
 	return 0;
 
 err_vaf:
@@ -195,7 +195,7 @@ static int s5kgw1_identify_module(struct s5kgw1 *s5kgw1)
 	/* Chip-ID register UNKNOWN-HAL (HAL slave_info, cam_sensor_core.c:464):
 	 * no raw ID read/compare until the HAL harvest lands; accept-list
 	 * {0x0971, 0xf971} is logged. GW1-only sourced read: version reg
-	 * 0x0002 (core.c:1114), logged raw as the bind falsifier. */
+	 * 0x0002 (core.c:1114), logged raw as the bind probe check. */
 	if (s5kgw1->chip == S5KGW1_CHIP_GW1) {
 		ret = cci_read(s5kgw1->regmap, S5KGW1_VERSION_REG, &val, NULL);
 		if (ret)
@@ -229,7 +229,7 @@ static int s5kgw1_s_stream(struct v4l2_subdev *sd, int enable)
 	ret = pm_runtime_resume_and_get(s5kgw1->dev);
 	if (ret < 0)
 		return ret;
-	/* ponytail: full init table UNKNOWN (DS applies the HAL packet at
+	/* Full init table UNKNOWN (DS applies the HAL packet at
 	 * cam_sensor_core.c cam_sensor_apply_settings). The four 1-reg
 	 * MIPI fragments above are baked but are NOT a stream init.
 	 * Upgrade: apply fragments + harvested init table here. */

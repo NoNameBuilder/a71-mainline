@@ -117,8 +117,8 @@ struct s2mu106_dev {
 extern int s2mu106_irq_init(struct s2mu106_dev *s2mu106);
 extern void s2mu106_irq_exit(struct s2mu106_dev *s2mu106);
 
-/* s2mu106 shared i2c API (DN core, mutex + retry x3). Callers pass
- * the parent @0x3D client; its clientdata is struct s2mu106_dev.
+/* s2mu106 shared i2c API (mutex around each transaction). Callers
+ * pass the parent @0x3D client; its clientdata is struct s2mu106_dev.
  */
 extern int s2mu106_read_reg(struct i2c_client *i2c, u8 reg, u8 *dest);
 extern int s2mu106_write_reg(struct i2c_client *i2c, u8 reg, u8 value);

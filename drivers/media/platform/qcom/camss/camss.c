@@ -3823,8 +3823,7 @@ static const struct parent_dev_ops vfe_parent_dev_ops = {
  */
 static int camss_of_parse_endpoint_node(struct device *dev,
 					struct device_node *node,
-					struct camss_async_subdev *csd,
-					struct camss *camss)
+					struct camss_async_subdev *csd)
 {
 	struct csiphy_lanes_cfg *lncfg = &csd->interface.csi2.lane_cfg;
 	struct v4l2_mbus_config_mipi_csi2 *mipi_csi2;
@@ -3845,11 +3844,6 @@ static int camss_of_parse_endpoint_node(struct device *dev,
 		return -EINVAL;
 	}
 
-	if (vep.base.port >= camss->res->csiphy_num) {
-		dev_err(dev, "csiphy port %u out of range (%u)\n",
-			vep.base.port, camss->res->csiphy_num);
-		return -EINVAL;
-	}
 	csd->interface.csiphy_id = vep.base.port;
 
 	mipi_csi2 = &vep.bus.mipi_csi2;
@@ -3864,17 +3858,8 @@ static int camss_of_parse_endpoint_node(struct device *dev,
 		return -ENOMEM;
 
 	for (i = 0; i < lncfg->num_data; i++) {
-		int j;
-
 		lncfg->data[i].pos = mipi_csi2->data_lanes[i];
 		lncfg->data[i].pol = mipi_csi2->lane_polarities[i + 1];
-		/* Reject out-of-range/duplicate lanes instead of silently
-		 * remapping them in csid_get_lane_assign. */
-		if (lncfg->data[i].pos > 3)
-			return -EINVAL;
-		for (j = 0; j < i; j++)
-			if (lncfg->data[j].pos == lncfg->data[i].pos)
-				return -EINVAL;
 	}
 
 	return 0;
@@ -3913,7 +3898,7 @@ static int camss_of_parse_ports(struct camss *camss)
 			goto err_cleanup;
 		}
 
-		ret = camss_of_parse_endpoint_node(dev, node, csd, camss);
+		ret = camss_of_parse_endpoint_node(dev, node, csd);
 		if (ret < 0)
 			goto err_cleanup;
 
@@ -4806,7 +4791,6 @@ static struct platform_driver qcom_camss_driver = {
 	.driver = {
 		.name = "qcom-camss",
 		.of_match_table = camss_dt_match,
-		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.pm = &camss_pm_ops,
 	},
 };

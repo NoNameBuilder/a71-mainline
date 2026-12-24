@@ -17,7 +17,6 @@
 #include <linux/pm_opp.h>
 #include <linux/regmap.h>
 #include <linux/sizes.h>
-#include <linux/spinlock.h>
 #define CREATE_TRACE_POINTS
 #include "trace_icc-bwmon.h"
 
@@ -469,8 +468,6 @@ static void bwmon_clear_counters(struct icc_bwmon *bwmon, bool clear_all)
 	regmap_field_force_write(bwmon->regs[F_CLEAR], val);
 	if (bwmon->data->quirks & BWMON_NEEDS_FORCE_CLEAR)
 		regmap_field_force_write(bwmon->regs[F_CLEAR], 0);
-	/* Counter clear must complete before IRQ clear / other counter ops. */
-	mb();
 }
 
 static void bwmon_clear_irq(struct icc_bwmon *bwmon)
@@ -501,48 +498,23 @@ static void bwmon_clear_irq(struct icc_bwmon *bwmon)
 	regmap_field_force_write(bwmon->regs[F_IRQ_CLEAR], BWMON_IRQ_ENABLE_MASK);
 	if (bwmon->data->quirks & BWMON_NEEDS_FORCE_CLEAR)
 		regmap_field_force_write(bwmon->regs[F_IRQ_CLEAR], 0);
-	if (bwmon->data->quirks & BWMON_HAS_GLOBAL_IRQ) {
-		mb();
+	if (bwmon->data->quirks & BWMON_HAS_GLOBAL_IRQ)
 		regmap_field_force_write(global_irq_clr,
 					 BWMON_V4_GLOBAL_IRQ_ENABLE_ENABLE);
-		mb();
-	}
 }
 
-/* Serializes global-reg RMW across bwmon instances sharing the block. */
-static DEFINE_SPINLOCK(bwmon_global_lock);
-
-static void bwmon_global_irq_update(struct icc_bwmon *bwmon, bool enable)
+static void bwmon_disable(struct icc_bwmon *bwmon)
 {
 	struct regmap_field *global_irq_en;
-	unsigned long flags;
-	unsigned int val = 0;
-
-	if (!(bwmon->data->quirks & BWMON_HAS_GLOBAL_IRQ))
-		return;
 
 	if (bwmon->data->global_regmap_fields)
 		global_irq_en = bwmon->global_regs[F_GLOBAL_IRQ_ENABLE];
 	else
 		global_irq_en = bwmon->regs[F_GLOBAL_IRQ_ENABLE];
 
-	spin_lock_irqsave(&bwmon_global_lock, flags);
-	regmap_field_read(global_irq_en, &val);
-	if (enable)
-		val |= BWMON_V4_GLOBAL_IRQ_ENABLE_ENABLE;
-	else
-		val &= ~BWMON_V4_GLOBAL_IRQ_ENABLE_ENABLE;
-	regmap_field_write(global_irq_en, val);
-	spin_unlock_irqrestore(&bwmon_global_lock, flags);
-
-	/* Make sure global irq enable/disable completes before local ops. */
-	mb();
-}
-
-static void bwmon_disable(struct icc_bwmon *bwmon)
-{
 	/* Disable interrupts. Strict ordering, see bwmon_clear_irq(). */
-	bwmon_global_irq_update(bwmon, false);
+	if (bwmon->data->quirks & BWMON_HAS_GLOBAL_IRQ)
+		regmap_field_write(global_irq_en, 0x0);
 	regmap_field_write(bwmon->regs[F_IRQ_ENABLE], 0x0);
 
 	/*
@@ -554,8 +526,17 @@ static void bwmon_disable(struct icc_bwmon *bwmon)
 
 static void bwmon_enable(struct icc_bwmon *bwmon, unsigned int irq_enable)
 {
+	struct regmap_field *global_irq_en;
+
+	if (bwmon->data->global_regmap_fields)
+		global_irq_en = bwmon->global_regs[F_GLOBAL_IRQ_ENABLE];
+	else
+		global_irq_en = bwmon->regs[F_GLOBAL_IRQ_ENABLE];
+
 	/* Enable interrupts */
-	bwmon_global_irq_update(bwmon, true);
+	if (bwmon->data->quirks & BWMON_HAS_GLOBAL_IRQ)
+		regmap_field_write(global_irq_en,
+				   BWMON_V4_GLOBAL_IRQ_ENABLE_ENABLE);
 
 	regmap_field_write(bwmon->regs[F_IRQ_ENABLE], irq_enable);
 
@@ -640,9 +621,7 @@ static irqreturn_t bwmon_intr(int irq, void *dev_id)
 		 * BWMON_ZONE_MAX() registers to find the highest value.
 		 * Such case is currently ignored.
 		 */
-		bwmon_clear_irq(bwmon);
-		bwmon_enable(bwmon, BWMON_IRQ_ENABLE_MASK);
-		return IRQ_HANDLED;
+		return IRQ_NONE;
 	}
 
 	bwmon_disable(bwmon);
@@ -653,10 +632,8 @@ static irqreturn_t bwmon_intr(int irq, void *dev_id)
 	 * window.  Downstream kernel for BWMONv4 (called BWMON type 2 in
 	 * downstream) always increments the max bytes count by one.
 	 */
-	if (regmap_field_read(bwmon->regs[F_ZONE0_MAX + zone], &max)) {
-		bwmon_enable(bwmon, BWMON_IRQ_ENABLE_MASK);
+	if (regmap_field_read(bwmon->regs[F_ZONE0_MAX + zone], &max))
 		return IRQ_NONE;
-	}
 
 	max += 1;
 	max *= bwmon->data->count_unit_kb;
@@ -679,12 +656,8 @@ static irqreturn_t bwmon_intr_thread(int irq, void *dev_id)
 	if (IS_ERR(target_opp) && PTR_ERR(target_opp) == -ERANGE)
 		target_opp = dev_pm_opp_find_bw_floor(bwmon->dev, &bw_kbps, 0);
 
-	if (IS_ERR(target_opp)) {
-		bwmon_clear_counters(bwmon, false);
-		bwmon_clear_irq(bwmon);
-		bwmon_enable(bwmon, BWMON_IRQ_ENABLE_MASK);
+	if (IS_ERR(target_opp))
 		return IRQ_HANDLED;
-	}
 
 	bwmon->target_kbps = bw_kbps;
 
@@ -716,8 +689,8 @@ static irqreturn_t bwmon_intr_thread(int irq, void *dev_id)
 	if (bwmon->target_kbps == bwmon->current_kbps)
 		goto out;
 
-	if (!dev_pm_opp_set_opp(bwmon->dev, target_opp))
-		bwmon->current_kbps = bwmon->target_kbps;
+	dev_pm_opp_set_opp(bwmon->dev, target_opp);
+	bwmon->current_kbps = bwmon->target_kbps;
 
 out:
 	dev_pm_opp_put(target_opp);
@@ -895,10 +868,10 @@ static const struct of_device_id bwmon_of_match[] = {
 	/* Compatibles kept for legacy reasons */
 	{ .compatible = "qcom,sc7280-cpu-bwmon", .data = &sdm845_cpu_bwmon_data },
 	{ .compatible = "qcom,sc8280xp-cpu-bwmon", .data = &sdm845_cpu_bwmon_data },
-	{ .compatible = "qcom,sm8550-cpu-bwmon", .data = &sdm845_cpu_bwmon_data },
 	{ .compatible = "qcom,sm7150-cpu-bwmon", .data = &sdm845_cpu_bwmon_data },
 	{ .compatible = "qcom,sm7150-npu-bwmon", .data = &sdm845_cpu_bwmon_data },
 	{ .compatible = "qcom,sm7150-llcc-bwmon", .data = &sc7280_llcc_bwmon_data },
+	{ .compatible = "qcom,sm8550-cpu-bwmon", .data = &sdm845_cpu_bwmon_data },
 	{}
 };
 MODULE_DEVICE_TABLE(of, bwmon_of_match);
@@ -909,7 +882,6 @@ static struct platform_driver bwmon_driver = {
 	.driver = {
 		.name = "qcom-bwmon",
 		.of_match_table = bwmon_of_match,
-		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 };
 module_platform_driver(bwmon_driver);

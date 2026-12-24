@@ -11,7 +11,6 @@
 #include <linux/err.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
-#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
@@ -23,35 +22,11 @@
 struct bcl_device {
 	struct notifier_block			psy_nb;
 	struct work_struct			soc_eval_work;
-	long int				trip_temp;
-	int					trip_val;
-	struct mutex				state_trans_lock;
-	bool					irq_enabled;
 	struct thermal_zone_device		*tz_dev;
 	struct thermal_zone_device_ops		ops;
 };
 
 static struct bcl_device *bcl_perph;
-
-static int bcl_set_soc(struct thermal_zone_device *tz, int low, int high)
-{
-	if (low == bcl_perph->trip_temp)
-		return 0;
-
-	mutex_lock(&bcl_perph->state_trans_lock);
-	pr_debug("low soc threshold:%d\n", low);
-	bcl_perph->trip_temp = low;
-	if (low == INT_MIN) {
-		bcl_perph->irq_enabled = false;
-		goto unlock_and_exit;
-	}
-	bcl_perph->irq_enabled = true;
-	schedule_work(&bcl_perph->soc_eval_work);
-
-unlock_and_exit:
-	mutex_unlock(&bcl_perph->state_trans_lock);
-	return 0;
-}
 
 static int bcl_read_soc_val(int *val)
 {
@@ -79,30 +54,22 @@ static int bcl_read_soc_val(int *val)
 
 static int bcl_read_soc(struct thermal_zone_device *tz, int *val)
 {
-	return bcl_read_soc_val(val);
+	int percentage;
+	int ret;
+
+	ret = bcl_read_soc_val(&percentage);
+	if (ret)
+		return ret;
+	/* Negate so falling battery percentage crosses a rising thermal trip. */
+	*val = -percentage;
+	return 0;
 }
 
 static void bcl_evaluate_soc(struct work_struct *work)
 {
-	int battery_percentage;
-
-	if (bcl_read_soc_val(&battery_percentage))
-		return;
-
-	mutex_lock(&bcl_perph->state_trans_lock);
-	if (!bcl_perph->irq_enabled)
-		goto eval_exit;
-	if (battery_percentage > bcl_perph->trip_temp)
-		goto eval_exit;
-
-	bcl_perph->trip_val = battery_percentage;
-	mutex_unlock(&bcl_perph->state_trans_lock);
-	thermal_zone_device_update(bcl_perph->tz_dev,
-			THERMAL_EVENT_UNSPECIFIED);
-
-	return;
-eval_exit:
-	mutex_unlock(&bcl_perph->state_trans_lock);
+	if (bcl_perph->tz_dev)
+		thermal_zone_device_update(bcl_perph->tz_dev,
+				THERMAL_EVENT_UNSPECIFIED);
 }
 
 static int battery_supply_callback(struct notifier_block *nb,
@@ -137,9 +104,7 @@ static int bcl_soc_probe(struct platform_device *pdev)
 	if (!bcl_perph)
 		return -ENOMEM;
 
-	mutex_init(&bcl_perph->state_trans_lock);
 	bcl_perph->ops.get_temp = bcl_read_soc;
-	bcl_perph->ops.set_trips = bcl_set_soc;
 	INIT_WORK(&bcl_perph->soc_eval_work, bcl_evaluate_soc);
 	bcl_perph->psy_nb.notifier_call = battery_supply_callback;
 	ret = power_supply_reg_notifier(&bcl_perph->psy_nb);

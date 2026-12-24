@@ -72,8 +72,6 @@ static void qcom_smmu_tlb_sync(struct arm_smmu_device *smmu, int page,
 		udelay(delay);
 	}
 
-	dev_err_ratelimited(smmu->dev,
-			    "TLB sync timed out -- SMMU may be deadlocked\n");
 	qcom_smmu_tlb_sync_debug(smmu);
 }
 

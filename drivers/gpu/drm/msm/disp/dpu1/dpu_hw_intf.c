@@ -527,15 +527,6 @@ static void dpu_hw_intf_vsync_sel_v8(struct dpu_hw_intf *intf,
 	dpu_hw_intf_vsync_sel(intf, cfg);
 }
 
-/* Clear-only (no drain poll): see pp clear counterpart. */
-static void dpu_hw_intf_clear_autorefresh(struct dpu_hw_intf *intf)
-{
-	if (!dpu_hw_intf_get_autorefresh_config(intf, NULL))
-		return;
-	dpu_hw_intf_connect_external_te(intf, false);
-	dpu_hw_intf_setup_autorefresh_config(intf, 0, false);
-}
-
 static void dpu_hw_intf_disable_autorefresh(struct dpu_hw_intf *intf,
 					    uint32_t encoder_id, u16 vdisplay)
 {
@@ -652,7 +643,6 @@ struct dpu_hw_intf *dpu_hw_intf_init(struct drm_device *dev,
 		else
 			c->ops.vsync_sel = dpu_hw_intf_vsync_sel;
 		c->ops.disable_autorefresh = dpu_hw_intf_disable_autorefresh;
-		c->ops.clear_autorefresh = dpu_hw_intf_clear_autorefresh;
 	}
 
 	/* Technically, INTF_CONFIG2 is present for DPU 5.0+, but

@@ -52,7 +52,6 @@
 #define DISPCC_XO_CLK_SRC			40
 #define DISPCC_SLEEP_CLK			41
 #define DISPCC_SLEEP_CLK_SRC			42
-#define DISPCC_XO_CLK				43
 
 /* DISPCC GDSCR */
 #define MDSS_GDSC				0

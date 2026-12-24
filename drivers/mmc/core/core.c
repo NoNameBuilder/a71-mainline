@@ -998,7 +998,6 @@ void mmc_set_initial_state(struct mmc_host *host)
 	host->ios.bus_width = MMC_BUS_WIDTH_1;
 	host->ios.timing = MMC_TIMING_LEGACY;
 	host->ios.drv_type = 0;
-	host->ios.signal_voltage = MMC_SIGNAL_VOLTAGE_330;
 	host->ios.enhanced_strobe = false;
 
 	/*

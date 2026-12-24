@@ -154,18 +154,10 @@ static void sm8250_add_be_ops(struct snd_soc_card *card)
 		if (link->no_pcm == 1) {
 			link->init = sm8250_snd_init;
 			link->exit = sm8250_snd_exit;
-			/*
-			 * bt-sco dummy codec DAIs run at 8/16 kHz mono; the
-			 * generic 48 kHz/2ch BE fixup breaks them, so skip
-			 * the fixup for bt-sco links only.
-			 */
-			if (link->num_codecs && link->codecs[0].dai_name &&
-			    (!strcmp(link->codecs[0].dai_name, "bt-sco-pcm") ||
-			     !strcmp(link->codecs[0].dai_name, "bt-sco-pcm-wb")))
-				dev_info(card->dev,
-					 "%s: bt-sco link, skipping 48kHz/2ch BE fixup\n",
-					 link->name);
-			else
+			/* bt-sco runs at 8/16 kHz mono; skip the 48 kHz/2ch fixup. */
+			if (!link->num_codecs || !link->codecs[0].dai_name ||
+			    (strcmp(link->codecs[0].dai_name, "bt-sco-pcm") &&
+			     strcmp(link->codecs[0].dai_name, "bt-sco-pcm-wb")))
 				link->be_hw_params_fixup =
 					sm8250_be_hw_params_fixup;
 			link->ops = &sm8250_be_ops;
@@ -219,7 +211,6 @@ static struct platform_driver snd_sm8250_driver = {
 	.driver = {
 		.name = "snd-sm8250",
 		.of_match_table = snd_sm8250_dt_match,
-		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 	},
 };
 module_platform_driver(snd_sm8250_driver);

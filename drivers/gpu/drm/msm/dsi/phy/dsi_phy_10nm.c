@@ -7,6 +7,7 @@
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/iopoll.h>
+#include <linux/of.h>
 #include <linux/pm_runtime.h>
 
 #include "dsi_phy.h"
@@ -203,8 +204,9 @@ static void dsi_pll_ssc_commit(struct dsi_pll_10nm *pll, struct dsi_pll_config *
 		       base + REG_DSI_10nm_PHY_PLL_SSC_DIV_ADJPER_HIGH_1);
 		writel(SSC_EN | (config->ssc_center ? SSC_CENTER : 0),
 		       base + REG_DSI_10nm_PHY_PLL_SSC_CONTROL);
-	} else {
-		/* SSC disabled: clear any LK-left SSC_EN (stale stepsize). */
+	} else if (of_device_is_compatible(pll->phy->pdev->dev.of_node->parent,
+					   "qcom,sm7150-mdss")) {
+		/* SM7150: clear any bootloader-left SSC_EN (stale stepsize). */
 		writel(0, base + REG_DSI_10nm_PHY_PLL_SSC_CONTROL);
 	}
 }
@@ -315,7 +317,9 @@ static int dsi_pll_10nm_vco_set_rate(struct clk_hw *hw, unsigned long rate,
 
 	dsi_pll_calc_ssc(pll_10nm, &config);
 
-	dsi_pll_init_val(pll_10nm);
+	if (of_device_is_compatible(pll_10nm->phy->pdev->dev.of_node->parent,
+				    "qcom,sm7150-mdss"))
+		dsi_pll_init_val(pll_10nm);
 
 	dsi_pll_commit(pll_10nm, &config);
 
@@ -752,9 +756,13 @@ static int dsi_pll_10nm_init(struct msm_dsi_phy *phy)
 	phy->vco_hw = &pll_10nm->clk_hw;
 
 	/* TODO: Remove this when we have proper display handover support */
-	ret = pm_runtime_resume_and_get(&pdev->dev);
-	if (ret)
-		return ret;
+	if (pdev->dev.of_node && pdev->dev.of_node->parent &&
+	    of_device_is_compatible(pdev->dev.of_node->parent,
+				    "qcom,sm7150-mdss")) {
+		ret = pm_runtime_resume_and_get(&pdev->dev);
+		if (ret)
+			return ret;
+	}
 
 	msm_dsi_phy_pll_save_state(phy);
 
@@ -765,7 +773,10 @@ static int dsi_pll_10nm_init(struct msm_dsi_phy *phy)
 	if (!dsi_pll_10nm_vco_recalc_rate(&pll_10nm->clk_hw, VCO_REF_CLK_RATE))
 		pll_10nm->vco_current_rate = pll_10nm->phy->cfg->min_pll_rate;
 
-	pm_runtime_put_sync(&pdev->dev);
+	if (pdev->dev.of_node && pdev->dev.of_node->parent &&
+	    of_device_is_compatible(pdev->dev.of_node->parent,
+				    "qcom,sm7150-mdss"))
+		pm_runtime_put_sync(&pdev->dev);
 
 	return 0;
 }
@@ -865,12 +876,18 @@ static int dsi_10nm_phy_enable(struct msm_dsi_phy *phy,
 		return -EINVAL;
 	}
 
-	/* Samsung S6E3FA9 stock training at 1.1765 Gbps uses
-	 * clk_trail=10, clk_pre=59 (v3 formula gives 12/63). */
-	if ((clk_req->bitclk_rate > 1176400000 &&
-	     clk_req->bitclk_rate < 1176600000) ||
-	    (clk_req->bitclk_rate > 1199900000 &&
-	     clk_req->bitclk_rate < 1200100000)) {
+	/*
+	 * A71 panels: S6E3FA9 UM06 at 1.1765 Gbps and S6E3FA9 UK01 /
+	 * ANA6705 at 1.2 Gbps use stock PHY training values that differ
+	 * from the generic v3 timing calculation (clk_trail 10 vs 12,
+	 * clk_pre 59 vs 63). Limit this to the SM7150 MDSS.
+	 */
+	if (of_device_is_compatible(phy->pdev->dev.of_node->parent,
+				    "qcom,sm7150-mdss") &&
+	    ((clk_req->bitclk_rate > 1176400000 &&
+	      clk_req->bitclk_rate < 1176600000) ||
+	     (clk_req->bitclk_rate > 1199900000 &&
+	      clk_req->bitclk_rate < 1200100000))) {
 		timing->clk_trail = 10;
 		timing->clk_zero = 39;
 		timing->hs_zero = 37;

@@ -52,12 +52,6 @@ properties:
   fuelgauge,capacity_full:
     $ref: /schemas/types.yaml#/definitions/uint32
     description: Full battery capacity in 0.1%
-  fuelgauge,low_voltage_limit:
-    $ref: /schemas/types.yaml#/definitions/uint32
-    description: Low voltage limit in mV
-  fuelgauge,low_voltage_limit_lowtemp:
-    $ref: /schemas/types.yaml#/definitions/uint32
-    description: Low voltage limit at low temperature in mV
 
   battery,battery_data:
     $ref: /schemas/types.yaml#/definitions/uint32-array

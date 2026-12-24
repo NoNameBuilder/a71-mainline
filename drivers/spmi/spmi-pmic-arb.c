@@ -318,6 +318,7 @@ static int pmic_arb_wait_for_done(struct spmi_controller *ctrl,
 			if (status & PMIC_ARB_STATUS_FAILURE) {
 				dev_err(&ctrl->dev, "%s: %#x %#x: transaction failed (%#x) reg: 0x%x\n",
 					__func__, sid, addr, status, offset);
+				WARN_ON(1);
 				return -EIO;
 			}
 
@@ -1750,11 +1751,8 @@ static int spmi_pmic_arb_bus_init(struct platform_device *pdev,
 	dev_set_name(&ctrl->dev, "spmi-%d", bus_index);
 
 	ret = devm_spmi_controller_add(dev, ctrl);
-	if (ret) {
-		irq_set_chained_handler_and_data(bus->irq, NULL, NULL);
-		irq_domain_remove(bus->domain);
+	if (ret)
 		return ret;
-	}
 
 	pmic_arb->buses_available++;
 
@@ -1810,8 +1808,6 @@ static int spmi_pmic_arb_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "core");
-	if (!res)
-		return -ENODEV;
 	core = devm_ioremap(dev, res->start, resource_size(res));
 	if (!core)
 		return -ENOMEM;

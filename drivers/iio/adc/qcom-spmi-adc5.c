@@ -830,11 +830,9 @@ static int adc5_get_fw_data(struct adc5_chip *adc)
 	struct iio_chan_spec *iio_chan;
 	struct adc5_channel_prop prop, *chan_props;
 	unsigned int index = 0;
-	struct fwnode_handle *child;
 	int ret;
 
-	fwnode_for_each_available_child_node(adc->dev->fwnode, child)
-		adc->nchannels++;
+	adc->nchannels = device_get_child_node_count(adc->dev);
 	if (!adc->nchannels)
 		return dev_err_probe(adc->dev, -EINVAL, "no channels defined\n");
 
@@ -854,7 +852,7 @@ static int adc5_get_fw_data(struct adc5_chip *adc)
 	if (!adc->data)
 		adc->data = &adc5_data_pmic;
 
-	fwnode_for_each_available_child_node_scoped(adc->dev->fwnode, child) {
+	device_for_each_child_node_scoped(adc->dev, child) {
 		ret = adc5_get_fw_channel_data(adc, &prop, child, adc->data);
 		if (ret)
 			return ret;
@@ -929,9 +927,7 @@ static int adc5_probe(struct platform_device *pdev)
 	indio_dev->channels = adc->iio_chans;
 	indio_dev->num_channels = adc->nchannels;
 
-	ret = devm_iio_device_register(dev, indio_dev);
-
-	return ret;
+	return devm_iio_device_register(dev, indio_dev);
 }
 
 static struct platform_driver adc5_driver = {

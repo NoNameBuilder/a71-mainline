@@ -120,64 +120,82 @@ struct s2mu106_charger_data {
 static char *s2mu106_supplied_to[] = { "battery", };
 
 /* s2mu106_read_reg/write_reg/update_reg: MFD core exports
- * (drivers/mfd/s2mu106.c), same signatures, now locked + retried
- * on the shared parent @0x3D client. Local copies deleted.
+ * (drivers/mfd/s2mu106.c), same signatures, locked on the shared
+ * parent @0x3D client. Local copies deleted.
  */
-static void s2mu106_set_mode(struct s2mu106_charger_data *charger, u8 mode)
+static int s2mu106_set_mode(struct s2mu106_charger_data *charger, u8 mode)
 {
-	s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL0, mode, REG_MODE_MASK);
+	return s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL0, mode,
+				  REG_MODE_MASK);
 }
 
-static void s2mu106_enable_charger_switch(struct s2mu106_charger_data *charger,
-					  int onoff)
+static int s2mu106_enable_charger_switch(struct s2mu106_charger_data *charger,
+					 int onoff)
 {
+	int ret;
+
 	if (charger->flash_active)
-		return;
+		return 0;
 
 	if (onoff > 0) {
-		s2mu106_set_mode(charger, REG_MODE_CHG | REG_MODE_BUCK);
+		ret = s2mu106_set_mode(charger, REG_MODE_CHG | REG_MODE_BUCK);
+		if (ret)
+			return ret;
 		/* timer fault set 16hr (max) */
-		s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL13,
-				   S2MU106_FC_CHG_TIMER_16hr << 3,
-				   MASK(3, 3));
-	} else {
-		s2mu106_set_mode(charger, REG_MODE_BUCK);
+		return s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL13,
+					  S2MU106_FC_CHG_TIMER_16hr << 3,
+					  MASK(3, 3));
 	}
+
+	return s2mu106_set_mode(charger, REG_MODE_BUCK);
 }
 
-static void s2mu106_set_flash_mode(struct s2mu106_charger_data *charger,
-				   bool enable)
+static int s2mu106_set_flash_mode(struct s2mu106_charger_data *charger,
+				  bool enable)
 {
 	u8 mode;
+	int ret;
 
 	mutex_lock(&charger->lock);
 	if (charger->flash_active == enable) {
 		mutex_unlock(&charger->lock);
-		return;
+		return 0;
 	}
 
 	if (enable) {
-		charger->flash_active = true;
-		s2mu106_update_reg(charger->i2c, 0x3A, 0x03, 0x03);
+		ret = s2mu106_update_reg(charger->i2c, 0x3A, 0x03, 0x03);
+		if (ret)
+			goto out;
 		usleep_range(1000, 1100);
-		s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL0, 0,
-				   REG_MODE_MASK);
-		s2mu106_update_reg(charger->i2c, 0x3A, 0x01, 0x03);
+		ret = s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL0, 0,
+					 REG_MODE_MASK);
+		if (ret)
+			goto out;
+		ret = s2mu106_update_reg(charger->i2c, 0x3A, 0x01, 0x03);
+		if (ret)
+			goto out;
+		charger->flash_active = true;
 	} else {
-		charger->flash_active = false;
-		s2mu106_update_reg(charger->i2c, 0x3A, 0x01, 0x03);
+		ret = s2mu106_update_reg(charger->i2c, 0x3A, 0x01, 0x03);
+		if (ret)
+			goto out;
 		if (charger->otg_on)
 			mode = REG_MODE_OTG | REG_MODE_BUCK;
 		else
 			mode = REG_MODE_BUCK |
 			       (charger->is_charging ? REG_MODE_CHG : 0);
-		s2mu106_set_mode(charger, mode);
+		ret = s2mu106_set_mode(charger, mode);
+		if (ret)
+			goto out;
+		charger->flash_active = false;
 	}
+out:
 	mutex_unlock(&charger->lock);
+	return ret;
 }
 
-static void s2mu106_set_chgin_input_current(struct s2mu106_charger_data *charger,
-					    int input_current)
+static int s2mu106_set_chgin_input_current(struct s2mu106_charger_data *charger,
+					   int input_current)
 {
 	u8 data;
 
@@ -188,12 +206,12 @@ static void s2mu106_set_chgin_input_current(struct s2mu106_charger_data *charger
 	else
 		data = (input_current - 50) / 25;
 
-	s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL1, data,
-			   INPUT_CURRENT_LIMIT_MASK);
+	return s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL1, data,
+				  INPUT_CURRENT_LIMIT_MASK);
 }
 
-static void s2mu106_set_wcin_input_current(struct s2mu106_charger_data *charger,
-					   int input_current)
+static int s2mu106_set_wcin_input_current(struct s2mu106_charger_data *charger,
+					  int input_current)
 {
 	u8 data;
 
@@ -204,17 +222,17 @@ static void s2mu106_set_wcin_input_current(struct s2mu106_charger_data *charger,
 	else
 		data = ((input_current - 125) / 25) + 3;
 
-	s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL2, data,
-			   INPUT_CURRENT_LIMIT_MASK);
+	return s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL2, data,
+				  INPUT_CURRENT_LIMIT_MASK);
 }
 
-static void s2mu106_set_input_current_limit(struct s2mu106_charger_data *charger,
-					    int input_current)
+static int s2mu106_set_input_current_limit(struct s2mu106_charger_data *charger,
+					   int input_current)
 {
 	if (is_wireless_type(charger->cable_type))
-		s2mu106_set_wcin_input_current(charger, input_current);
-	else
-		s2mu106_set_chgin_input_current(charger, input_current);
+		return s2mu106_set_wcin_input_current(charger, input_current);
+
+	return s2mu106_set_chgin_input_current(charger, input_current);
 }
 
 static int s2mu106_get_input_current_limit(struct s2mu106_charger_data *charger)
@@ -222,10 +240,11 @@ static int s2mu106_get_input_current_limit(struct s2mu106_charger_data *charger)
 	u8 reg = is_wireless_type(charger->cable_type) ?
 		S2MU106_CHG_CTRL2 : S2MU106_CHG_CTRL1;
 	u8 data;
-	int input_current;
+	int ret, input_current;
 
-	if (s2mu106_read_reg(charger->i2c, reg, &data) < 0)
-		return 0;
+	ret = s2mu106_read_reg(charger->i2c, reg, &data);
+	if (ret < 0)
+		return ret;
 	data &= INPUT_CURRENT_LIMIT_MASK;
 
 	if (is_wireless_type(charger->cable_type)) {
@@ -240,8 +259,8 @@ static int s2mu106_get_input_current_limit(struct s2mu106_charger_data *charger)
 	return input_current;
 }
 
-static void s2mu106_set_fast_charging_current(struct s2mu106_charger_data *charger,
-					      int charging_current)
+static int s2mu106_set_fast_charging_current(struct s2mu106_charger_data *charger,
+					     int charging_current)
 {
 	u8 data;
 
@@ -252,24 +271,26 @@ static void s2mu106_set_fast_charging_current(struct s2mu106_charger_data *charg
 	else
 		data = 0x3D;
 
-	s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL7, data,
-			   FAST_CHARGING_CURRENT_MASK);
+	return s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL7, data,
+				  FAST_CHARGING_CURRENT_MASK);
 }
 
 static int s2mu106_get_fast_charging_current(struct s2mu106_charger_data *charger)
 {
 	u8 data;
+	int ret;
 
-	if (s2mu106_read_reg(charger->i2c, S2MU106_CHG_CTRL7, &data) < 0)
-		return 0;
+	ret = s2mu106_read_reg(charger->i2c, S2MU106_CHG_CTRL7, &data);
+	if (ret < 0)
+		return ret;
 	data &= FAST_CHARGING_CURRENT_MASK;
 	if (data > 0x3F)
 		data = 0x3F;
 	return (data + 1) * 50;
 }
 
-static void s2mu106_set_topoff_current(struct s2mu106_charger_data *charger,
-				       int eoc_1st_2nd, int current_limit)
+static int s2mu106_set_topoff_current(struct s2mu106_charger_data *charger,
+				      int eoc_1st_2nd, int current_limit)
 {
 	int data;
 
@@ -281,19 +302,21 @@ static void s2mu106_set_topoff_current(struct s2mu106_charger_data *charger,
 		data = 0x0F;
 
 	if (eoc_1st_2nd == 1)
-		s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL10, data << 4,
-				   FIRST_TOPOFF_CURRENT_MASK);
-	else
-		s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL10, data,
-				   MASK(4, 0));
+		return s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL10,
+					  data << 4, FIRST_TOPOFF_CURRENT_MASK);
+
+	return s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL10, data,
+				  MASK(4, 0));
 }
 
 static int s2mu106_get_topoff_setting(struct s2mu106_charger_data *charger)
 {
 	u8 data;
+	int ret;
 
-	if (s2mu106_read_reg(charger->i2c, S2MU106_CHG_CTRL10, &data) < 0)
-		return 0;
+	ret = s2mu106_read_reg(charger->i2c, S2MU106_CHG_CTRL10, &data);
+	if (ret < 0)
+		return ret;
 	data &= FIRST_TOPOFF_CURRENT_MASK;
 	data >>= 4;
 	if (data > 0x0F)
@@ -301,8 +324,8 @@ static int s2mu106_get_topoff_setting(struct s2mu106_charger_data *charger)
 	return data * 25 + 100;
 }
 
-static void s2mu106_set_regulation_voltage(struct s2mu106_charger_data *charger,
-					   int float_voltage)
+static int s2mu106_set_regulation_voltage(struct s2mu106_charger_data *charger,
+					  int float_voltage)
 {
 	u8 data;
 
@@ -313,15 +336,18 @@ static void s2mu106_set_regulation_voltage(struct s2mu106_charger_data *charger,
 	else
 		data = 0x7f;
 
-	s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL5, data,
-			   SET_VF_VBAT_MASK);
+	return s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL5, data,
+				  SET_VF_VBAT_MASK);
 }
 
 static int s2mu106_get_regulation_voltage(struct s2mu106_charger_data *charger)
 {
 	u8 reg_data = 0;
+	int ret;
 
-	s2mu106_read_reg(charger->i2c, S2MU106_CHG_CTRL5, &reg_data);
+	ret = s2mu106_read_reg(charger->i2c, S2MU106_CHG_CTRL5, &reg_data);
+	if (ret < 0)
+		return ret;
 	reg_data &= 0x7F;
 	return reg_data * 5 + 3900;
 }
@@ -330,14 +356,18 @@ static int s2mu106_get_regulation_voltage(struct s2mu106_charger_data *charger)
  * if STATUS1 fault field shows WD_SUSPEND/WD_RST while charging,
  * toggle the charger switch off->on to recover.
  */
-static void s2mu106_wdt_clear(struct s2mu106_charger_data *charger)
+static int s2mu106_wdt_clear(struct s2mu106_charger_data *charger)
 {
 	u8 reg_data, chg_fault_status;
+	int ret;
 
-	s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL12, 1, WDT_CLR_MASK);
-
-	if (s2mu106_read_reg(charger->i2c, S2MU106_CHG_STATUS1, &reg_data) < 0)
-		return;
+	ret = s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL12, 1,
+				 WDT_CLR_MASK);
+	if (ret < 0)
+		return ret;
+	ret = s2mu106_read_reg(charger->i2c, S2MU106_CHG_STATUS1, &reg_data);
+	if (ret < 0)
+		return ret;
 	chg_fault_status = (reg_data & CHG_FAULT_STATUS_MASK) >>
 		CHG_FAULT_STATUS_SHIFT;
 
@@ -346,9 +376,11 @@ static void s2mu106_wdt_clear(struct s2mu106_charger_data *charger)
 		dev_warn(&charger->i2c->dev,
 			 "watchdog fault status(0x%02x,%d), toggle charger\n",
 			 reg_data, chg_fault_status);
-		s2mu106_enable_charger_switch(charger, false);
-		s2mu106_enable_charger_switch(charger, true);
+		ret = s2mu106_enable_charger_switch(charger, false);
+		if (!ret)
+			ret = s2mu106_enable_charger_switch(charger, true);
 	}
+	return ret;
 }
 
 /* Kick the 80s charger watchdog every 25s while charging. */
@@ -359,8 +391,13 @@ static void s2mu106_wdt_work(struct work_struct *work)
 	struct s2mu106_charger_data *charger =
 		container_of(work, struct s2mu106_charger_data, wdt_work.work);
 
-	if (charger->is_charging)
-		s2mu106_wdt_clear(charger);
+	if (charger->is_charging) {
+		int ret = s2mu106_wdt_clear(charger);
+
+		if (ret < 0)
+			dev_err(&charger->i2c->dev, "watchdog clear failed: %d\n",
+				ret);
+	}
 
 	if (!charger->wdt_stopping)
 		schedule_delayed_work(&charger->wdt_work,
@@ -401,9 +438,19 @@ static void s2mu106_jeita_work(struct work_struct *work)
 
 	if (charger->is_charging) {
 		temp = s2mu106_jeita_fg_temp(charger);
-		if (temp < 0)
-			goto skip_poll;
-		if (charger->jeita_tapered ?
+		if (temp < 0) {
+			/* Telemetry loss: fall back to the conservative taper. */
+			dev_warn_ratelimited(&charger->i2c->dev,
+				"JEITA battery temperature unavailable (%d), tapering\n",
+				temp);
+			taper = true;
+			want_in = S2MU106_JEITA_INPUT_MA;
+			if (charger->input_current > 0)
+				want_in = min(want_in, charger->input_current);
+			want_chg = S2MU106_JEITA_CHARGING_MA;
+			if (charger->charging_current > 0)
+				want_chg = min(want_chg, charger->charging_current);
+		} else if (charger->jeita_tapered ?
 			   temp > S2MU106_JEITA_EXIT_DECI :
 			   temp >= S2MU106_JEITA_ENTER_DECI) {
 			taper = true;
@@ -424,10 +471,13 @@ static void s2mu106_jeita_work(struct work_struct *work)
 				"JEITA taper %s temp=%d in=%d chg=%d\n",
 				taper ? "on" : "off", temp, want_in, want_chg);
 		/* reassert every poll: external psy writes must not undo it */
-		s2mu106_set_input_current_limit(charger, want_in);
-		if (!is_wireless_type(charger->cable_type))
-			s2mu106_set_fast_charging_current(charger, want_chg);
-		charger->jeita_tapered = taper;
+		if (s2mu106_set_input_current_limit(charger, want_in) ||
+		    (!is_wireless_type(charger->cable_type) &&
+		     s2mu106_set_fast_charging_current(charger, want_chg)))
+			dev_warn_ratelimited(&charger->i2c->dev,
+				"JEITA taper write failed\n");
+		else
+			charger->jeita_tapered = taper;
 	}
 
 skip_poll:
@@ -436,53 +486,92 @@ skip_poll:
 				      msecs_to_jiffies(S2MU106_JEITA_POLL_MS));
 }
 
-static bool s2mu106_chg_init(struct s2mu106_charger_data *charger)
+static int s2mu106_chg_init(struct s2mu106_charger_data *charger)
 {
 	u8 temp;
+	int ret;
 
-	s2mu106_update_reg(charger->i2c, 0x8b, 0x00, 0x01 << 4);
+	ret = s2mu106_update_reg(charger->i2c, 0x8b, 0x00, 0x01 << 4);
+	if (ret)
+		return ret;
 	/* watchdog timer to 80s, enable, charging-off only */
-	s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL12, 0x00, WDT_CLR_MASK);
-	s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL12,
-			   S2MU106_WDT_TIMER_80s << 1, WDT_TIME_MASK);
-	s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL12,
-			   ENABLE << 4 | DISABLE << 5,
-			   SET_EN_WDT_MASK | SET_EN_WDT_AP_RESET_MASK);
-	s2mu106_read_reg(charger->i2c, S2MU106_CHG_CTRL12, &temp);
+	ret = s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL12, 0x00, WDT_CLR_MASK);
+	if (ret)
+		return ret;
+	ret = s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL12,
+				 S2MU106_WDT_TIMER_80s << 1, WDT_TIME_MASK);
+	if (ret)
+		return ret;
+	ret = s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL12,
+				 ENABLE << 4 | DISABLE << 5,
+				 SET_EN_WDT_MASK | SET_EN_WDT_AP_RESET_MASK);
+	if (ret)
+		return ret;
+	ret = s2mu106_read_reg(charger->i2c, S2MU106_CHG_CTRL12, &temp);
+	if (ret)
+		return ret;
 	dev_dbg(&charger->i2c->dev, "WDT CTRL12: 0x%x\n", temp);
 
 	/* VSSH LDO enable even if vbusdet vol drop */
-	s2mu106_update_reg(charger->i2c, 0x3C, 0x30, 0x30);
+	ret = s2mu106_update_reg(charger->i2c, 0x3C, 0x30, 0x30);
+	if (ret)
+		return ret;
 	/* ICR disable */
-	s2mu106_update_reg(charger->i2c, 0x7D, 0x02, 0x02);
+	ret = s2mu106_update_reg(charger->i2c, 0x7D, 0x02, 0x02);
+	if (ret)
+		return ret;
 	/* 9V charging efficiency register save */
-	s2mu106_read_reg(charger->i2c, 0x9E, &charger->reg_0x9E);
+	ret = s2mu106_read_reg(charger->i2c, 0x9E, &charger->reg_0x9E);
+	if (ret)
+		return ret;
 	/* Type-C reset off */
-	s2mu106_update_reg(charger->i2c, 0xEC, 0x00, 0x80);
+	ret = s2mu106_update_reg(charger->i2c, 0xEC, 0x00, 0x80);
+	if (ret)
+		return ret;
 	/* 3 level buck OCP current */
-	s2mu106_update_reg(charger->i2c, 0x82, 0xF0, 0xF0);
-	s2mu106_write_reg(charger->i2c, 0xA3, 0x72);
-	s2mu106_write_reg(charger->i2c, 0xA4, 0x32);
+	ret = s2mu106_update_reg(charger->i2c, 0x82, 0xF0, 0xF0);
+	if (ret)
+		return ret;
+	ret = s2mu106_write_reg(charger->i2c, 0xA3, 0x72);
+	if (ret)
+		return ret;
+	ret = s2mu106_write_reg(charger->i2c, 0xA4, 0x32);
+	if (ret)
+		return ret;
 	/* ramp delay 128usec */
-	s2mu106_update_reg(charger->i2c, 0x92, 0x05, 0x0F);
+	ret = s2mu106_update_reg(charger->i2c, 0x92, 0x05, 0x0F);
+	if (ret)
+		return ret;
 	/* OTG OCP 1200mA, TX OCP 1500mA */
-	s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL3,
-			   (S2MU106_SET_OTG_TX_OCP_1500mA << SET_TX_OCP_SHIFT) |
-			   (S2MU106_SET_OTG_TX_OCP_1200mA << 2),
-			   MASK(2, 0) | SET_OTG_OCP_MASK);
+	ret = s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL3,
+				 (S2MU106_SET_OTG_TX_OCP_1500mA << SET_TX_OCP_SHIFT) |
+				 (S2MU106_SET_OTG_TX_OCP_1200mA << 2),
+				 MASK(2, 0) | SET_OTG_OCP_MASK);
+	if (ret)
+		return ret;
 	/* topoff timer 90mins */
-	s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL14,
-			   S2MU106_TOPOFF_TIMER_90m, TOP_OFF_TIME_MASK);
+	ret = s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL14,
+				 S2MU106_TOPOFF_TIMER_90m, TOP_OFF_TIME_MASK);
+	if (ret)
+		return ret;
 	/* vbat ocp 5.5A */
-	s2mu106_update_reg(charger->i2c, 0x21, S2MU106_SET_BAT_OCP_5500mA,
-			   SET_BAT_OCP_MASK);
+	ret = s2mu106_update_reg(charger->i2c, 0x21, S2MU106_SET_BAT_OCP_5500mA,
+				 SET_BAT_OCP_MASK);
+	if (ret)
+		return ret;
 	/* ivr debounce time 30ms */
-	s2mu106_update_reg(charger->i2c, 0x95, 0x03, 0x03);
-	s2mu106_write_reg(charger->i2c, 0x23, 0x16);
+	ret = s2mu106_update_reg(charger->i2c, 0x95, 0x03, 0x03);
+	if (ret)
+		return ret;
+	ret = s2mu106_write_reg(charger->i2c, 0x23, 0x16);
+	if (ret)
+		return ret;
 	/* OTG fault debounce 15ms */
-	s2mu106_update_reg(charger->i2c, 0x94, 0x0C, 0x0C);
+	ret = s2mu106_update_reg(charger->i2c, 0x94, 0x0C, 0x0C);
+	if (ret)
+		return ret;
 
-	return true;
+	return 0;
 }
 
 static int s2mu106_get_charging_status(struct s2mu106_charger_data *charger)
@@ -492,22 +581,23 @@ static int s2mu106_get_charging_status(struct s2mu106_charger_data *charger)
 	union power_supply_propval value;
 	int ret;
 
-	if (s2mu106_read_reg(charger->i2c, S2MU106_CHG_STATUS0, &chg_sts0) < 0 ||
-	    s2mu106_read_reg(charger->i2c, S2MU106_CHG_STATUS1, &chg_sts1) < 0)
-		return status;
+	ret = s2mu106_read_reg(charger->i2c, S2MU106_CHG_STATUS0, &chg_sts0);
+	if (ret < 0)
+		return ret;
+	ret = s2mu106_read_reg(charger->i2c, S2MU106_CHG_STATUS1, &chg_sts1);
+	if (ret < 0)
+		return ret;
 
 	if (!charger->psy_fg)
 		charger->psy_fg = power_supply_get_by_name("s2mu106-fuelgauge");
+	if (!charger->psy_fg)
+		return -ENODEV;
 
 	/* FG CURRENT_AVG is uA in the mainline FG port (mA downstream). */
-	value.intval = charger->charging_current * 1000;
-	if (charger->psy_fg)
-		ret = power_supply_get_property(charger->psy_fg,
-						POWER_SUPPLY_PROP_CURRENT_AVG, &value);
-	else
-		ret = -ENODEV;
-	if (ret >= 0 && value.intval <= 0)
-		value.intval = charger->charging_current * 1000;
+	ret = power_supply_get_property(charger->psy_fg,
+					POWER_SUPPLY_PROP_CURRENT_AVG, &value);
+	if (ret < 0)
+		return ret;
 
 	if (chg_sts1 & 0x80)
 		status = POWER_SUPPLY_STATUS_DISCHARGING;
@@ -529,43 +619,52 @@ static int s2mu106_get_charge_type(struct s2mu106_charger_data *charger)
 {
 	u8 data;
 	int status = POWER_SUPPLY_CHARGE_TYPE_UNKNOWN;
+	int ret;
 
-	if (s2mu106_read_reg(charger->i2c, S2MU106_CHG_STATUS3, &data) >= 0) {
-		switch ((data & BAT_STATUS_MASK) >> 1) {
-		case 0x6:
-			status = POWER_SUPPLY_CHARGE_TYPE_FAST;
-			break;
-		case 0x2:
-		case 0x3:
-			status = POWER_SUPPLY_CHARGE_TYPE_TRICKLE;
-			break;
-		default:
-			break;
-		}
+	ret = s2mu106_read_reg(charger->i2c, S2MU106_CHG_STATUS3, &data);
+	if (ret < 0)
+		return ret;
+	switch ((data & BAT_STATUS_MASK) >> 1) {
+	case 0x6:
+		status = POWER_SUPPLY_CHARGE_TYPE_FAST;
+		break;
+	case 0x2:
+	case 0x3:
+		status = POWER_SUPPLY_CHARGE_TYPE_TRICKLE;
+		break;
+	default:
+		break;
 	}
 	if (!charger->charging_current)
 		status = POWER_SUPPLY_CHARGE_TYPE_NONE;
 	return status;
 }
 
-static bool s2mu106_get_batt_present(struct s2mu106_charger_data *charger)
+static int s2mu106_get_batt_present(struct s2mu106_charger_data *charger)
 {
 	u8 ret;
+	int err;
 
-	if (s2mu106_read_reg(charger->i2c, S2MU106_CHG_STATUS3, &ret) < 0)
-		return false;
-	return (ret & DET_BAT_STATUS_MASK) ? true : false;
+	err = s2mu106_read_reg(charger->i2c, S2MU106_CHG_STATUS3, &ret);
+	if (err < 0)
+		return err;
+	return (ret & DET_BAT_STATUS_MASK) ? 1 : 0;
 }
 
 static int s2mu106_get_charging_health(struct s2mu106_charger_data *charger)
 {
 	u8 ret;
+	int err;
 
-	if (charger->is_charging)
-		s2mu106_wdt_clear(charger);
+	if (charger->is_charging) {
+		err = s2mu106_wdt_clear(charger);
+		if (err < 0)
+			return err;
+	}
 
-	if (s2mu106_read_reg(charger->i2c, S2MU106_CHG_STATUS0, &ret) < 0)
-		return POWER_SUPPLY_HEALTH_UNKNOWN;
+	err = s2mu106_read_reg(charger->i2c, S2MU106_CHG_STATUS0, &ret);
+	if (err < 0)
+		return err;
 
 	ret &= CHGIN_STATUS_MASK;
 	switch (ret) {
@@ -580,47 +679,58 @@ static int s2mu106_get_charging_health(struct s2mu106_charger_data *charger)
 	return POWER_SUPPLY_HEALTH_GOOD;
 }
 
-static void s2mu106_change_charge_path(struct s2mu106_charger_data *charger,
-				       int path)
+static int s2mu106_change_charge_path(struct s2mu106_charger_data *charger,
+				      int path)
 {
 	u8 reg = is_wireless_type(path) ? BIT(6) : 0;
 
-	s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL3, reg, BIT(6));
+	return s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL3, reg, BIT(6));
 }
 
-static void s2mu106_set_buck(struct s2mu106_charger_data *charger, int enable)
+static int s2mu106_set_buck(struct s2mu106_charger_data *charger, int enable)
 {
-	int prev_current;
+	int prev_current, ret;
 
-	if (enable) {
-		s2mu106_enable_charger_switch(charger, charger->is_charging);
-	} else {
-		prev_current = s2mu106_get_input_current_limit(charger);
-		s2mu106_set_input_current_limit(charger, 50);
-		msleep(50);
-		s2mu106_update_reg(charger->i2c, 0x3A, 0x03, 0x03);
-		msleep(50);
-		s2mu106_set_mode(charger, 0);
-		s2mu106_update_reg(charger->i2c, 0x3A, 0x01, 0x03);
-		s2mu106_set_input_current_limit(charger, prev_current);
-	}
+	if (enable)
+		return s2mu106_enable_charger_switch(charger, charger->is_charging);
+
+	prev_current = s2mu106_get_input_current_limit(charger);
+	if (prev_current < 0)
+		return prev_current;
+
+	ret = s2mu106_set_input_current_limit(charger, 50);
+	if (ret)
+		return ret;
+	msleep(50);
+	ret = s2mu106_update_reg(charger->i2c, 0x3A, 0x03, 0x03);
+	if (ret)
+		return ret;
+	msleep(50);
+	ret = s2mu106_set_mode(charger, 0);
+	if (ret)
+		return ret;
+	ret = s2mu106_update_reg(charger->i2c, 0x3A, 0x01, 0x03);
+	if (ret)
+		return ret;
+	return s2mu106_set_input_current_limit(charger, prev_current);
 }
 
 /* Standard OTG path via CTRL0 mode bits and OCP. */
 static int s2mu106_charger_otg_control(struct s2mu106_charger_data *charger,
 				       int enable)
 {
+	int ret;
+
 	mutex_lock(&charger->lock);
-	charger->otg_on = enable != 0;
-	if (enable)
-		s2mu106_set_mode(charger, REG_MODE_OTG | REG_MODE_BUCK);
-	else
-		s2mu106_set_mode(charger, 0);
+	ret = s2mu106_set_mode(charger,
+			       enable ? (REG_MODE_OTG | REG_MODE_BUCK) : 0);
+	if (!ret)
+		charger->otg_on = enable != 0;
 	mutex_unlock(&charger->lock);
 
-	if (charger->psy_otg)
+	if (!ret && charger->psy_otg)
 		power_supply_changed(charger->psy_otg);
-	return enable;
+	return ret;
 }
 
 static enum power_supply_property s2mu106_charger_props[] = {
@@ -644,20 +754,30 @@ static int s2mu106_chg_get_property(struct power_supply *psy,
 				    union power_supply_propval *val)
 {
 	struct s2mu106_charger_data *charger = power_supply_get_drvdata(psy);
+	int ret;
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_ONLINE:
 		val->intval = charger->is_charging ? 1 : 0;
 		break;
 	case POWER_SUPPLY_PROP_STATUS:
-		val->intval = s2mu106_get_charging_status(charger);
+		ret = s2mu106_get_charging_status(charger);
+		if (ret < 0)
+			return ret;
+		val->intval = ret;
 		break;
 	case POWER_SUPPLY_PROP_HEALTH:
-		val->intval = s2mu106_get_charging_health(charger);
+		ret = s2mu106_get_charging_health(charger);
+		if (ret < 0)
+			return ret;
+		val->intval = ret;
 		break;
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
-		val->intval = s2mu106_get_input_current_limit(charger) * 1000;
+		ret = s2mu106_get_input_current_limit(charger);
+		if (ret < 0)
+			return ret;
+		val->intval = ret * 1000;
 		break;
 	case POWER_SUPPLY_PROP_CURRENT_AVG:
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
@@ -665,22 +785,38 @@ static int s2mu106_chg_get_property(struct power_supply *psy,
 			int aicr = s2mu106_get_input_current_limit(charger);
 			int chg_curr = s2mu106_get_fast_charging_current(charger);
 
+			if (aicr < 0)
+				return aicr;
+			if (chg_curr < 0)
+				return chg_curr;
 			val->intval = min(aicr, chg_curr) * 1000;
 		} else {
 			val->intval = 0;
 		}
 		break;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
-		val->intval = s2mu106_get_fast_charging_current(charger) * 1000;
+		ret = s2mu106_get_fast_charging_current(charger);
+		if (ret < 0)
+			return ret;
+		val->intval = ret * 1000;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_TYPE:
-		val->intval = s2mu106_get_charge_type(charger);
+		ret = s2mu106_get_charge_type(charger);
+		if (ret < 0)
+			return ret;
+		val->intval = ret;
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
-		val->intval = s2mu106_get_regulation_voltage(charger) * 1000;
+		ret = s2mu106_get_regulation_voltage(charger);
+		if (ret < 0)
+			return ret;
+		val->intval = ret * 1000;
 		break;
 	case POWER_SUPPLY_PROP_PRESENT:
-		val->intval = s2mu106_get_batt_present(charger);
+		ret = s2mu106_get_batt_present(charger);
+		if (ret < 0)
+			return ret;
+		val->intval = ret;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
 		/* replaces removed CHARGING_ENABLED */
@@ -703,63 +839,95 @@ static int s2mu106_chg_set_property(struct power_supply *psy,
 {
 	struct s2mu106_charger_data *charger = power_supply_get_drvdata(psy);
 	int buck_state = ENABLE;
+	int ret;
 
 	switch (psp) {
-	case POWER_SUPPLY_PROP_ONLINE:
-		/* sec_battery cable type (downstream), from sec-battery hub */
-		charger->cable_type = val->intval;
-		s2mu106_change_charge_path(charger, charger->cable_type);
-		if (charger->input_current > 0)
-			s2mu106_set_input_current_limit(charger,
-						       charger->input_current);
-		if (is_wireless_type(charger->cable_type)) {
-			s2mu106_update_reg(charger->i2c, 0x75, 0x1, 0x0F);
-			s2mu106_update_reg(charger->i2c, 0x98, 0x0, 0x07);
-		} else {
-			s2mu106_update_reg(charger->i2c, 0x75, 0x0A, 0x0F);
-			s2mu106_update_reg(charger->i2c, 0x98, 0x03, 0x07);
+	case POWER_SUPPLY_PROP_ONLINE: {
+		int new_type = val->intval;
+
+		ret = s2mu106_change_charge_path(charger, new_type);
+		if (ret)
+			return ret;
+		if (charger->input_current > 0) {
+			ret = s2mu106_set_input_current_limit(charger,
+							      charger->input_current);
+			if (ret)
+				return ret;
 		}
-		if (is_nocharge_type(charger->cable_type))
-			s2mu106_set_mode(charger, 0);
+		if (is_wireless_type(new_type)) {
+			ret = s2mu106_update_reg(charger->i2c, 0x75, 0x1, 0x0F);
+			if (ret)
+				return ret;
+			ret = s2mu106_update_reg(charger->i2c, 0x98, 0x0, 0x07);
+		} else {
+			ret = s2mu106_update_reg(charger->i2c, 0x75, 0x0A, 0x0F);
+			if (ret)
+				return ret;
+			ret = s2mu106_update_reg(charger->i2c, 0x98, 0x03, 0x07);
+		}
+		if (ret)
+			return ret;
+		if (is_nocharge_type(new_type)) {
+			ret = s2mu106_set_mode(charger, 0);
+			if (ret)
+				return ret;
+		}
+		charger->cable_type = new_type;
 		break;
+	}
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+		ret = s2mu106_set_input_current_limit(charger,
+						      val->intval / 1000);
+		if (ret)
+			return ret;
 		charger->input_current = val->intval / 1000;
-		s2mu106_set_input_current_limit(charger, charger->input_current);
 		break;
 	case POWER_SUPPLY_PROP_CURRENT_AVG:
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
+		if (!is_wireless_type(charger->cable_type)) {
+			ret = s2mu106_set_fast_charging_current(charger,
+								val->intval / 1000);
+			if (ret)
+				return ret;
+		}
 		charger->charging_current = val->intval / 1000;
-		if (!is_wireless_type(charger->cable_type))
-			s2mu106_set_fast_charging_current(charger,
-							  charger->charging_current);
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
+		ret = s2mu106_set_regulation_voltage(charger,
+						     val->intval / 1000);
+		if (ret)
+			return ret;
 		charger->float_voltage = val->intval / 1000;
-		s2mu106_set_regulation_voltage(charger, charger->float_voltage);
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
 		/* replaces removed CHARGING_ENABLED (SEC mode) */
 		switch (val->intval) {
 		case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
+			ret = s2mu106_enable_charger_switch(charger, true);
+			if (ret)
+				return ret;
 			charger->charge_mode = SEC_BAT_CHG_MODE_CHARGING;
 			charger->is_charging = true;
 			break;
 		case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
 		case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE_AWAKE:
+			ret = buck_state ?
+				s2mu106_enable_charger_switch(charger, false) :
+				s2mu106_set_buck(charger, buck_state);
+			if (ret)
+				return ret;
 			charger->charge_mode = SEC_BAT_CHG_MODE_CHARGING_OFF;
 			charger->is_charging = false;
 			break;
 		default:
 			return -EINVAL;
 		}
-		if (buck_state)
-			s2mu106_enable_charger_switch(charger, charger->is_charging);
-		else
-			s2mu106_set_buck(charger, buck_state);
 		break;
 	case POWER_SUPPLY_PROP_ENERGY_AVG:
-		s2mu106_set_flash_mode(charger, val->intval != 0);
+		ret = s2mu106_set_flash_mode(charger, val->intval != 0);
+		if (ret)
+			return ret;
 		break;
 	default:
 		return -EINVAL;
@@ -802,12 +970,10 @@ static int s2mu106_otg_set_property(struct power_supply *psy,
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_ONLINE:
-		s2mu106_charger_otg_control(charger, val->intval);
-		break;
+		return s2mu106_charger_otg_control(charger, val->intval);
 	default:
 		return -EINVAL;
 	}
-	return 0;
 }
 
 static int s2mu106_charger_parse_dt(struct device *dev,
@@ -894,16 +1060,27 @@ static int s2mu106_charger_probe(struct platform_device *pdev)
 		 * supplier. Do not park the child in deferred probe. */
 		return ret;
 	}
-	dev_info(&pdev->dev, "S2MU106 charger PMICID 0x%x\n", data);
+	dev_dbg(&pdev->dev, "S2MU106 charger PMICID 0x%x\n", data);
 
-	s2mu106_chg_init(charger);
+	ret = s2mu106_chg_init(charger);
+	if (ret)
+		return dev_err_probe(&pdev->dev, ret, "charger init failed\n");
 	/* topoff (full-check) current: register value, else A71 650 mA */
-	charger->topoff_current = s2mu106_get_topoff_setting(charger);
-	if (!charger->topoff_current)
-		charger->topoff_current = 650;
-	s2mu106_set_topoff_current(charger, 1, charger->topoff_current);
-	charger->input_current = s2mu106_get_input_current_limit(charger);
-	charger->charging_current = s2mu106_get_fast_charging_current(charger);
+	ret = s2mu106_get_topoff_setting(charger);
+	if (ret < 0)
+		return dev_err_probe(&pdev->dev, ret, "topoff read failed\n");
+	charger->topoff_current = ret;
+	ret = s2mu106_set_topoff_current(charger, 1, charger->topoff_current);
+	if (ret)
+		return dev_err_probe(&pdev->dev, ret, "topoff write failed\n");
+	ret = s2mu106_get_input_current_limit(charger);
+	if (ret < 0)
+		return dev_err_probe(&pdev->dev, ret, "input limit read failed\n");
+	charger->input_current = ret;
+	ret = s2mu106_get_fast_charging_current(charger);
+	if (ret < 0)
+		return dev_err_probe(&pdev->dev, ret, "charge current read failed\n");
+	charger->charging_current = ret;
 	charger->cable_type = SEC_BATTERY_CABLE_NONE;
 
 	psy_cfg.drv_data = charger;
@@ -924,14 +1101,15 @@ static int s2mu106_charger_probe(struct platform_device *pdev)
 
 	charger->charge_mode = SEC_BAT_CHG_MODE_CHARGING;
 	charger->is_charging = true;
-	s2mu106_enable_charger_switch(charger, true);
+	ret = s2mu106_enable_charger_switch(charger, true);
+	if (ret)
+		return dev_err_probe(&pdev->dev, ret, "charger enable failed\n");
 
 	schedule_delayed_work(&charger->wdt_work,
 			      msecs_to_jiffies(S2MU106_WDT_KICK_MS));
 	schedule_delayed_work(&charger->jeita_work,
 			      msecs_to_jiffies(S2MU106_JEITA_POLL_MS));
 
-	dev_info(&pdev->dev, "S2MU106 charger driver loaded\n");
 	return 0;
 }
 
@@ -943,6 +1121,8 @@ static void s2mu106_charger_remove(struct platform_device *pdev)
 	cancel_delayed_work_sync(&charger->wdt_work);
 	charger->jeita_stopping = true;
 	cancel_delayed_work_sync(&charger->jeita_work);
+	if (charger->psy_fg)
+		power_supply_put(charger->psy_fg);
 }
 
 static void s2mu106_charger_shutdown(struct platform_device *pdev)

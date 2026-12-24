@@ -93,7 +93,8 @@ static void s2mu106_irq_lock(struct irq_data *data)
 static void s2mu106_irq_sync_unlock(struct irq_data *data)
 {
 	struct s2mu106_dev *s2mu106 = irq_get_chip_data(data->irq);
-	int i;
+	bool failed = false;
+	int i, ret;
 	u8 mask_reg;
 	struct i2c_client *i2c;
 
@@ -107,13 +108,19 @@ static void s2mu106_irq_sync_unlock(struct irq_data *data)
 		if (mask_reg == S2MU106_REG_INVALID ||
 				IS_ERR_OR_NULL(i2c))
 			continue;
-		s2mu106->irq_masks_cache[i] = s2mu106->irq_masks_cur[i];
-
-		s2mu106_write_reg(i2c, s2mu106_mask_reg[i],
+		ret = s2mu106_write_reg(i2c, mask_reg,
 				s2mu106->irq_masks_cur[i]);
+		if (ret) {
+			dev_err(s2mu106->dev,
+				"failed to write irq mask %d: %d\n", i, ret);
+			failed = true;
+			continue;
+		}
+		s2mu106->irq_masks_cache[i] = s2mu106->irq_masks_cur[i];
 	}
 
-	s2mu106->change_irq_mask = false;
+	if (!failed)
+		s2mu106->change_irq_mask = false;
 skip:
 	mutex_unlock(&s2mu106->irqlock);
 }
@@ -244,7 +251,13 @@ int s2mu106_irq_init(struct s2mu106_dev *s2mu106)
 	for (i = 0; i < S2MU106_IRQ_GROUP_NR; i++) {
 		s2mu106->irq_masks_cur[i] = 0xff;
 		s2mu106->irq_masks_cache[i] = 0xff;
-		s2mu106_write_reg(i2c, s2mu106_mask_reg[i], 0xff);
+		ret = s2mu106_write_reg(i2c, s2mu106_mask_reg[i], 0xff);
+		if (ret) {
+			dev_err(s2mu106->dev,
+				"failed to mask irq group %d: %d\n", i, ret);
+			irq_free_descs(s2mu106->irq_base, S2MU106_IRQ_NR);
+			return ret;
+		}
 	}
 
 	/* Register with genirq */
@@ -261,9 +274,14 @@ int s2mu106_irq_init(struct s2mu106_dev *s2mu106)
 	/* Unmask the charger and FLED interrupt groups. */
 	ipint_mask = 0xff;
 	ipint_mask &= ~(S2MU106_IRQSRC_CHG | S2MU106_IRQSRC_FLED);
-	s2mu106_write_reg(i2c, S2MU106_REG_IPINT_MASK, ipint_mask);
-	dev_info(s2mu106->dev, "%s: init top-irq mask(0x%02x)\n",
-		 __func__, ipint_mask);
+	ret = s2mu106_write_reg(i2c, S2MU106_REG_IPINT_MASK, ipint_mask);
+	if (ret) {
+		dev_err(s2mu106->dev, "failed to init top-irq mask: %d\n", ret);
+		irq_free_descs(s2mu106->irq_base, S2MU106_IRQ_NR);
+		return ret;
+	}
+	dev_dbg(s2mu106->dev, "%s: init top-irq mask(0x%02x)\n",
+		__func__, ipint_mask);
 
 	ret = request_threaded_irq(s2mu106->irq, NULL, s2mu106_irq_thread,
 				   IRQF_TRIGGER_LOW | IRQF_ONESHOT,

@@ -78,10 +78,13 @@ static int sec_bat_fg_get(struct sec_battery_data *bat,
 			  union power_supply_propval *val)
 {
 	struct power_supply *fg = sec_bat_fg(bat);
+	int ret;
 
 	if (!fg)
 		return -EAGAIN;
-	return power_supply_get_property(fg, psp, val);
+	ret = power_supply_get_property(fg, psp, val);
+	power_supply_put(fg);
+	return ret;
 }
 
 static int sec_bat_chg_get(struct sec_battery_data *bat,
@@ -89,10 +92,13 @@ static int sec_bat_chg_get(struct sec_battery_data *bat,
 			   union power_supply_propval *val)
 {
 	struct power_supply *chg = sec_bat_charger(bat);
+	int ret;
 
 	if (!chg)
 		return -EAGAIN;
-	return power_supply_get_property(chg, psp, val);
+	ret = power_supply_get_property(chg, psp, val);
+	power_supply_put(chg);
+	return ret;
 }
 
 static int sec_bat_chg_set(struct sec_battery_data *bat,
@@ -100,10 +106,13 @@ static int sec_bat_chg_set(struct sec_battery_data *bat,
 			   const union power_supply_propval *val)
 {
 	struct power_supply *chg = sec_bat_charger(bat);
+	int ret;
 
 	if (!chg)
 		return -EAGAIN;
-	return power_supply_set_property(chg, psp, val);
+	ret = power_supply_set_property(chg, psp, val);
+	power_supply_put(chg);
+	return ret;
 }
 
 static enum power_supply_property sec_battery_props[] = {
@@ -265,12 +274,6 @@ static int sec_battery_get_property(struct power_supply *psy,
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_PRESENT:
-		ret = sec_bat_fg_get(bat, psp, val);
-		if (ret == -EAGAIN) {
-			val->intval = 1; /* pack present, FG not probed yet */
-			return 0;
-		}
-		return ret;
 	case POWER_SUPPLY_PROP_CAPACITY:
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
 	case POWER_SUPPLY_PROP_VOLTAGE_AVG:
@@ -289,16 +292,9 @@ static int sec_battery_get_property(struct power_supply *psy,
 		return sec_bat_fg_get(bat, psp, val);
 	}
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
-		ret = sec_bat_fg_get(bat, POWER_SUPPLY_PROP_CURRENT_AVG, val);
-		if (ret != -EAGAIN)
-			return ret;
-		return sec_bat_chg_get(bat, psp, val);
+		return sec_bat_fg_get(bat, POWER_SUPPLY_PROP_CURRENT_AVG, val);
 	case POWER_SUPPLY_PROP_ONLINE:
 		ret = sec_bat_chg_get(bat, POWER_SUPPLY_PROP_STATUS, &v);
-		if (ret == -EAGAIN) {
-			val->intval = 0;
-			return 0;
-		}
 		if (ret < 0)
 			return ret;
 		val->intval = v.intval == POWER_SUPPLY_STATUS_CHARGING ||
@@ -309,14 +305,7 @@ static int sec_battery_get_property(struct power_supply *psy,
 			val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
 			return 0;
 		}
-		/* charger psy absent (name lookup -EAGAIN): fall back to FG
-		 * STATUS (cached current sign) instead of erroring UPower.
-		 * Other charger errors propagate (charger stays authoritative).
-		 */
-		ret = sec_bat_chg_get(bat, psp, val);
-		if (ret == -EAGAIN)
-			return sec_bat_fg_get(bat, psp, val);
-		return ret;
+		return sec_bat_chg_get(bat, psp, val);
 	case POWER_SUPPLY_PROP_HEALTH:
 		if (bat->cold_latched && !bat->overheat_latched) {
 			val->intval = POWER_SUPPLY_HEALTH_COLD;
@@ -366,51 +355,19 @@ static int sec_battery_get_property(struct power_supply *psy,
 		val->intval = ret;
 		return 0;
 	case POWER_SUPPLY_PROP_CURRENT_MAX:
-		ret = sec_bat_chg_get(bat, psp, val);
-		if (ret == -EAGAIN) {
-			val->intval = bat->input_limit_ma * 1000;
-			return 0;
-		}
-		return ret;
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
-		ret = sec_bat_chg_get(bat, psp, val);
-		if (ret == -EAGAIN) {
-			val->intval = bat->input_limit_ma * 1000;
-			return 0;
-		}
-		return ret;
 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
-		ret = sec_bat_chg_get(bat, psp, val);
-		if (ret == -EAGAIN) {
-			val->intval = bat->charging_limit_ma * 1000;
-			return 0;
-		}
-		return ret;
-	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
-		ret = sec_bat_chg_get(bat,
-				      POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
-				      val);
-		if (ret == -EAGAIN) {
-			val->intval = bat->charging_limit_ma * 1000;
-			return 0;
-		}
-		return ret;
 	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
-		ret = sec_bat_chg_get(bat, psp, val);
-		if (ret == -EAGAIN) {
-			val->intval = bat->float_voltage_mv * 1000;
-			return 0;
-		}
-		return ret;
+		return sec_bat_chg_get(bat, psp, val);
+	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
+		return sec_bat_chg_get(bat,
+				       POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
+				       val);
 	case POWER_SUPPLY_PROP_TECHNOLOGY:
 		val->intval = bat->technology;
 		return 0;
 	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
 		ret = sec_bat_chg_get(bat, psp, &v);
-		if (ret == -EAGAIN) {
-			val->intval = POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
-			return 0;
-		}
 		if (ret < 0)
 			return ret;
 		val->intval = v.intval;
@@ -597,6 +554,20 @@ static int sec_battery_probe(struct platform_device *pdev)
 	}
 	INIT_DELAYED_WORK(&bat->thermal_work, sec_bat_thermal_work);
 
+	{
+		struct power_supply *fg, *chg;
+
+		fg = power_supply_get_by_name(bat->fuelgauge_name);
+		if (!fg)
+			return -EPROBE_DEFER;
+		power_supply_put(fg);
+
+		chg = power_supply_get_by_name(bat->main_charger_name);
+		if (!chg)
+			return -EPROBE_DEFER;
+		power_supply_put(chg);
+	}
+
 	psy_cfg.drv_data = bat;
 	bat->psy_bat = devm_power_supply_register(&pdev->dev,
 						  &sec_battery_desc, &psy_cfg);
@@ -607,9 +578,9 @@ static int sec_battery_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, bat);
 	schedule_delayed_work(&bat->thermal_work,
 		msecs_to_jiffies(SEC_BAT_THERMAL_POLL_MS));
-	dev_info(&pdev->dev, "sec-battery hub: fg=%s main=%s direct=%s (deferred)\n",
-		 bat->fuelgauge_name, bat->main_charger_name,
-		 bat->direct_charger_name);
+	dev_dbg(&pdev->dev, "sec-battery hub: fg=%s main=%s direct=%s\n",
+		bat->fuelgauge_name, bat->main_charger_name,
+		bat->direct_charger_name);
 	return 0;
 }
 

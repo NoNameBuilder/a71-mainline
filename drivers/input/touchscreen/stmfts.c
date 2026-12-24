@@ -185,9 +185,7 @@ static void stmfts_report_contact_event(struct stmfts_data *sdata,
 	input_mt_slot(sdata->input, slot_id);
 
 	input_mt_report_slot_state(sdata->input, MT_TOOL_FINGER, true);
-	/* Apply touchscreen-inverted-x/y parsed from DT (stock flips
-	 * both axes); raw reporting ignored them, mirroring touch.
-	 */
+	/* Apply DT touchscreen-inverted-x/y; stock flips both axes. */
 	touchscreen_report_pos(sdata->input, &sdata->prop, x, y, true);
 	input_report_abs(sdata->input, ABS_MT_TOUCH_MAJOR, maj);
 	input_report_abs(sdata->input, ABS_MT_TOUCH_MINOR, min);

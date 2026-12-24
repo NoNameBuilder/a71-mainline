@@ -4,7 +4,6 @@
  * Copyright (c) 2015, Sony Mobile Communications AB
  */
 
-#include <linux/delay.h>
 #include <linux/hwspinlock.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
@@ -58,7 +57,6 @@ static void qcom_hwspinlock_unlock(struct hwspinlock *lock)
 	if (lock_owner != QCOM_MUTEX_APPS_PROC_ID) {
 		pr_err("%s: spinlock not owned by us (actual owner is %d)\n",
 				__func__, lock_owner);
-		return;
 	}
 
 	ret = regmap_field_write(field, 0);
@@ -90,16 +88,10 @@ static int qcom_hwspinlock_bust(struct hwspinlock *lock, unsigned int id)
 	return 0;
 }
 
-static void qcom_hwspinlock_relax(struct hwspinlock *lock)
-{
-	ndelay(50);
-}
-
 static const struct hwspinlock_ops qcom_hwspinlock_ops = {
 	.trylock	= qcom_hwspinlock_trylock,
 	.unlock		= qcom_hwspinlock_unlock,
 	.bust		= qcom_hwspinlock_bust,
-	.relax		= qcom_hwspinlock_relax,
 };
 
 static const struct regmap_config sfpb_mutex_config = {
@@ -194,7 +186,7 @@ static struct regmap *qcom_hwspinlock_probe_mmio(struct platform_device *pdev,
 	void __iomem *base;
 
 	data = of_device_get_match_data(dev);
-	if (!data || !data->regmap_config)
+	if (!data->regmap_config)
 		return ERR_PTR(-EINVAL);
 
 	*offset = data->offset;

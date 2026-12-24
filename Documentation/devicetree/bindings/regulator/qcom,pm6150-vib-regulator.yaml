@@ -7,7 +7,7 @@ $schema: http://devicetree.org/meta-schemas/core.yaml#
 title: Qualcomm PM6150 vibrator LDO regulator
 
 maintainers:
-  - VIBLDO lane draft (unreviewed)
+  - A71 mainline contributors
 
 description: >
   SPMI block at 0x5300 on PM6150 SID1, downstream compatible

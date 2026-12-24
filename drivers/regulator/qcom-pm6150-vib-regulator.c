@@ -2,43 +2,17 @@
 /*
  * Qualcomm PM6150 vibrator LDO regulator (SPMI SID1 @0x5300).
  *
- * DRAFT (VIBLDO lane, lane-local, unreviewed, not in tree): standalone
- * mainline regulator_dev for the block downstream
- * leds-qpnp-vibrator-ldo.c drove ad-hoc (dummy LED + hrtimers +
- * overdrive + sysfs; only the regulator piece is ported here).
- * Consumers: regulator-led (vled-supply) for an LDO-only falsifier
- * boot, and -- as a SEPARATE dependency, not part of this patch --
- * the VIBPORT GP1 FF skeleton (vcc-supply, tmp/lane_vibport/drafts/
- * drivers/input/misc/samsung-gp1-vibrator.c) or pwm-vibrator.
- * This patch applies and builds without that driver.
+ * Standalone mainline regulator_dev for the vibrator LDO block that
+ * downstream leds-qpnp-vibrator-ldo.c drove ad-hoc. The register map
+ * follows the downstream driver: STATUS1 0x08 VREG_READY BIT(7),
+ * polled at 100 us for up to 1000 us; VSET_LB 0x40 + VSET_HB 0x41
+ * (2-byte little-endian raw mV); EN_CTL 0x46 ENABLE BIT(7).
+ * Voltage range 1504000..3544000 uV with 8000 uV steps.
  *
- * Templates (in-tree, cited):
- *   probe skeleton: drivers/regulator/qcom_usb_vbus-regulator.c
- *     (single SPMI-PMIC child block, compatible qcom,pm8150b-vbus-reg;
- *     reg base read, dev_get_regmap(dev->parent),
- *     of_get_regulator_init_data, PROBE_PREFER_ASYNCHRONOUS)
- *     and drivers/regulator/qcom_spmi-regulator.c:2527 (same parent
- *     regmap + platform_driver shape for SPMI children).
- *   voltage ops: drivers/regulator/qcom-pm8008-regulator.c
- *     (LDO_VSET_LB 0x40 raw-mV little-endian bulk write,
- *     LDO_ENABLE_REG 0x46 BIT(7), pldo range 1504000 uV / 8000 step,
- *     set/get_voltage_sel, regulator_*_regmap enable helpers).
- *   register map: downstream leds-qpnp-vibrator-ldo.c:27-38,70-154
- *     STATUS1 0x08 VREG_READY BIT(7), poll 100us/1000us;
- *     VSET_LB 0x40 + VSET_HB 0x41 (2-byte bulk, raw mV);
- *     EN_CTL 0x46 ENABLE BIT(7). Range 1504000..3544000 uV, 8000 step.
- *     (mainline pm8xxx-vibrator.c:54-65 pmi632_regs agrees.)
- *
- * Why a new driver (reuse checked in vibport_report.md section 2):
- * regulator-fixed has no regmap VSET/poll, leds-gpio is GPIO-only,
- * RPMH rails do not include this SPMI block, qcom-spmi-regulator has
- * no pm6150 compatible and a different voltage encoding.
- *
- * Voltage note: downstream qpnp_vib_ldo_set_voltage() rounds the
- * 3300000 uV DT value UP to the 8000 uV grid (roundup/1000) before
- * writing, i.e. 3304000 uV raw (selector 225, VSET 0xE8/0x0C).
- * The A71 DTS therefore fixes min=max=3304000, which is the only
- * grid-aligned encoding of stock's nominal 3.3 V rail.
+ * Downstream qpnp_vib_ldo_set_voltage() rounds the requested voltage
+ * up to the 8000 uV grid, so the A71 DTS fixes min=max=3304000 uV
+ * (selector 225, VSET 0xE8/0x0C), the grid-aligned encoding of stock's
+ * nominal 3.3 V rail.
  */
 
 #include <linux/module.h>
@@ -187,7 +161,7 @@ static int vib_reg_probe(struct platform_device *pdev)
 
 	vib->regmap = dev_get_regmap(dev->parent, NULL);
 	if (!vib->regmap)
-		return -EPROBE_DEFER;
+		return -ENODEV;
 
 	desc = devm_kzalloc(dev, sizeof(*desc), GFP_KERNEL);
 	if (!desc)
@@ -215,8 +189,18 @@ static int vib_reg_probe(struct platform_device *pdev)
 	cfg.regmap = vib->regmap;
 	cfg.driver_data = vib;
 
-	/* Fixed-rail VSET first (was after register: transient fail
-	 * there tore down a good rdev). */
+	rdev = devm_regulator_register(dev, desc, &cfg);
+	if (IS_ERR(rdev)) {
+		ret = PTR_ERR(rdev);
+		dev_err(dev, "failed to register vibrator regulator %d\n", ret);
+		return ret;
+	}
+
+	/*
+	 * Fixed-rail DTS (min == max): program VSET now while the rail is
+	 * still off, so enable-only consumers do not inherit whatever the
+	 * bootloader left in 0x40/0x41. Variable-constraint boots skip this.
+	 */
 	min_uV = init_data->constraints.min_uV;
 	max_uV = init_data->constraints.max_uV;
 	if (min_uV && min_uV == max_uV) {
@@ -225,17 +209,8 @@ static int vib_reg_probe(struct platform_device *pdev)
 			return -EINVAL;
 		ret = vib_reg_write_voltage(vib,
 					    VIB_MIN_UV + sel * VIB_STEP_UV);
-		if (ret == -ETIMEDOUT || ret == -EIO)
-			return -EPROBE_DEFER;
 		if (ret)
 			return ret;
-	}
-
-	rdev = devm_regulator_register(dev, desc, &cfg);
-	if (IS_ERR(rdev)) {
-		ret = PTR_ERR(rdev);
-		dev_err(dev, "failed to register vibrator regulator %d\n", ret);
-		return ret;
 	}
 
 	return 0;
@@ -251,12 +226,11 @@ static struct platform_driver vib_reg_driver = {
 	.probe		= vib_reg_probe,
 	.driver		= {
 		.name		= "qcom-pm6150-vib-regulator",
-		.probe_type	= PROBE_PREFER_ASYNCHRONOUS,
 		.of_match_table	= vib_reg_match,
 	},
 };
 module_platform_driver(vib_reg_driver);
 
 MODULE_ALIAS("platform:qcom-pm6150-vib-regulator");
-MODULE_DESCRIPTION("Qualcomm PM6150 vibrator LDO regulator (draft)");
+MODULE_DESCRIPTION("Qualcomm PM6150 vibrator LDO regulator");
 MODULE_LICENSE("GPL");

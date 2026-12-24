@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * DRAFT (lane_mstport, unbuilt, untracked): NFC/MST arbiter chardev.
+ * DRAFT: NFC/MST arbiter chardev (unbuilt, untracked).
  * Faithful port of linux-android/drivers/char/mst_ctrl.c (158 lines).
  * ABI: /dev/mst_ctrl via mem minor 12 mode 0666 (stock mem.c:903;
  * mainline drivers/char/mem.c minors end at 11, so 12 is free).

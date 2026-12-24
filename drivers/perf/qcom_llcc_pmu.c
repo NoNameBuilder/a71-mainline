@@ -155,8 +155,8 @@ static int qcom_llcc_pmu_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	dev_info(&pdev->dev, "Registered llcc_pmu, type: %d\n",
-		 llccpmu->pmu.type);
+	dev_dbg(&pdev->dev, "Registered llcc_pmu, type: %d\n",
+		llccpmu->pmu.type);
 
 	return 0;
 }

@@ -18,12 +18,6 @@ properties:
     enum:
       - qcom,q6afe
 
-  qcom,instance-id-support:
-    type: boolean
-    description:
-      The AFE service accepts parameter headers with an explicit instance ID
-      and uses the V2/V3 SET_PARAM commands.
-
   clock-controller:
     $ref: /schemas/sound/qcom,q6dsp-lpass-clocks.yaml#
     unevaluatedProperties: false

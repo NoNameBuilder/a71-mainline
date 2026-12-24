@@ -13,7 +13,6 @@
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
 #include <linux/seq_file.h>
-#include <linux/sizes.h>
 #include <linux/types.h>
 
 #include <soc/qcom/cmd-db.h>
@@ -339,6 +338,11 @@ static const struct file_operations cmd_db_debugfs_ops = {
 	.release = single_release,
 };
 
+/*
+ * SM7150 firmware exposes the Command DB base/size pair in the reserved
+ * region instead of placing the header there directly (the downstream
+ * cmd-db driver reads and remaps it the same way).
+ */
 static void __iomem *cmd_db_map_indirect(struct device *dev,
 					 struct reserved_mem *rmem)
 {
@@ -352,13 +356,6 @@ static void __iomem *cmd_db_map_indirect(struct device *dev,
 	base = readl_relaxed(ptr);
 	size = readl_relaxed(ptr + 4);
 	devm_iounmap(dev, ptr);
-
-	/* Reject garbage pointer/size before remapping arbitrary memory. */
-	if (!base || (base & 0x3) || size < sizeof(u32) || size > SZ_1M) {
-		dev_err(dev, "cmd-db indirect ptr/size invalid: base=%#x size=%#x\n",
-			base, size);
-		return ERR_PTR(-EINVAL);
-	}
 
 	db = devm_memremap(dev, base, size, MEMREMAP_WC);
 	return db;

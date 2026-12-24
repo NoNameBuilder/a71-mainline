@@ -46,7 +46,6 @@ struct qcom_pas_data {
 	unsigned int minidump_id;
 	bool auto_boot;
 	bool decrypt_shutdown;
-	bool need_pas_mem_setup;
 
 	char **proxy_pd_names;
 
@@ -87,7 +86,6 @@ struct qcom_pas {
 	int crash_reason_smem;
 	unsigned int smem_host_id;
 	bool decrypt_shutdown;
-	bool need_pas_mem_setup;
 	const char *info_name;
 
 	const struct firmware *firmware;
@@ -128,12 +126,10 @@ static void qcom_pas_segment_dump(struct rproc *rproc,
 				  void *dest, size_t offset, size_t size)
 {
 	struct qcom_pas *pas = rproc->priv;
-	long total_offset;
+	int total_offset;
 
-	total_offset = (long)segment->da + (long)segment->offset +
-		       (long)offset - (long)pas->mem_phys;
-	if (total_offset < 0 || size > pas->mem_size ||
-	    total_offset > (long)pas->mem_size - (long)size) {
+	total_offset = segment->da + segment->offset + offset - pas->mem_phys;
+	if (total_offset < 0 || total_offset + size > pas->mem_size) {
 		dev_err(pas->dev,
 			"invalid copy request for segment %pad with offset %zu and size %zu)\n",
 			&segment->da, offset, size);
@@ -245,7 +241,7 @@ static int qcom_pas_load(struct rproc *rproc, const struct firmware *fw)
 
 		ret = qcom_mdt_pas_init(pas->dev, pas->dtb_firmware, pas->dtb_firmware_name,
 					pas->dtb_pas_id, pas->dtb_mem_phys,
-					&pas->dtb_pas_metadata, NULL);
+					&pas->dtb_pas_metadata);
 		if (ret)
 			goto release_dtb_firmware;
 
@@ -269,7 +265,6 @@ release_dtb_firmware:
 static int qcom_pas_start(struct rproc *rproc)
 {
 	struct qcom_pas *pas = rproc->priv;
-	bool pas_mem_setup_done = false;
 	int ret;
 
 	ret = qcom_q6v5_prepare(&pas->q6v5);
@@ -310,19 +305,9 @@ static int qcom_pas_start(struct rproc *rproc)
 	}
 
 	ret = qcom_mdt_pas_init(pas->dev, pas->firmware, rproc->firmware, pas->pas_id,
-				pas->mem_phys, &pas->pas_metadata,
-				&pas_mem_setup_done);
+				pas->mem_phys, &pas->pas_metadata);
 	if (ret)
 		goto disable_px_supply;
-
-	/* Skip if qcom_mdt_pas_init() already set up a relocatable image. */
-	if (pas->need_pas_mem_setup && !pas_mem_setup_done) {
-		ret = qcom_scm_pas_mem_setup(pas->pas_id, pas->mem_phys, pas->mem_size);
-		if (ret) {
-			dev_err(pas->dev, "pas mem setup failed: %d\n", ret);
-			goto release_pas_metadata;
-		}
-	}
 
 	ret = qcom_mdt_load_no_init(pas->dev, pas->firmware, rproc->firmware,
 				    pas->mem_region, pas->mem_phys, pas->mem_size,
@@ -339,7 +324,7 @@ static int qcom_pas_start(struct rproc *rproc)
 		goto release_pas_metadata;
 	}
 
-	ret = qcom_q6v5_wait_for_start(&pas->q6v5, msecs_to_jiffies(10000));
+	ret = qcom_q6v5_wait_for_start(&pas->q6v5, msecs_to_jiffies(5000));
 	if (ret == -ETIMEDOUT) {
 		dev_err(pas->dev, "start timed out\n");
 		qcom_scm_pas_shutdown(pas->pas_id);
@@ -411,25 +396,17 @@ static int qcom_pas_stop(struct rproc *rproc)
 		dev_err(pas->dev, "failed to shutdown: %d\n", ret);
 
 	if (pas->dtb_pas_id) {
-		int ret2 = qcom_scm_pas_shutdown(pas->dtb_pas_id);
-
-		if (ret2) {
-			dev_err(pas->dev, "failed to shutdown dtb: %d\n", ret2);
-			if (!ret)
-				ret = ret2;
-		}
+		ret = qcom_scm_pas_shutdown(pas->dtb_pas_id);
+		if (ret)
+			dev_err(pas->dev, "failed to shutdown dtb: %d\n", ret);
 	}
 
 	handover = qcom_q6v5_unprepare(&pas->q6v5);
 	if (handover)
 		qcom_pas_handover(&pas->q6v5);
 
-	if (pas->smem_host_id) {
-		int ret2 = qcom_smem_bust_hwspin_lock_by_host(pas->smem_host_id);
-
-		if (ret2 && !ret)
-			ret = ret2;
-	}
+	if (pas->smem_host_id)
+		ret = qcom_smem_bust_hwspin_lock_by_host(pas->smem_host_id);
 
 	return ret;
 }
@@ -437,11 +414,10 @@ static int qcom_pas_stop(struct rproc *rproc)
 static void *qcom_pas_da_to_va(struct rproc *rproc, u64 da, size_t len, bool *is_iomem)
 {
 	struct qcom_pas *pas = rproc->priv;
-	long offset;
+	int offset;
 
-	offset = (long)da - (long)pas->mem_reloc;
-	if (offset < 0 || len > pas->mem_size ||
-	    offset > (long)pas->mem_size - (long)len)
+	offset = da - pas->mem_reloc;
+	if (offset < 0 || offset + len > pas->mem_size)
 		return NULL;
 
 	if (is_iomem)
@@ -752,7 +728,6 @@ static int qcom_pas_probe(struct platform_device *pdev)
 	pas->info_name = desc->sysmon_name;
 	pas->smem_host_id = desc->smem_host_id;
 	pas->decrypt_shutdown = desc->decrypt_shutdown;
-	pas->need_pas_mem_setup = desc->need_pas_mem_setup;
 	pas->region_assign_idx = desc->region_assign_idx;
 	pas->region_assign_count = min_t(int, MAX_ASSIGN_COUNT, desc->region_assign_count);
 	pas->region_assign_vmid = desc->region_assign_vmid;
@@ -928,7 +903,7 @@ static const struct qcom_pas_data sm8150_adsp_resource = {
 	.ssctl_id = 0x14,
 };
 
-static const struct qcom_pas_data sm8250_adsp_resource = {
+static const struct qcom_pas_data sm7150_adsp_resource = {
 	.crash_reason_smem = 423,
 	.firmware_name = "adsp.mdt",
 	.pas_id = 1,
@@ -946,14 +921,12 @@ static const struct qcom_pas_data sm8250_adsp_resource = {
 	.ssctl_id = 0x14,
 };
 
-static const struct qcom_pas_data sm7150_adsp_resource = {
+static const struct qcom_pas_data sm8250_adsp_resource = {
 	.crash_reason_smem = 423,
 	.firmware_name = "adsp.mdt",
 	.pas_id = 1,
-	.smem_host_id = 2,
 	.minidump_id = 5,
 	.auto_boot = true,
-	.need_pas_mem_setup = true,
 	.proxy_pd_names = (char*[]){
 		"lcx",
 		"lmx",
@@ -1072,7 +1045,6 @@ static const struct qcom_pas_data sm8150_cdsp_resource = {
 	.crash_reason_smem = 601,
 	.firmware_name = "cdsp.mdt",
 	.pas_id = 18,
-	.smem_host_id = 5,
 	.auto_boot = true,
 	.proxy_pd_names = (char*[]){
 		"cx",
@@ -1090,7 +1062,6 @@ static const struct qcom_pas_data sm7150_cdsp_resource = {
 	.pas_id = 18,
 	.smem_host_id = 5,
 	.auto_boot = true,
-	.need_pas_mem_setup = true,
 	.proxy_pd_names = (char*[]){
 		"cx",
 		"mx",
@@ -1244,7 +1215,6 @@ static const struct qcom_pas_data sm7150_mpss_resource = {
 	.smem_host_id = 1,
 	.minidump_id = 3,
 	.auto_boot = false,
-	.need_pas_mem_setup = true,
 	.proxy_pd_names = (char*[]){
 		"cx",
 		"mss",
@@ -1260,7 +1230,6 @@ static const struct qcom_pas_data mpss_resource_init = {
 	.crash_reason_smem = 421,
 	.firmware_name = "modem.mdt",
 	.pas_id = 4,
-	.smem_host_id = 1,
 	.minidump_id = 3,
 	.auto_boot = false,
 	.proxy_pd_names = (char*[]){
@@ -1586,9 +1555,9 @@ static const struct of_device_id qcom_pas_of_match[] = {
 	{ .compatible = "qcom,sm6375-cdsp-pas", .data = &sm8150_cdsp_resource},
 	{ .compatible = "qcom,sm6375-mpss-pas", .data = &sm6375_mpss_resource},
 	{ .compatible = "qcom,sm7150-adsp-pas", .data = &sm7150_adsp_resource},
-	{ .compatible = "qcom,sm8150-adsp-pas", .data = &sm8150_adsp_resource},
 	{ .compatible = "qcom,sm7150-cdsp-pas", .data = &sm7150_cdsp_resource},
-	{ .compatible = "qcom,sm7150-mpss-pas", .data = &sm7150_mpss_resource },
+	{ .compatible = "qcom,sm7150-mpss-pas", .data = &sm7150_mpss_resource},
+	{ .compatible = "qcom,sm8150-adsp-pas", .data = &sm8150_adsp_resource},
 	{ .compatible = "qcom,sm8150-cdsp-pas", .data = &sm8150_cdsp_resource},
 	{ .compatible = "qcom,sm8150-mpss-pas", .data = &mpss_resource_init},
 	{ .compatible = "qcom,sm8150-slpi-pas", .data = &sdm845_slpi_resource_init},

@@ -130,8 +130,7 @@ enum dpu_enc_rc_states {
  * @num_phys_encs:	Actual number of physical encoders contained.
  * @phys_encs:		Container of physical encoders managed.
  * @cur_master:		Pointer to the current master in this mode. Optimization
- *			Set at setup (dpu_encoder_setup_display), never cleared on disable;
- *			valid before enable too (early autorefresh stop relies on it).
+ *			Set at setup (dpu_encoder_setup_display), never cleared on disable.
  * @cur_slave:		As above but for the slave encoder.
  * @hw_pp:		Handle to the pingpong blocks used for the display. No.
  *			pingpong blocks can be different than num_phys_encs.

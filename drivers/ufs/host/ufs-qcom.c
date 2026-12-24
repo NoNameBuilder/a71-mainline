@@ -473,6 +473,14 @@ static int ufs_qcom_host_reset(struct ufs_hba *hba)
 	return 0;
 }
 
+static int ufs_qcom_init_full_reset(struct ufs_hba *hba)
+{
+	if (!of_device_is_compatible(hba->dev->of_node, "qcom,sm7150-ufshc"))
+		return -EOPNOTSUPP;
+
+	return ufs_qcom_host_reset(hba);
+}
+
 static u32 ufs_qcom_get_hs_gear(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
@@ -722,16 +730,15 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 	return err;
 }
 
-static int ufs_qcom_device_reset_ctrl(struct ufs_hba *hba, bool asserted)
+static void ufs_qcom_device_reset_ctrl(struct ufs_hba *hba, bool asserted)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 
 	/* reset gpio is optional */
 	if (!host->device_reset)
-		return -EOPNOTSUPP;
+		return;
 
 	gpiod_set_value_cansleep(host->device_reset, asserted);
-	return 0;
 }
 
 static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
@@ -1966,7 +1973,6 @@ static void ufs_qcom_dump_dbg_regs(struct ufs_hba *hba)
 static int ufs_qcom_device_reset(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	int err;
 
 	/* reset gpio is optional */
 	if (!host->device_reset)
@@ -1976,15 +1982,13 @@ static int ufs_qcom_device_reset(struct ufs_hba *hba)
 	 * The UFS device shall detect reset pulses of 1us, sleep for 10us to
 	 * be on the safe side.
 	 */
-	err = ufs_qcom_device_reset_ctrl(hba, true);
-	if (err)
-		return err;
+	ufs_qcom_device_reset_ctrl(hba, true);
 	usleep_range(10, 15);
 
-	err = ufs_qcom_device_reset_ctrl(hba, false);
+	ufs_qcom_device_reset_ctrl(hba, false);
 	usleep_range(10, 15);
 
-	return err;
+	return 0;
 }
 
 static void ufs_qcom_config_scaling_param(struct ufs_hba *hba,
@@ -2261,7 +2265,7 @@ static const struct ufs_hba_variant_ops ufs_hba_qcom_vops = {
 	.resume			= ufs_qcom_resume,
 	.dbg_register_dump	= ufs_qcom_dump_dbg_regs,
 	.device_reset		= ufs_qcom_device_reset,
-	.full_reset		= ufs_qcom_host_reset,
+	.full_reset		= ufs_qcom_init_full_reset,
 	.config_scaling_param = ufs_qcom_config_scaling_param,
 	.mcq_config_resource	= ufs_qcom_mcq_config_resource,
 	.get_hba_mac		= ufs_qcom_get_hba_mac,
@@ -2312,6 +2316,7 @@ static const struct ufs_qcom_drvdata ufs_qcom_sm8550_drvdata = {
 };
 
 static const struct of_device_id ufs_qcom_of_match[] __maybe_unused = {
+	{ .compatible = "qcom,sm7150-ufshc" },
 	{ .compatible = "qcom,ufshc" },
 	{ .compatible = "qcom,sm8550-ufshc", .data = &ufs_qcom_sm8550_drvdata },
 	{ .compatible = "qcom,sm8650-ufshc", .data = &ufs_qcom_sm8550_drvdata },

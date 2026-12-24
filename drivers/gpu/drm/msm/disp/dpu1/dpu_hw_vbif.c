@@ -84,7 +84,6 @@ static void dpu_hw_set_mem_type(struct dpu_hw_vbif *vbif,
 	reg_val &= ~(0x7 << bit_off);
 	reg_val |= (value & 0x7) << bit_off;
 	DPU_REG_WRITE(c, reg_off, reg_val);
-	/* disable outer/inner shareable (DS sde_hw_set_mem_type_v1, ATOLL) */
 	DPU_REG_WRITE(c, VBIF_OUT_AXI_ASHARED, 0);
 	DPU_REG_WRITE(c, VBIF_OUT_AXI_AINNERSHARED, 0);
 }

@@ -136,8 +136,6 @@ static const struct reg_field tsens_v2_regfields[MAX_REGFIELDS] = {
 
 	/* TRDY: 1=ready, 0=in progress */
 	[TRDY] = REG_FIELD(TM_TRDY_OFF, 0, 0),
-	/* TRDY bit 3: first conversion round complete (LOS tsens2xxx) */
-	[TRDY_FIRST_ROUND] = REG_FIELD(TM_TRDY_OFF, 3, 3),
 };
 
 static int tsens_v2_calibrate_sensor(struct device *dev, struct tsens_sensor *sensor,

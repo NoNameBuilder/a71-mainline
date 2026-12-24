@@ -17,8 +17,6 @@
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 
-#define I2C_RETRY_CNT	3
-
 /* Charger and FLED platform cells. The FLED cell carries
  * .of_compatible so mfd-core assigns the DT child to it.
  */
@@ -36,19 +34,13 @@ static const struct mfd_cell s2mu106_devs[] = {
 int s2mu106_read_reg(struct i2c_client *i2c, u8 reg, u8 *dest)
 {
 	struct s2mu106_dev *s2mu106 = i2c_get_clientdata(i2c);
-	int ret, i;
+	int ret;
 
 	mutex_lock(&s2mu106->i2c_lock);
-	for (i = 0; i < I2C_RETRY_CNT; ++i) {
-		ret = i2c_smbus_read_byte_data(i2c, reg);
-		if (ret >= 0)
-			break;
-	}
+	ret = i2c_smbus_read_byte_data(i2c, reg);
 	mutex_unlock(&s2mu106->i2c_lock);
-	if (ret < 0) {
-		dev_err(&i2c->dev, "%s: reg 0x%x ret %d\n", __func__, reg, ret);
+	if (ret < 0)
 		return ret;
-	}
 
 	*dest = ret & 0xff;
 	return 0;
@@ -58,36 +50,26 @@ EXPORT_SYMBOL_GPL(s2mu106_read_reg);
 int s2mu106_bulk_read(struct i2c_client *i2c, u8 reg, int count, u8 *buf)
 {
 	struct s2mu106_dev *s2mu106 = i2c_get_clientdata(i2c);
-	int ret, i;
+	int ret;
 
 	mutex_lock(&s2mu106->i2c_lock);
-	for (i = 0; i < I2C_RETRY_CNT; ++i) {
-		ret = i2c_smbus_read_i2c_block_data(i2c, reg, count, buf);
-		if (ret >= 0)
-			break;
-	}
+	ret = i2c_smbus_read_i2c_block_data(i2c, reg, count, buf);
 	mutex_unlock(&s2mu106->i2c_lock);
 	if (ret < 0)
 		return ret;
 
-	return 0;
+	return ret == count ? 0 : -EIO;
 }
 EXPORT_SYMBOL_GPL(s2mu106_bulk_read);
 
 int s2mu106_write_reg(struct i2c_client *i2c, u8 reg, u8 value)
 {
 	struct s2mu106_dev *s2mu106 = i2c_get_clientdata(i2c);
-	int ret, i;
+	int ret;
 
 	mutex_lock(&s2mu106->i2c_lock);
-	for (i = 0; i < I2C_RETRY_CNT; ++i) {
-		ret = i2c_smbus_write_byte_data(i2c, reg, value);
-		if (ret >= 0)
-			break;
-	}
+	ret = i2c_smbus_write_byte_data(i2c, reg, value);
 	mutex_unlock(&s2mu106->i2c_lock);
-	if (ret < 0)
-		dev_err(&i2c->dev, "%s: reg 0x%x ret %d\n", __func__, reg, ret);
 
 	return ret;
 }
@@ -99,24 +81,17 @@ EXPORT_SYMBOL_GPL(s2mu106_write_reg);
 int s2mu106_update_reg(struct i2c_client *i2c, u8 reg, u8 val, u8 mask)
 {
 	struct s2mu106_dev *s2mu106 = i2c_get_clientdata(i2c);
-	int ret, i;
+	int ret;
 	u8 old_val, new_val;
 
 	mutex_lock(&s2mu106->i2c_lock);
-	for (i = 0; i < I2C_RETRY_CNT; ++i) {
-		ret = i2c_smbus_read_byte_data(i2c, reg);
-		if (ret >= 0)
-			break;
-	}
-	if (ret >= 0) {
-		old_val = ret & 0xff;
-		new_val = (val & mask) | (old_val & (~mask));
-		for (i = 0; i < I2C_RETRY_CNT; ++i) {
-			ret = i2c_smbus_write_byte_data(i2c, reg, new_val);
-			if (ret >= 0)
-				break;
-		}
-	}
+	ret = i2c_smbus_read_byte_data(i2c, reg);
+	if (ret < 0)
+		goto out_unlock;
+	old_val = ret;
+	new_val = (val & mask) | (old_val & ~mask);
+	ret = i2c_smbus_write_byte_data(i2c, reg, new_val);
+out_unlock:
 	mutex_unlock(&s2mu106->i2c_lock);
 
 	return ret;
@@ -166,7 +141,7 @@ static int s2mu106_i2c_probe(struct i2c_client *i2c)
 		return dev_err_probe(&i2c->dev, ret, "PMICID read failed\n");
 
 	s2mu106->pmic_ver = temp & S2MU106_REG_PMICID_MASK;
-	dev_info(&i2c->dev, "S2MU106 PMIC version 0x%x\n", s2mu106->pmic_ver);
+	dev_dbg(&i2c->dev, "S2MU106 PMIC version 0x%x\n", s2mu106->pmic_ver);
 
 	ret = s2mu106_irq_init(s2mu106);
 	if (ret)

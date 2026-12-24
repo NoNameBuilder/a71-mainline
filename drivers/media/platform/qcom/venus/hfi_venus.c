@@ -1539,19 +1539,17 @@ static int venus_suspend_1xx(struct venus_core *core)
 	return 0;
 }
 
-static u32 venus_cpu_status(struct venus_hfi_device *hdev)
-{
-	if (IS_IRIS2(hdev->core) || IS_IRIS2_1(hdev->core) || IS_AR50_LITE(hdev->core))
-		return readl(hdev->core->wrapper_tz_base + WRAPPER_TZ_CPU_STATUS_V6);
-	return readl(hdev->core->wrapper_base + WRAPPER_CPU_STATUS);
-}
-
 static bool venus_cpu_and_video_core_idle(struct venus_hfi_device *hdev)
 {
+	void __iomem *wrapper_base = hdev->core->wrapper_base;
+	void __iomem *wrapper_tz_base = hdev->core->wrapper_tz_base;
 	void __iomem *cpu_cs_base = hdev->core->cpu_cs_base;
-	u32 ctrl_status;
-	u32 cpu_status = venus_cpu_status(hdev);
+	u32 ctrl_status, cpu_status;
 
+	if (IS_IRIS2(hdev->core) || IS_IRIS2_1(hdev->core) || IS_AR50_LITE(hdev->core))
+		cpu_status = readl(wrapper_tz_base + WRAPPER_TZ_CPU_STATUS_V6);
+	else
+		cpu_status = readl(wrapper_base + WRAPPER_CPU_STATUS);
 	ctrl_status = readl(cpu_cs_base + CPU_CS_SCIACMDARG0);
 
 	if (cpu_status & WRAPPER_CPU_STATUS_WFI &&
@@ -1617,45 +1615,20 @@ static int venus_suspend_3xx(struct venus_core *core)
 	ret = readx_poll_timeout(venus_cpu_and_video_core_idle, hdev, val, val,
 				 1500, 100 * 1500);
 	if (ret) {
-		/* Not idle yet. Runtime path: skip PC opportunistically
-		 * (-EAGAIN keeps RPM_ACTIVE; core.c must not cut
-		 * clocks/GDSC under live FW). System path: LOS falls
-		 * through to power_off (halt_axi in venus_power_off is
-		 * the safety gate; fails loud if FW truly live).
-		 */
-		dev_warn_ratelimited(dev, "skip PC: cpu/video core not idle (%d) cpu_status=%#x ctrl_status=%#x\n",
-			 ret, venus_cpu_status(hdev),
-			 readl(cpu_cs_base + CPU_CS_SCIACMDARG0));
-		if (!core->in_system_suspend)
-			return -EAGAIN;
-		goto power_off;
+		dev_err(dev, "wait for cpu and video core idle fail (%d)\n", ret);
+		return ret;
 	}
 
 	ret = venus_prepare_power_collapse(hdev, false);
 	if (ret) {
-		/* Only poll timeouts become skips; fatal codes propagate. */
-		if (ret == -ETIMEDOUT && !core->in_system_suspend) {
-			dev_warn_ratelimited(dev, "skip PC: prepare for power collapse fail (%d)\n", ret);
-			return -EAGAIN;
-		}
-		if (ret == -ETIMEDOUT)
-			goto power_off;
 		dev_err(dev, "prepare for power collapse fail (%d)\n", ret);
 		return ret;
 	}
 
 	ret = readx_poll_timeout(venus_cpu_idle_and_pc_ready, hdev, val, val,
 				 1500, 100 * 1500);
-	if (ret) {
-		/* FW got PC_PREP already: accept if it became ready. */
-		if (venus_cpu_idle_and_pc_ready(hdev))
-			goto power_off;
-		dev_warn_ratelimited(dev, "skip PC: PC_READY not set after prep (%d) cpu_status=%#x ctrl_status=%#x\n",
-			 ret, venus_cpu_status(hdev),
-			 readl(cpu_cs_base + CPU_CS_SCIACMDARG0));
-		if (!core->in_system_suspend)
-			return -EAGAIN;
-	}
+	if (ret)
+		return ret;
 
 power_off:
 	mutex_lock(&hdev->lock);

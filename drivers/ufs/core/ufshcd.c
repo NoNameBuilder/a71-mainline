@@ -53,7 +53,7 @@ enum {
 /* NOP OUT retries waiting for NOP IN response */
 #define NOP_OUT_RETRIES    10
 /* Timeout after 50 msecs if NOP OUT hangs without response */
-#define NOP_OUT_TIMEOUT    30 /* msecs (LOS) */
+#define NOP_OUT_TIMEOUT    50 /* msecs */
 
 /* Query request retries */
 #define QUERY_REQ_RETRIES 3
@@ -75,9 +75,6 @@ enum {
 
 /* maximum number of link-startup retries */
 #define DME_LINKSTARTUP_RETRIES 3
-
-/* maximum retries for UFS link setup */
-#define UFS_LINK_SETUP_RETRIES	5
 
 /* maximum number of reset retries before giving up */
 #define MAX_HOST_RESET_RETRIES 5
@@ -4992,9 +4989,6 @@ int ufshcd_make_hba_operational(struct ufs_hba *hba)
 	ufshcd_writel(hba, upper_32_bits(hba->utmrdl_dma_addr),
 			REG_UTP_TASK_REQ_LIST_BASE_H);
 
-	/* LOS make_hba_operational wmb() before run/stop (harness rank4). */
-	wmb();
-
 	/*
 	 * UCRDY, UTMRLDY and UTRLRDY bits must be 1
 	 */
@@ -5194,9 +5188,7 @@ static int ufshcd_link_startup(struct ufs_hba *hba)
 
 link_startup:
 	do {
-		ret = ufshcd_vops_link_startup_notify(hba, PRE_CHANGE);
-		if (ret)
-			goto out;
+		ufshcd_vops_link_startup_notify(hba, PRE_CHANGE);
 
 		ret = ufshcd_dme_link_startup(hba);
 
@@ -5231,14 +5223,8 @@ link_startup:
 		goto out;
 	}
 
-	/* LOS: second pass only after a failed link startup, and only
-	 * with a device reset first. A successful first pass never
-	 * restarts link startup. */
-	if (ret && link_startup_again) {
+	if (link_startup_again) {
 		link_startup_again = false;
-
-		ufshcd_device_reset(hba);
-
 		retries = DME_LINKSTARTUP_RETRIES;
 		goto link_startup;
 	}
@@ -5263,14 +5249,7 @@ link_startup:
 	ret = ufshcd_make_hba_operational(hba);
 out:
 	if (ret)
-		dev_err(hba->dev,
-			"link startup failed %d (UECPA=0x%x UECDL=0x%x UECN=0x%x UECT=0x%x dev_present=%d)\n",
-			ret,
-			ufshcd_readl(hba, REG_UIC_ERROR_CODE_PHY_ADAPTER_LAYER),
-			ufshcd_readl(hba, REG_UIC_ERROR_CODE_DATA_LINK_LAYER),
-			ufshcd_readl(hba, REG_UIC_ERROR_CODE_NETWORK_LAYER),
-			ufshcd_readl(hba, REG_UIC_ERROR_CODE_TRANSPORT_LAYER),
-			ufshcd_is_device_present(hba));
+		dev_err(hba->dev, "link startup failed %d\n", ret);
 	return ret;
 }
 
@@ -5282,13 +5261,7 @@ out:
  * device Transport Protocol (UTP) layer is ready after a reset.
  * If the UTP layer at the device side is not initialized, it may
  * not respond with NOP IN UPIU within timeout of %NOP_OUT_TIMEOUT
- * and we retry sending NOP OUT for %NOP_OUT_RETRIES iterations.  A
- * timeout whose tag was successfully cleared is reported as -EAGAIN
- * by ufshcd_wait_for_dev_cmd() and is retried here.  A timeout whose
- * clear failed is reported as -ETIMEDOUT: the reserved dev-cmd slot
- * may still be owned by the controller (doorbell bit still set), so
- * it must not be reissued.  -ETIMEDOUT is terminal for this pass;
- * recovery is the caller's full reset/relinkup, not NOP retries.
+ * and we retry sending NOP OUT for %NOP_OUT_RETRIES iterations.
  *
  * Return: 0 upon success; > 0 in case the UFS device reported an OCS error;
  * < 0 if another error occurred.
@@ -5312,13 +5285,8 @@ static int ufshcd_verify_dev_init(struct ufs_hba *hba)
 
 	ufshcd_dev_man_unlock(hba);
 
-	if (err == -ETIMEDOUT)
-		dev_err(hba->dev,
-			"%s: NOP OUT timeout, dev_cmd clear failed, not retrying\n",
-			__func__);
-	else if (err)
+	if (err)
 		dev_err(hba->dev, "%s: NOP OUT failed %d\n", __func__, err);
-
 	return err;
 }
 
@@ -10779,32 +10747,6 @@ remove_scsi_host:
 	return err;
 }
 
-static int ufshcd_reset_all_before_retry_setup_link(struct ufs_hba *hba)
-{
-	int err = 0;
-
-	err = ufshcd_vops_full_reset(hba);
-	if (err)
-		dev_warn(hba->dev, "%s: full reset returned %d\n",
-			 __func__, err);
-
-	ufshcd_device_reset(hba);
-	/* mainline wrapper sets device-active; clear so each retry
-	 * runs two DME passes, as attempt 1 (cf. dirty :10869). */
-	ufshcd_set_ufs_dev_poweroff(hba);
-	ufshcd_hba_stop(hba);
-
-	/* scale up clocks to max frequency before full reinitialization */
-	ufshcd_set_clk_freq(hba, true);
-
-	err = ufshcd_hba_enable(hba);
-	if (err)
-		dev_warn(hba->dev, "%s: hba_enable failed. err %d\n",
-			 __func__, err);
-
-	return err;
-}
-
 /**
  * ufshcd_init - Driver initialization routine
  * @hba: per-adapter instance
@@ -10818,6 +10760,7 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 	int err;
 	struct Scsi_Host *host = hba->host;
 	struct device *dev = hba->dev;
+	bool init_full_reset = false;
 
 	/*
 	 * dev_set_drvdata() must be called before any callbacks are registered
@@ -10964,12 +10907,18 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 	}
 
 	/* Reset the attached device */
-	/* Reset controller to power on reset (POR) state */
-	ufshcd_vops_full_reset(hba);
+	err = ufshcd_vops_full_reset(hba);
+	if (err == -EOPNOTSUPP) {
+		init_full_reset = false;
+	} else if (err) {
+		dev_err(hba->dev, "full reset failed: %d\n", err);
+		goto out_disable;
+	} else {
+		init_full_reset = true;
+	}
 	ufshcd_device_reset(hba);
-	/* Device was just reset (power-down-like); clear the active mark
-	 * ufshcd_device_reset sets so link startup runs twice, as stock. */
-	ufshcd_set_ufs_dev_poweroff(hba);
+	if (init_full_reset)
+		ufshcd_set_ufs_dev_poweroff(hba);
 
 	ufshcd_init_crypto(hba);
 
@@ -10994,18 +10943,24 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 	/* Hold auto suspend until async scan completes */
 	pm_runtime_get_sync(dev);
 
-	/* Device-active is set by ufshcd_complete_dev_init() on success. */
+	if (!init_full_reset) {
+		/*
+		 * We are assuming that device wasn't put in sleep/power-down
+		 * state exclusively during the boot stage before kernel.
+		 * This assumption helps avoid doing link startup twice during
+		 * ufshcd_probe_hba().
+		 */
+		ufshcd_set_ufs_dev_active(hba);
+	}
+
 	/* Initialize hba, detect and initialize UFS device */
 	ktime_t probe_start = ktime_get();
-	int link_retry_count = 0;
 
-retry:
-	mdelay(5);
 	hba->ufshcd_state = UFSHCD_STATE_RESET;
 
 	err = ufshcd_link_startup(hba);
 	if (err)
-		goto retry_link;
+		goto out_disable;
 
 	if (hba->quirks & UFSHCD_QUIRK_SKIP_PH_CONFIGURATION)
 		goto initialized;
@@ -11019,23 +10974,13 @@ retry:
 	/* Verify device initialization by sending NOP OUT UPIU */
 	err = ufshcd_verify_dev_init(hba);
 	if (err)
-		goto retry_link;
+		goto out_disable;
 
 	/* Initiate UFS initialization, and waiting until completion */
 	err = ufshcd_complete_dev_init(hba);
-	if (!err)
-		goto link_setup_done;
+	if (err)
+		goto out_disable;
 
-retry_link:
-	if (link_retry_count++ < UFS_LINK_SETUP_RETRIES) {
-		dev_err(dev, "%s: error %d, and will be reset.(%d)\n",
-			__func__, err, link_retry_count);
-		if (!ufshcd_reset_all_before_retry_setup_link(hba))
-			goto retry;
-	}
-	goto out_disable;
-
-link_setup_done:
 	err = ufshcd_device_params_init(hba);
 	if (err)
 		goto out_disable;
