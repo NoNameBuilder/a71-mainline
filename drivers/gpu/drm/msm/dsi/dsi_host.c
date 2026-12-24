@@ -2279,8 +2279,13 @@ int msm_dsi_host_cmd_rx(struct mipi_dsi_host *host,
 	int data_byte, rx_byte, dlen, end;
 	int short_response, diff, pkt_size, ret = 0;
 	char cmd;
-	int rlen = msg->rx_len;
+	int rlen;
 	u8 *buf;
+
+	/* rx_buf is a fixed SZ_4K bounce buffer */
+	if (msg->rx_len > SZ_4K - 16)
+		return -EINVAL;
+	rlen = msg->rx_len;
 
 	if (rlen <= 2) {
 		short_response = 1;

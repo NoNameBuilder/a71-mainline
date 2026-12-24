@@ -1876,7 +1876,6 @@
 			dma-coherent;
 			maximum-speed = "super-speed";
 			dr_mode = "otg";
-			snps,disable-clk-gating;
 			snps,dis_u2_susphy_quirk;
 			snps,dis_enblslpm_quirk;
 			/* Same QMP generation as sc7180: disable U1/U2 entry + parkmode. */

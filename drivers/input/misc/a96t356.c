@@ -64,66 +64,34 @@ struct a96_data {
 static int a96_i2c_read(struct a96_data *data, u8 reg, u8 *val, unsigned int len)
 {
 	struct i2c_client *client = data->client;
-	struct i2c_msg msg;
-	int ret, retry;
+	struct i2c_msg msgs[2] = {
+		{ .addr = client->addr, .flags = 0, .len = 1, .buf = &reg },
+		{ .addr = client->addr, .flags = I2C_M_RD, .len = len, .buf = val },
+	};
+	int ret;
 
 	mutex_lock(&data->lock);
-	msg.addr = client->addr;
-	msg.flags = 0; /* write */
-	msg.len = 1;
-	msg.buf = &reg;
-	for (retry = 0; retry < 3; retry++) {
-		ret = i2c_transfer(client->adapter, &msg, 1);
-		if (ret >= 0)
-			break;
-		dev_err(&client->dev, "reg %02x addr set fail (%d)\n", reg, ret);
-		usleep_range(10000, 11000);
-	}
-	if (ret < 0)
-		goto out_unlock;
-
-	msg.flags = I2C_M_RD;
-	msg.len = len;
-	msg.buf = val;
-	for (retry = 0; retry < 3; retry++) {
-		ret = i2c_transfer(client->adapter, &msg, 1);
-		if (ret >= 0) {
-			ret = 0;
-			goto out_unlock;
-		}
-		dev_err(&client->dev, "reg %02x read fail (%d)\n", reg, ret);
-		usleep_range(10000, 11000);
-	}
-out_unlock:
+	ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
 	mutex_unlock(&data->lock);
-	return ret;
+	if (ret < 0)
+		return ret;
+
+	return ret == ARRAY_SIZE(msgs) ? 0 : -EIO;
 }
 
 static int a96_i2c_write(struct a96_data *data, u8 reg, u8 val)
 {
 	struct i2c_client *client = data->client;
-	struct i2c_msg msg;
-	u8 buf[2];
-	int ret, retry;
+	u8 buf[2] = { reg, val };
+	int ret;
 
 	mutex_lock(&data->lock);
-	buf[0] = reg;
-	buf[1] = val;
-	msg.addr = client->addr;
-	msg.flags = 0; /* write */
-	msg.len = 2;
-	msg.buf = buf;
-	for (retry = 0; retry < 3; retry++) {
-		ret = i2c_transfer(client->adapter, &msg, 1);
-		if (ret >= 0) {
-			ret = 0;
-			break;
-		}
-		dev_err(&client->dev, "reg %02x write fail (%d)\n", reg, ret);
-		usleep_range(10000, 11000);
-	}
+	ret = i2c_master_send(client, buf, sizeof(buf));
 	mutex_unlock(&data->lock);
-	return ret;
+	if (ret < 0)
+		return ret;
+
+	return ret == sizeof(buf) ? 0 : -EIO;
 }
 
 static void a96_power_cycle(struct a96_data *data)
@@ -136,62 +104,77 @@ static void a96_power_cycle(struct a96_data *data)
 		dev_warn(&data->client->dev, "grip regulator re-enable failed\n");
 }
 
-static void a96_diff_getdata(struct a96_data *data)
+static int a96_diff_getdata(struct a96_data *data)
 {
 	u8 r_buf[4] = {0};
-	int ret, retry;
+	int ret;
 
-	for (retry = 0; retry < 3; retry++) {
-		ret = a96_i2c_read(data, A96_REG_SAR_DIFFDATA, r_buf, 4);
-		if (ret == 0)
-			break;
+	ret = a96_i2c_read(data, A96_REG_SAR_DIFFDATA, r_buf, sizeof(r_buf));
+	if (ret < 0) {
 		dev_err(&data->client->dev, "diff read failed (%d)\n", ret);
-		usleep_range(10000, 10000);
+		return ret;
 	}
 
 	data->diff = (r_buf[0] << 8) | r_buf[1];
 	data->diff_d = (r_buf[2] << 8) | r_buf[3];
+	return 0;
 }
 
-static void a96_check_first_status(struct a96_data *data)
+static int a96_check_first_status(struct a96_data *data)
 {
 	u8 r_buf[4];
 	u16 grip_thd;
+	int ret;
 
 	if (data->skip_event)
-		return;
+		return 0;
 
-	/* Downstream read 4 bytes into u8[2]; buffer fixed here. */
-	a96_i2c_read(data, A96_REG_SAR_THRESHOLD, r_buf, 4);
+	ret = a96_i2c_read(data, A96_REG_SAR_THRESHOLD, r_buf, sizeof(r_buf));
+	if (ret < 0)
+		return ret;
 	grip_thd = (r_buf[0] << 8) | r_buf[1];
 
-	a96_diff_getdata(data);
+	ret = a96_diff_getdata(data);
+	if (ret < 0)
+		return ret;
 
 	if (grip_thd < data->diff)
 		input_report_rel(data->input, REL_MISC, 1);
 	else
 		input_report_rel(data->input, REL_MISC, 2);
 	input_sync(data->input);
+	return 0;
 }
 
-static void a96_set_enable(struct a96_data *data, bool enable, bool force)
+static int a96_set_enable(struct a96_data *data, bool enable, bool force)
 {
+	int ret;
+
 	if (!force && data->enabled == enable)
-		return;
+		return 0;
 
 	if (enable) {
-		if (a96_i2c_write(data, A96_REG_SAR_ENABLE, A96_CMD_ON) < 0)
+		ret = a96_i2c_write(data, A96_REG_SAR_ENABLE, A96_CMD_ON);
+		if (ret < 0) {
 			dev_err(&data->client->dev, "failed to enable grip irq\n");
-		a96_check_first_status(data);
+			return ret;
+		}
+		ret = a96_check_first_status(data);
+		if (ret < 0)
+			return ret;
 		enable_irq(data->client->irq);
 		enable_irq_wake(data->client->irq);
 	} else {
 		disable_irq_wake(data->client->irq);
 		disable_irq(data->client->irq);
-		if (a96_i2c_write(data, A96_REG_SAR_ENABLE, A96_CMD_OFF) < 0)
+		ret = a96_i2c_write(data, A96_REG_SAR_ENABLE, A96_CMD_OFF);
+		if (ret < 0) {
 			dev_err(&data->client->dev, "failed to disable grip irq\n");
+			return ret;
+		}
 	}
 	data->enabled = enable;
+	return 0;
 }
 
 static void a96_reset(struct a96_data *data)
@@ -206,51 +189,50 @@ static void a96_reset(struct a96_data *data)
 	a96_set_enable(data, true, true);
 }
 
-static void a96_sar_only_mode(struct a96_data *data, bool on)
+static int a96_sar_only_mode(struct a96_data *data, bool on)
 {
 	u8 cmd = on ? A96_CMD_ON : A96_CMD_OFF;
 	u8 r_buf = 0;
-	int attempt;
+	int ret;
 
 	if (data->sar_mode == on)
-		return;
+		return 0;
 
-	for (attempt = 0; attempt < 5; attempt++) {
-		if (a96_i2c_write(data, A96_REG_SAR_MODE, cmd) < 0) {
-			dev_err(&data->client->dev, "sar mode write fail\n");
-			usleep_range(20000, 20000);
-			continue;
-		}
-		usleep_range(40000, 40000);
-		if (a96_i2c_read(data, A96_REG_SAR_MODE, &r_buf, 1) < 0)
-			dev_err(&data->client->dev, "sar mode read fail\n");
-		if (r_buf == cmd) {
-			data->sar_mode = on;
-			return;
-		}
-		dev_dbg(&data->client->dev, "sar mode change fail, retry %d\n",
-			attempt + 1);
+	ret = a96_i2c_write(data, A96_REG_SAR_MODE, cmd);
+	if (ret < 0) {
+		dev_err(&data->client->dev, "sar mode write fail\n");
+		return ret;
 	}
+	usleep_range(40000, 40000);
+	ret = a96_i2c_read(data, A96_REG_SAR_MODE, &r_buf, 1);
+	if (ret < 0) {
+		dev_err(&data->client->dev, "sar mode read fail\n");
+		return ret;
+	}
+	if (r_buf != cmd)
+		return -EIO;
 
-	a96_reset(data);
 	data->sar_mode = on;
+	return 0;
 }
 
-static void a96_always_active(struct a96_data *data, bool on)
+static int a96_always_active(struct a96_data *data, bool on)
 {
 	u8 cmd = on ? A96_CMD_ON : A96_CMD_OFF;
 	u8 r_buf = 0;
-	int retry;
+	int ret;
 
-	a96_i2c_write(data, A96_REG_GRIP_ALWAYS_ACTIVE, cmd);
-	for (retry = 0; retry < 3; retry++) {
-		msleep(20);
-		if (a96_i2c_read(data, A96_REG_GRIP_ALWAYS_ACTIVE, &r_buf, 1) < 0)
-			continue;
-		if ((cmd == A96_CMD_ON && r_buf == A96_GRIP_ALWAYS_ACTIVE_READY) ||
-		    (cmd == A96_CMD_OFF && r_buf == A96_CMD_OFF))
-			break;
-	}
+	ret = a96_i2c_write(data, A96_REG_GRIP_ALWAYS_ACTIVE, cmd);
+	if (ret < 0)
+		return ret;
+	msleep(20);
+	ret = a96_i2c_read(data, A96_REG_GRIP_ALWAYS_ACTIVE, &r_buf, 1);
+	if (ret < 0)
+		return ret;
+	if ((cmd == A96_CMD_ON && r_buf == A96_GRIP_ALWAYS_ACTIVE_READY) ||
+	    (cmd == A96_CMD_OFF && r_buf == A96_CMD_OFF))
+		return 0;
+	return -EIO;
 }
 
 /*
@@ -259,20 +241,14 @@ static void a96_always_active(struct a96_data *data, bool on)
  */
 static int a96_read_versions(struct a96_data *data, u8 *fw_ver, u8 *md_ver)
 {
-	int ret, retry;
+	int ret;
 
-	a96_always_active(data, true);
-	ret = -EIO;
-	for (retry = 0; retry < 3; retry++) {
-		ret = a96_i2c_read(data, A96_REG_MODEL_NO, md_ver, 1);
-		if (ret == 0)
-			break;
-		usleep_range(10000, 11000);
-	}
-	if (ret == 0) {
-		*fw_ver = 0;
-		a96_i2c_read(data, A96_REG_FW_VER, fw_ver, 1);
-	}
+	ret = a96_always_active(data, true);
+	if (ret < 0)
+		return ret;
+	ret = a96_i2c_read(data, A96_REG_MODEL_NO, md_ver, 1);
+	if (!ret)
+		ret = a96_i2c_read(data, A96_REG_FW_VER, fw_ver, 1);
 	a96_always_active(data, false);
 	return ret;
 }
@@ -283,19 +259,13 @@ static irqreturn_t a96_interrupt(int irq, void *dev_id)
 	u8 buf = 0;
 	unsigned int grip_data;
 	bool grip_press;
-	int ret, retry;
+	int ret;
 
 	pm_wakeup_event(&data->client->dev, 0);
 
-	ret = -EIO;
-	for (retry = 0; retry < 3; retry++) {
-		ret = a96_i2c_read(data, A96_REG_BTNSTATUS, &buf, 1);
-		if (ret == 0)
-			break;
-		dev_err(&data->client->dev, "btnstatus read fail (%d)\n", ret);
-		usleep_range(10000, 11000);
-	}
+	ret = a96_i2c_read(data, A96_REG_BTNSTATUS, &buf, 1);
 	if (ret < 0) {
+		dev_err(&data->client->dev, "btnstatus read fail (%d)\n", ret);
 		a96_reset(data);
 		return IRQ_HANDLED;
 	}
@@ -319,8 +289,11 @@ static ssize_t grip_show(struct device *dev, struct device_attribute *attr,
 			 char *buf)
 {
 	struct a96_data *data = dev_get_drvdata(dev);
+	int ret;
 
-	a96_diff_getdata(data);
+	ret = a96_diff_getdata(data);
+	if (ret < 0)
+		return ret;
 	return sysfs_emit(buf, "%u,%u\n", data->diff, data->diff_d);
 }
 static DEVICE_ATTR_RO(grip);
@@ -329,10 +302,12 @@ static ssize_t grip_raw_show(struct device *dev,
 			     struct device_attribute *attr, char *buf)
 {
 	struct a96_data *data = dev_get_drvdata(dev);
-	u8 r_buf[4] = {0};
+	u8 r_buf[4];
+	int ret;
 
-	if (a96_i2c_read(data, A96_REG_SAR_RAWDATA, r_buf, 4) < 0)
-		return sysfs_emit(buf, "0\n");
+	ret = a96_i2c_read(data, A96_REG_SAR_RAWDATA, r_buf, sizeof(r_buf));
+	if (ret < 0)
+		return ret;
 	data->grip_raw = (r_buf[0] << 8) | r_buf[1];
 	data->grip_raw_d = (r_buf[2] << 8) | r_buf[3];
 	return sysfs_emit(buf, "%u,%u\n", data->grip_raw, data->grip_raw_d);
@@ -345,13 +320,16 @@ static ssize_t grip_threshold_show(struct device *dev,
 	struct a96_data *data = dev_get_drvdata(dev);
 	u8 r_buf[4];
 	u16 press, release, noise;
+	int ret;
 
-	if (a96_i2c_read(data, A96_REG_SAR_THRESHOLD, r_buf, 4) < 0)
-		return sysfs_emit(buf, "0\n");
+	ret = a96_i2c_read(data, A96_REG_SAR_THRESHOLD, r_buf, sizeof(r_buf));
+	if (ret < 0)
+		return ret;
 	press = (r_buf[0] << 8) | r_buf[1];
 	release = (r_buf[2] << 8) | r_buf[3];
-	if (a96_i2c_read(data, A96_REG_SAR_NOISE_THRESHOLD, r_buf, 2) < 0)
-		return sysfs_emit(buf, "0\n");
+	ret = a96_i2c_read(data, A96_REG_SAR_NOISE_THRESHOLD, r_buf, 2);
+	if (ret < 0)
+		return ret;
 	noise = (r_buf[0] << 8) | r_buf[1];
 	return sysfs_emit(buf, "%u,%u,%u\n", press, release, noise);
 }
@@ -361,8 +339,11 @@ static ssize_t grip_check_show(struct device *dev,
 			       struct device_attribute *attr, char *buf)
 {
 	struct a96_data *data = dev_get_drvdata(dev);
+	int ret;
 
-	a96_diff_getdata(data);
+	ret = a96_diff_getdata(data);
+	if (ret < 0)
+		return ret;
 	return sysfs_emit(buf, "%d\n", data->grip_event);
 }
 static DEVICE_ATTR_RO(grip_check);
@@ -398,7 +379,9 @@ static ssize_t grip_sar_enable_store(struct device *dev,
 		data->skip_event = false;
 		break;
 	default:
-		a96_set_enable(data, enable == 1, false);
+		ret = a96_set_enable(data, enable == 1, false);
+		if (ret < 0)
+			return ret;
 		break;
 	}
 	return count;
@@ -416,7 +399,9 @@ static ssize_t grip_sar_only_mode_store(struct device *dev,
 	ret = kstrtouint(buf, 10, &mode);
 	if (ret < 0 || mode > 1)
 		return -EINVAL;
-	a96_sar_only_mode(data, mode == 1);
+	ret = a96_sar_only_mode(data, mode == 1);
+	if (ret < 0)
+		return ret;
 	return count;
 }
 static DEVICE_ATTR_WO(grip_sar_only_mode);
@@ -442,6 +427,7 @@ static int a96_probe(struct i2c_client *client)
 	struct input_dev *input;
 	const char *input_name;
 	u8 fw_ver = 0, md_ver = 0;
+	bool input_registered = false;
 	int ret;
 
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C))
@@ -496,25 +482,32 @@ static int a96_probe(struct i2c_client *client)
 	ret = input_register_device(input);
 	if (ret)
 		goto err_regulator;
+	input_registered = true;
 
 	ret = devm_device_add_group(dev, &a96_attr_group);
 	if (ret)
-		goto err_regulator;
+		goto err_input;
 
 	ret = devm_request_threaded_irq(dev, client->irq, NULL, a96_interrupt,
 			IRQF_TRIGGER_LOW | IRQF_ONESHOT, input_name, data);
 	if (ret < 0) {
 		dev_err(dev, "failed to register interrupt (%d)\n", ret);
-		goto err_regulator;
+		goto err_input;
 	}
 	disable_irq(client->irq);
 
 	device_init_wakeup(dev, true);
 
 	/* Start sensing (downstream leaves this to the HAL via sysfs). */
-	a96_set_enable(data, true, false);
+	ret = a96_set_enable(data, true, false);
+	if (ret)
+		goto err_input;
 	return 0;
 
+err_input:
+	device_init_wakeup(dev, false);
+	if (input_registered)
+		input_unregister_device(input);
 err_regulator:
 	if (data->regulator)
 		regulator_disable(data->regulator);
@@ -538,7 +531,7 @@ static int a96_suspend(struct device *dev)
 	struct a96_data *data = dev_get_drvdata(dev);
 
 	if (data->enabled)
-		a96_sar_only_mode(data, true);
+		return a96_sar_only_mode(data, true);
 	return 0;
 }
 
@@ -547,7 +540,7 @@ static int a96_resume(struct device *dev)
 	struct a96_data *data = dev_get_drvdata(dev);
 
 	if (data->enabled)
-		a96_sar_only_mode(data, false);
+		return a96_sar_only_mode(data, false);
 	return 0;
 }
 

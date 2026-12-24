@@ -149,9 +149,6 @@ struct s2mu106_fuelgauge_data {
 	u8 reg_OTP_53;
 	u8 reg_OTP_52;
 
-	int low_voltage_limit_lowtemp;
-	int low_voltage_recover_lowtemp;
-	int low_voltage_limit;
 	int low_temp_limit;
 	int temperature;
 
@@ -197,7 +194,6 @@ struct s2mu106_fuelgauge_data {
 	u8 batcap_0x0F;
 #endif
 	int val_0x5C;
-	int low_voltage_limit_cnt;
 };
 
 #if (BATCAP_LEARN)
@@ -400,7 +396,7 @@ static void s2mu106_init_regs(struct s2mu106_fuelgauge_data *fuelgauge)
 	fuelgauge->batcap_0x0F = fuelgauge->age_data_info[0].batcap[1];
 }
 
-static void s2mu106_alert_init(struct s2mu106_fuelgauge_data *fuelgauge)
+static int s2mu106_alert_init(struct s2mu106_fuelgauge_data *fuelgauge)
 {
 	u8 data[2];
 
@@ -411,7 +407,7 @@ static void s2mu106_alert_init(struct s2mu106_fuelgauge_data *fuelgauge)
 	data[0] = data[0] | (fuelgauge->pdata->fuel_alert_soc << 4);
 
 	data[1] = 0x00;
-	s2mu106_write_reg(fuelgauge->i2c, S2MU106_REG_IRQ_LVL, data);
+	return s2mu106_write_reg(fuelgauge->i2c, S2MU106_REG_IRQ_LVL, data);
 }
 
 static int s2mu106_get_temperature(struct s2mu106_fuelgauge_data *fuelgauge)
@@ -915,13 +911,19 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 	int BATCAP_L_VBAT;
 #endif
 	int is_swelling_status = 0;
-	static int touch_low_voltage = false;
-	static int low_voltage_limit_cnt = 0;
 
-	s2mu106_read_reg_byte(fuelgauge->i2c, 0x1F, &por_state);
-	s2mu106_read_reg_byte(fuelgauge->i2c, 0x53, &reg_OTP_53);
-	s2mu106_read_reg_byte(fuelgauge->i2c, 0x52, &reg_OTP_52);
-	s2mu106_read_reg_byte(fuelgauge->i2c, 0x1E, &reg_1E);
+	ret = s2mu106_read_reg_byte(fuelgauge->i2c, 0x1F, &por_state);
+	if (ret < 0)
+		return ret;
+	ret = s2mu106_read_reg_byte(fuelgauge->i2c, 0x53, &reg_OTP_53);
+	if (ret < 0)
+		return ret;
+	ret = s2mu106_read_reg_byte(fuelgauge->i2c, 0x52, &reg_OTP_52);
+	if (ret < 0)
+		return ret;
+	ret = s2mu106_read_reg_byte(fuelgauge->i2c, 0x1E, &reg_1E);
+	if (ret < 0)
+		return ret;
 
 	dev_dbg(&fuelgauge->i2c->dev, "%s: OTP 52(%02x) 53(%02x), current 52(%02x) 53(%02x), "
 			"0x1F(%02x), 0x1E(%02x)\n", __func__, fuelgauge->reg_OTP_52, fuelgauge->reg_OTP_53,
@@ -1000,16 +1002,21 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 		power_supply_changed(fuelgauge->psy_fg);
 
 
+	/*
+	 * Register 0x46 is a latched temperature event: a zero value means
+	 * no new sample since the last clear, so keep the previous value.
+	 */
 	ret = s2mu106_read_reg_byte(fuelgauge->i2c, 0x46, &temp);
 	if (ret < 0)
 		return ret;
-	if (temp != 0) {
-		fuelgauge->temperature = (temp & (0x1 << 7)) ? (-1 * ((~temp & 0xFF) + 1)) : (temp & 0x7F);
+	if (temp) {
+		fuelgauge->temperature = (temp & (0x1 << 7)) ?
+			(-1 * ((~temp & 0xFF) + 1)) : (temp & 0x7F);
 		fuelgauge->temperature *= 10;
 		/* recover default value */
-		s2mu106_write_reg_byte(fuelgauge->i2c, 0x46, 0x0);
-	} else {
-		fuelgauge->temperature = 300;
+		ret = s2mu106_write_reg_byte(fuelgauge->i2c, 0x46, 0x0);
+		if (ret < 0)
+			return ret;
 	}
 
 
@@ -1184,77 +1191,6 @@ batcap_learn_init:
 			fuelgauge->batcap_ocv_fin, fuelgauge->soh, fuelgauge->capcc, fuelgauge->fcc, fuelgauge->rmc);
 #endif
 
-	/* Low voltage W/A, make 0% */
-	if (fuelgauge->temperature > fuelgauge->low_temp_limit) {
-		if ((avg_vbat < fuelgauge->low_voltage_limit) &&
-			(avg_current < -50) && (fuelgauge->rsoc > 300)) {
-			low_voltage_limit_cnt++;
-
-			if (low_voltage_limit_cnt >= fuelgauge->low_voltage_limit_cnt) {
-				dev_dbg(&fuelgauge->i2c->dev, "%s: Low voltage WA in normal temperature.\n", __func__);
-
-				mutex_lock(&fuelgauge->fg_reset_lock);
-				s2mu106_write_reg_byte(fuelgauge->i2c, 0x29, 0x07);
-
-				/* Dumpdone. Re-calculate SOC */
-				s2mu106_write_reg_byte(fuelgauge->i2c, 0x1E, 0x0F);
-				msleep(300);
-
-				s2mu106_read_reg_byte(fuelgauge->i2c, 0x29, &temp);
-				temp &= 0xFE;
-				s2mu106_write_reg_byte(fuelgauge->i2c, 0x29, temp);
-				mutex_unlock(&fuelgauge->fg_reset_lock);
-
-				low_voltage_limit_cnt = 0;
-			}
-		} else {
-			low_voltage_limit_cnt = 0;
-#if (TEMP_COMPEN)
-				fuelgauge->flag_mapping = false;
-#endif
-		}
-	} else {
-		if ((avg_vbat < fuelgauge->low_voltage_limit_lowtemp) &&
-				(avg_current < -50) && (fuelgauge->info.soc > 100)) {
-			dev_dbg(&fuelgauge->i2c->dev, "%s: Low voltage WA in Low temperature. Make UI SOC 0\n", __func__);
-
-			/* Make report SOC 0% */
-			fuelgauge->info.soc = 0;
-#if (TEMP_COMPEN)
-			fuelgauge->soc_r = 0;
-#endif
-			touch_low_voltage = true;
-		}
-	}
-
-	/* Low voltage W/A, Maintain UI SOC if battery is relaxing */
-	if (touch_low_voltage &&
-				(fuelgauge->soc_r == 0) && (fuelgauge->ui_soc > 5)
-				&& (avg_vbat > fuelgauge->low_voltage_recover_lowtemp)) {
-		fuelgauge->soc_r = fuelgauge->ui_soc * 100;
-		fuelgauge->info.soc = fuelgauge->soc_r;
-		fuelgauge->init_start = 1;
-		touch_low_voltage = false;
-
-		dev_dbg(&fuelgauge->i2c->dev,
-				"%s:  Maintain UI SOC by Volt if battery is relaxing SOC_R = %d, info.soc = %d\n",
-				__func__, fuelgauge->soc_r, fuelgauge->info.soc);
-	}
-#if (TEMP_COMPEN)
-	/* Low temperature W/A, Maintain UI SOC if battery is relaxing */
-	if (((fuelgauge->temperature < fuelgauge->low_temp_limit) &&
-				(fuelgauge->soc_r == 0) && (fuelgauge->ui_soc > 10)) &&
-			(((avg_current > -60) && (avg_current < 50)) || ((curr > -100) && (curr < 50)))) {
-		fuelgauge->soc_r = fuelgauge->ui_soc * 100;
-		fuelgauge->info.soc = fuelgauge->soc_r;
-		fuelgauge->init_start = 1;
-
-		dev_dbg(&fuelgauge->i2c->dev,
-				"%s:  Maintain UI SOC if battery is relaxing SOC_R = %d, info.soc = %d\n",
-				__func__, fuelgauge->soc_r, fuelgauge->info.soc);
-	}
-#endif
-
 
 	return min(fuelgauge->info.soc, 10000);
 
@@ -1375,26 +1311,7 @@ err:
 static int s2mu106_maintain_avgcurrent(
 	struct s2mu106_fuelgauge_data *fuelgauge)
 {
-	static int cnt;
-	int vcell = 0;
-	int curr = 0;
-
-	curr = s2mu106_get_avgcurrent(fuelgauge);
-	if (curr == S2MU106_FG_ERR)
-		return S2MU106_FG_ERR;
-
-	vcell = s2mu106_get_vbat(fuelgauge);
-	if (vcell == S2MU106_FG_ERR)
-		return S2MU106_FG_ERR;
-	if ((cnt < 10) && (curr < 0) && (fuelgauge->is_charging) &&
-		(vcell < 3500)) {
-		curr = 1;
-		cnt++;
-		dev_dbg(&fuelgauge->i2c->dev, "%s: vcell (%d)mV, modified avg current (%d)mA\n",
-				 __func__, vcell, curr);
-	}
-
-	return curr;
+	return s2mu106_get_avgcurrent(fuelgauge);
 }
 
 static int s2mu106_get_vbat(struct s2mu106_fuelgauge_data *fuelgauge)
@@ -1447,18 +1364,22 @@ err:
 	return S2MU106_FG_ERR;
 }
 
-static bool s2mu106_fuelgauge_fuelalert_init(struct i2c_client *client, int soc)
+static int s2mu106_fuelgauge_fuelalert_init(struct i2c_client *client, int soc)
 {
 	struct s2mu106_fuelgauge_data *fuelgauge = i2c_get_clientdata(client);
 	u8 data[2];
+	int ret;
 
 	fuelgauge->is_fuel_alerted = false;
 
 	/* 1. Set s2mu106 alert configuration. */
-	s2mu106_alert_init(fuelgauge);
+	ret = s2mu106_alert_init(fuelgauge);
+	if (ret < 0)
+		return ret;
 
-	if (s2mu106_read_reg(client, S2MU106_REG_IRQ, data) < 0)
-		return -1;
+	ret = s2mu106_read_reg(client, S2MU106_REG_IRQ, data);
+	if (ret < 0)
+		return ret;
 
 	/*Enable VBAT, SOC */
 	data[1] &= 0xfc;
@@ -1466,12 +1387,14 @@ static bool s2mu106_fuelgauge_fuelalert_init(struct i2c_client *client, int soc)
 	/*Disable IDLE_ST, INIT)ST */
 	data[1] |= 0x0c;
 
-	s2mu106_write_reg(client, S2MU106_REG_IRQ, data);
+	ret = s2mu106_write_reg(client, S2MU106_REG_IRQ, data);
+	if (ret < 0)
+		return ret;
 
 	dev_dbg(&client->dev, "%s: irq_reg(%02x%02x) irq(%d)\n",
 			__func__, data[1], data[0], client->irq);
 
-	return true;
+	return 0;
 }
 /* capacity is 0.1% unit */
 static void s2mu106_fg_get_scaled_capacity(
@@ -1780,94 +1703,67 @@ static int s2mu106_fuelgauge_parse_dt(struct s2mu106_fuelgauge_data *fuelgauge,
 		(u32 *)&fuelgauge->pdata->fuel_alert_vol);
 	if (ret < 0) {
 		fuelgauge->pdata->fuel_alert_vol = 3300;
-		pr_err("%s Default value of fuel_alert_vol : %d\n",
+		dev_dbg(fuelgauge->dev, "%s Default value of fuel_alert_vol : %d\n",
 			__func__, fuelgauge->pdata->fuel_alert_vol);
 	}
 
 	ret = of_property_read_u32(np, "fuelgauge,fuel_alert_soc",
 		(u32 *)&fuelgauge->pdata->fuel_alert_soc);
 	if (ret < 0)
-		pr_err("%s error reading pdata->fuel_alert_soc %d\n", __func__, ret);
+		dev_dbg(fuelgauge->dev, "%s error reading pdata->fuel_alert_soc %d\n", __func__, ret);
 
 	ret = of_property_read_u32(np, "fuelgauge,capacity_max",
 		(u32 *)&fuelgauge->pdata->capacity_max);
 	if (ret < 0) {
-		pr_err("%s error reading capacity_max %d\n", __func__, ret);
+		dev_dbg(fuelgauge->dev, "%s error reading capacity_max %d\n", __func__, ret);
 		return -EINVAL;
 	}
 
 	ret = of_property_read_u32(np, "fuelgauge,capacity_max_margin",
 		(u32 *)&fuelgauge->pdata->capacity_max_margin);
 	if (ret < 0)
-		pr_err("%s error reading capacity_max_margin %d\n", __func__, ret);
+		dev_dbg(fuelgauge->dev, "%s error reading capacity_max_margin %d\n", __func__, ret);
 
 	ret = of_property_read_u32(np, "fuelgauge,capacity_min",
 		(u32 *)&fuelgauge->pdata->capacity_min);
 	if (ret < 0)
-		pr_err("%s error reading capacity_min %d\n", __func__, ret);
+		dev_dbg(fuelgauge->dev, "%s error reading capacity_min %d\n", __func__, ret);
 
 	ret = of_property_read_u32(np, "fuelgauge,capacity_calculation_type",
 		(u32 *)&fuelgauge->pdata->capacity_calculation_type);
 	if (ret < 0)
-		pr_err("%s error reading capacity_calculation_type %d\n",
+		dev_dbg(fuelgauge->dev, "%s error reading capacity_calculation_type %d\n",
 			__func__, ret);
 
 	ret = of_property_read_u32(np, "fuelgauge,capacity_full",
 		(u32 *)&fuelgauge->pdata->capacity_full);
 	if (ret < 0) {
-		pr_err("%s error reading pdata->capacity_full %d\n", __func__, ret);
+		dev_dbg(fuelgauge->dev, "%s error reading pdata->capacity_full %d\n", __func__, ret);
 		return -EINVAL;
 	}
 
 	ret = of_property_read_u32(np, "fuelgauge,low_temp_limit", (u32 *)&(fuelgauge->low_temp_limit));
 	if (ret < 0) {
-		pr_err("%s error reading fuelgauge,low_temp_limit, use default(100)\n", __func__);
+		dev_dbg(fuelgauge->dev, "%s error reading fuelgauge,low_temp_limit, use default(100)\n", __func__);
 		fuelgauge->low_temp_limit = 100;
 	}
 
-	ret = of_property_read_u32(np, "fuelgauge,low_voltage_limit", (u32 *)&(fuelgauge->low_voltage_limit));
-	if (ret < 0) {
-		pr_err("%s error reading fuelgauge,low_voltage_limit, use default(3450)\n", __func__);
-		fuelgauge->low_voltage_limit = 3450;
-	}
-
-	ret = of_property_read_u32(np, "fuelgauge,low_voltage_limit_lowtemp", (u32 *)&(fuelgauge->low_voltage_limit_lowtemp));
-	if (ret < 0) {
-		pr_err("%s error reading fuelgauge,low_voltage_limit_lowtemp, use default(3450)\n", __func__);
-		fuelgauge->low_voltage_limit_lowtemp = 3450;
-	}
-
-	ret = of_property_read_u32(np, "fuelgauge,low_voltage_recover_lowtemp", (u32 *)&(fuelgauge->low_voltage_recover_lowtemp));
-	if (ret < 0) {
-		pr_err("%s error reading fuelgauge,low_voltage_recover_lowtemp, use default(3600)\n", __func__);
-		fuelgauge->low_voltage_recover_lowtemp = 3600;
-	}
-	pr_err("%s fuelgauge,low_voltage_limit_lowtemp: %d, recover: %d\n",
-		__func__, fuelgauge->low_voltage_limit_lowtemp,
-		fuelgauge->low_voltage_recover_lowtemp);
-
 	ret = of_property_read_u32(np, "fuelgauge,i_socr_coeff", (u32 *)&(fuelgauge->i_socr_coeff));
 	if (ret < 0) {
-		pr_err("%s error reading fuelgauge,i_socr_coeff, use default(333)\n", __func__);
+		dev_dbg(fuelgauge->dev, "%s error reading fuelgauge,i_socr_coeff, use default(333)\n", __func__);
 		fuelgauge->i_socr_coeff = 333;
 	}
 
 	ret = of_property_read_u32(np, "fuelgauge,t_socr_coeff", (u32 *)&(fuelgauge->t_socr_coeff));
 	if (ret < 0) {
-		pr_err("%s error reading fuelgauge,t_socr_coeff, use default(15500)\n", __func__);
+		dev_dbg(fuelgauge->dev, "%s error reading fuelgauge,t_socr_coeff, use default(15500)\n", __func__);
 		fuelgauge->t_socr_coeff = 15500;
 	}
 
 	ret = of_property_read_u32(np, "fuelgauge,val_0x5C", (u32 *)&(fuelgauge->val_0x5C));
 	if (ret < 0) {
-		pr_err("%s error reading fuelgauge,val_0x5C, use default(0x1A)\n", __func__);
+		dev_dbg(fuelgauge->dev, "%s error reading fuelgauge,val_0x5C, use default(0x1A)\n", __func__);
 		fuelgauge->val_0x5C = 0x1A;
-	}
-
-	ret = of_property_read_u32(np, "fuelgauge,low_voltage_limit_cnt", (u32 *)&(fuelgauge->low_voltage_limit_cnt));
-	if (ret < 0) {
-		pr_err("%s error reading fuelgauge,low_voltage_limit_cnt, use default(1)\n", __func__);
-		fuelgauge->low_voltage_limit_cnt = 1;
 	}
 
 	/* downstream cable-info full_check_current_1st on A71 */
@@ -1875,9 +1771,8 @@ static int s2mu106_fuelgauge_parse_dt(struct s2mu106_fuelgauge_data *fuelgauge,
 
 	p = of_get_property(np, "battery,battery_data", &len);
 	if (!p || len < (int)sizeof(fg_age_data_info_t)) {
-		pr_warn("%s: missing battery,battery_data, zeroed default\n", __func__);
-		len = sizeof(fg_age_data_info_t);
-		p = NULL;
+		dev_err(fuelgauge->dev, "missing battery,battery_data\n");
+		return -EINVAL;
 	}
 	fuelgauge->fg_num_age_step = len / sizeof(fg_age_data_info_t);
 	fuelgauge->age_data_info = devm_kzalloc(fuelgauge->dev, len, GFP_KERNEL);
@@ -1885,16 +1780,16 @@ static int s2mu106_fuelgauge_parse_dt(struct s2mu106_fuelgauge_data *fuelgauge,
 		return -ENOMEM;
 	ret = of_property_read_u32_array(np, "battery,battery_data",
 		(u32 *)fuelgauge->age_data_info, len / sizeof(u32));
-	if (ret && p) {
-		pr_err("%s: failed to read battery,battery_data: %d\n", __func__, ret);
+	if (ret) {
+		dev_err(fuelgauge->dev, "failed to read battery,battery_data: %d\n", ret);
 		return -EINVAL;
 	}
 
-	pr_err("%s: [Long life] fuelgauge->fg_num_age_step %d \n",
+	dev_dbg(fuelgauge->dev, "%s: [Long life] fuelgauge->fg_num_age_step %d \n",
 		__func__, fuelgauge->fg_num_age_step);
 
 	for (i = 0; i < fuelgauge->fg_num_age_step; i++) {
-		pr_err("%s: [Long life] age_step = %d, table3[0] %d, table4[0] %d, batcap[0] %02x, accum[0] %02x, soc_arr[0] %d, ocv_arr[0] %d, volt_tun : %02x\n",
+		dev_dbg(fuelgauge->dev, "%s: [Long life] age_step = %d, table3[0] %d, table4[0] %d, batcap[0] %02x, accum[0] %02x, soc_arr[0] %d, ocv_arr[0] %d, volt_tun : %02x\n",
 			__func__, i,
 			fuelgauge->age_data_info[i].battery_table3[0],
 			fuelgauge->age_data_info[i].battery_table4[0],
@@ -1969,6 +1864,7 @@ static int s2mu106_fuelgauge_probe(struct i2c_client *client)
 		__func__, fuelgauge->revision, temp);
 
 	fuelgauge->info.soc = 0;
+	fuelgauge->temperature = 300;
 
 	/* default CURRENT_MODE setting */
 	fuelgauge->mode = CURRENT_MODE;
@@ -2012,8 +1908,10 @@ static int s2mu106_fuelgauge_probe(struct i2c_client *client)
 
 	fuelgauge->is_fuel_alerted = false;
 	if (fuelgauge->pdata->fuel_alert_soc >= 0) {
-		s2mu106_fuelgauge_fuelalert_init(fuelgauge->i2c,
+		ret = s2mu106_fuelgauge_fuelalert_init(fuelgauge->i2c,
 			fuelgauge->pdata->fuel_alert_soc);
+		if (ret < 0)
+			return ret;
 
 		if (client->irq > 0) {
 			INIT_DELAYED_WORK(&fuelgauge->isr_work, s2mu106_fg_isr_work);
@@ -2022,12 +1920,10 @@ static int s2mu106_fuelgauge_probe(struct i2c_client *client)
 				NULL, s2mu106_fg_irq_thread, IRQF_ONESHOT,
 				"fuelgauge-irq", fuelgauge);
 			if (ret) {
-				/* Fail-soft: fuel alerts are log-only; never
-				 * abort FG probe (deferred-requeue stall) for IRQ.
-				 * Matches fuelalert_init-ignored severity above. */
-				dev_warn(&client->dev,
-					 "%s: Request IRQ failed (%d), continuing without fuel alerts\n",
-					 __func__, ret);
+				dev_err(&client->dev,
+					"%s: Request IRQ failed (%d)\n",
+					__func__, ret);
+				return ret;
 			} else {
 				ret = enable_irq_wake(client->irq);
 				if (ret < 0)

@@ -72,6 +72,7 @@ struct bcl_peripheral_data {
 	int                     status_bit_idx;
 	long int		trip_thresh;
 	int                     last_val;
+	bool			last_valid;
 	struct mutex            state_trans_lock;
 	bool			irq_enabled;
 	enum bcl_dev_type	type;
@@ -228,15 +229,16 @@ static int bcl_read_ibat(struct thermal_zone_device *tz, int *adc_value)
 		goto bcl_read_exit;
 	/* IBat ADC reading is in 2's compliment form */
 	*adc_value = sign_extend32(val, 7);
-	if (val == 0) {
-		/*
-		 * The sensor sometime can read a value 0 if there is
-		 * consequtive reads
-		 */
+	if (!val) {
+		if (!bat_data->last_valid) {
+			ret = -ENODATA;
+			goto bcl_read_exit;
+		}
 		*adc_value = bat_data->last_val;
 	} else {
 		convert_adc_to_ibat_val(adc_value);
 		bat_data->last_val = *adc_value;
+		bat_data->last_valid = true;
 	}
 	pr_debug("ibat:%d mA ADC:0x%02x\n", bat_data->last_val, val);
 
@@ -281,12 +283,17 @@ static int bcl_read_vbat(struct thermal_zone_device *tz, int *adc_value)
 	ret = bcl_read_register(bat_data->dev, BCL_VBAT_READ, &val);
 	if (ret)
 		goto bcl_read_exit;
-	*adc_value = val;
-	if (*adc_value == BCL_VBAT_NO_READING) {
+	if (val == BCL_VBAT_NO_READING) {
+		if (!bat_data->last_valid) {
+			ret = -ENODATA;
+			goto bcl_read_exit;
+		}
 		*adc_value = bat_data->last_val;
 	} else {
+		*adc_value = val;
 		convert_adc_to_vbat_val(adc_value);
 		bat_data->last_val = *adc_value;
+		bat_data->last_valid = true;
 	}
 	pr_debug("vbat:%d mv\n", bat_data->last_val);
 
