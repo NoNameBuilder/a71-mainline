@@ -50,6 +50,7 @@ struct a96_data {
 	struct input_dev *input;
 	struct regulator *regulator;	/* optional dvdd rail */
 	struct mutex lock;
+	struct mutex state_lock;
 
 	u16 diff;
 	u16 diff_d;
@@ -57,6 +58,8 @@ struct a96_data {
 	u16 grip_raw_d;
 	u16 grip_event;
 	bool enabled;
+	bool irq_active;
+	bool irq_wake_enabled;
 	bool skip_event;
 	bool sar_mode;
 };
@@ -146,8 +149,11 @@ static int a96_check_first_status(struct a96_data *data)
 	return 0;
 }
 
-static int a96_set_enable(struct a96_data *data, bool enable, bool force)
+static int __a96_sar_only_mode(struct a96_data *data, bool on);
+
+static int __a96_set_enable(struct a96_data *data, bool enable, bool force)
 {
+	struct device *dev = &data->client->dev;
 	int ret;
 
 	if (!force && data->enabled == enable)
@@ -156,40 +162,69 @@ static int a96_set_enable(struct a96_data *data, bool enable, bool force)
 	if (enable) {
 		ret = a96_i2c_write(data, A96_REG_SAR_ENABLE, A96_CMD_ON);
 		if (ret < 0) {
-			dev_err(&data->client->dev, "failed to enable grip irq\n");
+			dev_err(dev, "failed to enable grip irq\n");
 			return ret;
 		}
 		ret = a96_check_first_status(data);
 		if (ret < 0)
-			return ret;
-		enable_irq(data->client->irq);
-		enable_irq_wake(data->client->irq);
-	} else {
-		disable_irq_wake(data->client->irq);
-		disable_irq(data->client->irq);
-		ret = a96_i2c_write(data, A96_REG_SAR_ENABLE, A96_CMD_OFF);
-		if (ret < 0) {
-			dev_err(&data->client->dev, "failed to disable grip irq\n");
-			return ret;
+			goto err_off;
+
+		if (device_may_wakeup(dev)) {
+			ret = enable_irq_wake(data->client->irq);
+			if (ret) {
+				dev_err(dev, "failed to enable IRQ wake: %d\n", ret);
+				goto err_off;
+			}
+			data->irq_wake_enabled = true;
 		}
+
+		if (!data->irq_active) {
+			enable_irq(data->client->irq);
+			data->irq_active = true;
+		}
+		data->enabled = true;
+		return 0;
+
+err_off:
+		a96_i2c_write(data, A96_REG_SAR_ENABLE, A96_CMD_OFF);
+		return ret;
 	}
-	data->enabled = enable;
+
+	if (data->sar_mode) {
+		ret = __a96_sar_only_mode(data, false);
+		if (ret)
+			return ret;
+	}
+
+	ret = a96_i2c_write(data, A96_REG_SAR_ENABLE, A96_CMD_OFF);
+	if (ret < 0) {
+		dev_err(dev, "failed to disable grip irq\n");
+		return ret;
+	}
+
+	if (data->irq_wake_enabled) {
+		disable_irq_wake(data->client->irq);
+		data->irq_wake_enabled = false;
+	}
+	if (data->irq_active) {
+		disable_irq(data->client->irq);
+		data->irq_active = false;
+	}
+	data->enabled = false;
 	return 0;
 }
 
-static void a96_reset(struct a96_data *data)
+static int a96_set_enable(struct a96_data *data, bool enable, bool force)
 {
-	if (!data->enabled)
-		return;
+	int ret;
 
-	disable_irq_nosync(data->client->irq);
-	data->enabled = false;
-	a96_power_cycle(data);
-	usleep_range(A96_RESET_DELAY_MS * 1000, A96_RESET_DELAY_MS * 1000);
-	a96_set_enable(data, true, true);
+	mutex_lock(&data->state_lock);
+	ret = __a96_set_enable(data, enable, force);
+	mutex_unlock(&data->state_lock);
+	return ret;
 }
 
-static int a96_sar_only_mode(struct a96_data *data, bool on)
+static int __a96_sar_only_mode(struct a96_data *data, bool on)
 {
 	u8 cmd = on ? A96_CMD_ON : A96_CMD_OFF;
 	u8 r_buf = 0;
@@ -214,6 +249,41 @@ static int a96_sar_only_mode(struct a96_data *data, bool on)
 
 	data->sar_mode = on;
 	return 0;
+}
+
+static int a96_reset(struct a96_data *data)
+{
+	struct device *dev = &data->client->dev;
+	int ret;
+
+	mutex_lock(&data->state_lock);
+	if (!data->enabled) {
+		mutex_unlock(&data->state_lock);
+		return 0;
+	}
+
+	if (data->irq_active) {
+		disable_irq_nosync(data->client->irq);
+		data->irq_active = false;
+	}
+	data->enabled = false;
+	a96_power_cycle(data);
+	usleep_range(A96_RESET_DELAY_MS * 1000, A96_RESET_DELAY_MS * 1000);
+	ret = __a96_set_enable(data, true, true);
+	mutex_unlock(&data->state_lock);
+	if (ret)
+		dev_err(dev, "grip sensor reset failed: %d\n", ret);
+	return ret;
+}
+
+static int a96_sar_only_mode(struct a96_data *data, bool on)
+{
+	int ret;
+
+	mutex_lock(&data->state_lock);
+	ret = __a96_sar_only_mode(data, on);
+	mutex_unlock(&data->state_lock);
+	return ret;
 }
 
 static int a96_always_active(struct a96_data *data, bool on)
@@ -440,6 +510,7 @@ static int a96_probe(struct i2c_client *client)
 		return -ENOMEM;
 	data->client = client;
 	mutex_init(&data->lock);
+	mutex_init(&data->state_lock);
 	i2c_set_clientdata(client, data);
 
 	data->regulator = devm_regulator_get_optional(dev, "dvdd");
@@ -523,25 +594,32 @@ static void a96_remove(struct i2c_client *client)
 	device_init_wakeup(&client->dev, false);
 	if (data->regulator)
 		regulator_disable(data->regulator);
+	mutex_destroy(&data->state_lock);
 	mutex_destroy(&data->lock);
 }
 
 static int a96_suspend(struct device *dev)
 {
 	struct a96_data *data = dev_get_drvdata(dev);
+	int ret = 0;
 
+	mutex_lock(&data->state_lock);
 	if (data->enabled)
-		return a96_sar_only_mode(data, true);
-	return 0;
+		ret = __a96_sar_only_mode(data, true);
+	mutex_unlock(&data->state_lock);
+	return ret;
 }
 
 static int a96_resume(struct device *dev)
 {
 	struct a96_data *data = dev_get_drvdata(dev);
+	int ret = 0;
 
+	mutex_lock(&data->state_lock);
 	if (data->enabled)
-		return a96_sar_only_mode(data, false);
-	return 0;
+		ret = __a96_sar_only_mode(data, false);
+	mutex_unlock(&data->state_lock);
+	return ret;
 }
 
 static const struct i2c_device_id a96_id[] = {

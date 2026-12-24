@@ -203,8 +203,9 @@ static void dsi_pll_ssc_commit(struct dsi_pll_10nm *pll, struct dsi_pll_config *
 		       base + REG_DSI_10nm_PHY_PLL_SSC_DIV_ADJPER_HIGH_1);
 		writel(SSC_EN | (config->ssc_center ? SSC_CENTER : 0),
 		       base + REG_DSI_10nm_PHY_PLL_SSC_CONTROL);
-	} else {
-		/* SSC disabled: clear any LK-left SSC_EN (stale stepsize). */
+	} else if (of_device_is_compatible(pll->phy->pdev->dev.of_node->parent,
+					   "qcom,sm7150-mdss")) {
+		/* SM7150: clear any bootloader-left SSC_EN (stale stepsize). */
 		writel(0, base + REG_DSI_10nm_PHY_PLL_SSC_CONTROL);
 	}
 }
@@ -315,7 +316,9 @@ static int dsi_pll_10nm_vco_set_rate(struct clk_hw *hw, unsigned long rate,
 
 	dsi_pll_calc_ssc(pll_10nm, &config);
 
-	dsi_pll_init_val(pll_10nm);
+	if (of_device_is_compatible(pll_10nm->phy->pdev->dev.of_node->parent,
+				    "qcom,sm7150-mdss"))
+		dsi_pll_init_val(pll_10nm);
 
 	dsi_pll_commit(pll_10nm, &config);
 

@@ -16,6 +16,7 @@
 #include <linux/irq.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/of.h>
 #include <linux/pm_runtime.h>
 #include <linux/regulator/consumer.h>
 
@@ -875,16 +876,15 @@ static int s6sy761_probe(struct i2c_client *client)
 	if (err)
 		return err;
 
-	{
+	if (of_device_is_compatible(dev_of_node(&client->dev), "sec,sec_ts")) {
 		const char *names[2] = { NULL, NULL };
+		u8 byte = (s6sy761_lcd_id >> 8) & 0xff;
 		int n;
 
 		n = fwnode_property_read_string_array(dev_fwnode(&client->dev),
 						      "firmware-name",
 						      names, 2);
 		if (n > 0) {
-			u8 byte = (s6sy761_lcd_id >> 8) & 0xff;
-
 			if (s6sy761_lcd_id == 0xffffff)
 				dev_warn(&client->dev, "PBA lcd_id, skipping fw update\n");
 			else if (byte == 0x00)
@@ -973,10 +973,13 @@ static int s6sy761_runtime_resume(struct device *dev)
 static int s6sy761_suspend(struct device *dev)
 {
 	struct s6sy761_data *sdata = dev_get_drvdata(dev);
+	int err;
 
 	/* Keep the IC powered and arm wake when it is a wakeup source. */
 	if (device_may_wakeup(dev)) {
-		enable_irq_wake(sdata->client->irq);
+		err = enable_irq_wake(sdata->client->irq);
+		if (err)
+			return err;
 		disable_irq(sdata->client->irq);
 		return 0;
 	}
@@ -991,10 +994,11 @@ static int s6sy761_resume(struct device *dev)
 	struct s6sy761_data *sdata = dev_get_drvdata(dev);
 	u8 cmd = S6SY761_SENSE_ON;
 	int err = 0;
+	int wake_err = 0;
 
 	if (device_may_wakeup(dev)) {
 		/* Suspend kept the IC powered for wake; no power-on needed. */
-		disable_irq_wake(sdata->client->irq);
+		wake_err = disable_irq_wake(sdata->client->irq);
 	} else {
 		err = s6sy761_power_on(sdata);
 		if (err) {
@@ -1007,13 +1011,13 @@ static int s6sy761_resume(struct device *dev)
 	mutex_lock(&sdata->input->mutex);
 	s6sy761_release_all(sdata);
 
-	if (input_device_enabled(sdata->input))
+	if (input_device_enabled(sdata->input) && !err)
 		err = s6sy761_write_burst(sdata, &cmd, sizeof(cmd));
 
 	enable_irq(sdata->client->irq);
 	mutex_unlock(&sdata->input->mutex);
 
-	return err;
+	return err ?: wake_err;
 }
 
 static const struct dev_pm_ops s6sy761_pm_ops = {

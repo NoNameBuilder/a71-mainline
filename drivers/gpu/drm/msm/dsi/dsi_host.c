@@ -900,7 +900,11 @@ static void dsi_ctrl_enable(struct msm_dsi_host *msm_host,
 	dsi_write(msm_host, REG_DSI_EOT_PACKET_CTRL, data);
 
 	/* allow only ack-err-status to generate interrupt */
-	dsi_write(msm_host, REG_DSI_ERR_INT_MASK0, 0x13f03b1f);
+	if (of_device_is_compatible(msm_host->pdev->dev.of_node,
+				    "qcom,sm7150-dsi-ctrl"))
+		dsi_write(msm_host, REG_DSI_ERR_INT_MASK0, 0x13f03b1f);
+	else
+		dsi_write(msm_host, REG_DSI_ERR_INT_MASK0, 0x13ff3fe0);
 
 	dsi_intr_ctrl(msm_host, DSI_IRQ_MASK_ERROR, 1);
 
@@ -1131,11 +1135,13 @@ static void dsi_timing_setup(struct msm_dsi_host *msm_host, bool is_bonded_dsi)
 			DSI_CMD_MDP_STREAM0_TOTAL_H_TOTAL(hdisplay) |
 			DSI_CMD_MDP_STREAM0_TOTAL_V_TOTAL(mode->vdisplay));
 
-		/* DS setup_cmd_stream writes HS_TIMER_CTRL=0x3fd08 on every
-		 * stream setup (HS_TX_TO=0xfd08, resolution=3); ML left the
-		 * reset value 0. Mirror stock.
+		/* SM7150 setup_cmd_stream writes HS_TIMER_CTRL=0x3fd08
+		 * (HS_TX_TO=0xfd08, resolution=3); mainline leaves the reset
+		 * value 0.
 		 */
-		dsi_write(msm_host, REG_DSI_HS_TIMER_CTRL, 0x3fd08);
+		if (of_device_is_compatible(msm_host->pdev->dev.of_node,
+					    "qcom,sm7150-dsi-ctrl"))
+			dsi_write(msm_host, REG_DSI_HS_TIMER_CTRL, 0x3fd08);
 	}
 }
 

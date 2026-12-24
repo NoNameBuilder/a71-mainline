@@ -32,6 +32,8 @@
 
 #define QSCRATCH_GENERAL_CFG			0x08
 #define QSCRATCH_CGCTL				0x28
+/* Master clocks for the controller RAMs (downstream CGCTL bitmask). */
+#define QSCRATCH_CGCTL_RAM_MASTER_CLK_MASK	GENMASK(4, 3)
 #define PIPE_UTMI_CLK_SEL			BIT(0)
 #define PIPE3_PHYSTATUS_SW			BIT(3)
 #define PIPE_UTMI_CLK_DIS			BIT(8)
@@ -589,7 +591,8 @@ static void dwc3_qcom_qscratch_restore(struct dwc3_qcom *qcom)
 {
 	if (qcom->select_utmi_as_pipe_clk)
 		dwc3_qcom_select_utmi_clk(qcom);
-	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_CGCTL, 0x18);
+	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_CGCTL,
+			  QSCRATCH_CGCTL_RAM_MASTER_CLK_MASK);
 }
 
 static void dwc3_qcom_post_set_role(struct dwc3 *dwc, enum usb_role role)
@@ -696,7 +699,8 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	}
 
 	/* Enable RAM master clocks before core init. */
-	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_CGCTL, 0x18);
+	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_CGCTL,
+			  QSCRATCH_CGCTL_RAM_MASTER_CLK_MASK);
 
 	ret = dwc3_qcom_setup_irq(qcom, pdev);
 	if (ret) {

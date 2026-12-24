@@ -1093,9 +1093,6 @@ static const struct msm_kms_funcs kms_funcs = {
 #endif
 };
 
-/* sm7150 ABL cont-splash region (cont_splash_mem, sm7150.dtsi). */
-#define DPU_SPLASH_PHYS	0x9c000000ULL
-
 static void _dpu_kms_splash_unmap(struct dpu_kms *dpu_kms)
 {
 	struct msm_mmu *mmu;
@@ -1110,7 +1107,7 @@ static void _dpu_kms_splash_unmap(struct dpu_kms *dpu_kms)
 
 static int _dpu_kms_splash_map(struct dpu_kms *dpu_kms)
 {
-	struct device_node *parent, *child = NULL;
+	struct device_node *node;
 	struct resource res = {};
 	struct msm_gem_vm *vm;
 	struct msm_mmu *mmu;
@@ -1118,7 +1115,6 @@ static int _dpu_kms_splash_map(struct dpu_kms *dpu_kms)
 	struct sg_table sgt = {};
 	phys_addr_t base;
 	size_t size;
-	bool found = false;
 	int ret;
 
 	if (!dpu_kms->base.vm)
@@ -1131,24 +1127,15 @@ static int _dpu_kms_splash_map(struct dpu_kms *dpu_kms)
 	if (mmu->type != MSM_MMU_IOMMU)
 		return -ENODEV;
 
-	parent = of_find_node_by_path("/reserved-memory");
-	if (!parent)
+	node = of_parse_phandle(dpu_kms->dev->dev->parent->of_node,
+				"memory-region", 0);
+	if (!node)
 		return 0;
 
-	for_each_child_of_node(parent, child) {
-		if (!of_address_to_resource(child, 0, &res) &&
-		    res.start == DPU_SPLASH_PHYS) {
-			found = true;
-			break;
-		}
-		memset(&res, 0, sizeof(res));
-	}
-	if (child)
-		of_node_put(child);
-	of_node_put(parent);
-
-	if (!found)
-		return 0;
+	ret = of_address_to_resource(node, 0, &res);
+	of_node_put(node);
+	if (ret)
+		return ret;
 
 	base = ALIGN_DOWN(res.start, PAGE_SIZE);
 	size = ALIGN(res.end + 1, PAGE_SIZE) - base;
@@ -1214,13 +1201,9 @@ static int _dpu_kms_mmu_init(struct dpu_kms *dpu_kms)
 
 	dpu_kms->base.vm = vm;
 
-	if (of_device_is_compatible(dpu_kms->dev->dev->parent->of_node,
-				    "qcom,sm7150-mdss")) {
-		ret = _dpu_kms_splash_map(dpu_kms);
-		if (ret)
-			dev_err(dpu_kms->dev->dev,
-				"splash map failed: %d\n", ret);
-	}
+	ret = _dpu_kms_splash_map(dpu_kms);
+	if (ret)
+		dev_err(dpu_kms->dev->dev, "splash map failed: %d\n", ret);
 
 	return 0;
 }

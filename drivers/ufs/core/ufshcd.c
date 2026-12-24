@@ -10907,7 +10907,15 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 	}
 
 	/* Reset the attached device */
-	init_full_reset = !ufshcd_vops_full_reset(hba);
+	err = ufshcd_vops_full_reset(hba);
+	if (err == -EOPNOTSUPP) {
+		init_full_reset = false;
+	} else if (err) {
+		dev_err(hba->dev, "full reset failed: %d\n", err);
+		goto out_disable;
+	} else {
+		init_full_reset = true;
+	}
 	ufshcd_device_reset(hba);
 	if (init_full_reset)
 		ufshcd_set_ufs_dev_poweroff(hba);
