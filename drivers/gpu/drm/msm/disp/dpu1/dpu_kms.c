@@ -1208,15 +1208,19 @@ static int _dpu_kms_mmu_init(struct dpu_kms *dpu_kms)
 	struct drm_gpuvm *vm;
 	int ret;
 
-	vm = msm_kms_init_vm(dpu_kms->dev, dpu_kms->dev->dev);
+	vm = msm_kms_init_vm(dpu_kms->dev, dpu_kms->dev->dev->parent);
 	if (IS_ERR(vm))
 		return PTR_ERR(vm);
 
 	dpu_kms->base.vm = vm;
 
-	ret = _dpu_kms_splash_map(dpu_kms);
-	if (ret)
-		dev_err(dpu_kms->dev->dev, "splash map failed: %d\n", ret);
+	if (of_device_is_compatible(dpu_kms->dev->dev->parent->of_node,
+				    "qcom,sm7150-mdss")) {
+		ret = _dpu_kms_splash_map(dpu_kms);
+		if (ret)
+			dev_err(dpu_kms->dev->dev,
+				"splash map failed: %d\n", ret);
+	}
 
 	return 0;
 }

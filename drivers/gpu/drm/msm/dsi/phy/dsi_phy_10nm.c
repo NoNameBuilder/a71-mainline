@@ -865,12 +865,18 @@ static int dsi_10nm_phy_enable(struct msm_dsi_phy *phy,
 		return -EINVAL;
 	}
 
-	/* Samsung S6E3FA9 stock training at 1.1765 Gbps uses
-	 * clk_trail=10, clk_pre=59 (v3 formula gives 12/63). */
-	if ((clk_req->bitclk_rate > 1176400000 &&
-	     clk_req->bitclk_rate < 1176600000) ||
-	    (clk_req->bitclk_rate > 1199900000 &&
-	     clk_req->bitclk_rate < 1200100000)) {
+	/*
+	 * A71 panels: S6E3FA9 UM06 at 1.1765 Gbps and S6E3FA9 UK01 /
+	 * ANA6705 at 1.2 Gbps use stock PHY training values that differ
+	 * from the generic v3 timing calculation (clk_trail 10 vs 12,
+	 * clk_pre 59 vs 63). Limit this to the SM7150 MDSS.
+	 */
+	if (of_device_is_compatible(phy->pdev->dev.of_node->parent,
+				    "qcom,sm7150-mdss") &&
+	    ((clk_req->bitclk_rate > 1176400000 &&
+	      clk_req->bitclk_rate < 1176600000) ||
+	     (clk_req->bitclk_rate > 1199900000 &&
+	      clk_req->bitclk_rate < 1200100000))) {
 		timing->clk_trail = 10;
 		timing->clk_zero = 39;
 		timing->hs_zero = 37;

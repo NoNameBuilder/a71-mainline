@@ -82,12 +82,6 @@ properties:
       for DWC_usb31 version 1.70a-ea06 and prior.
     type: boolean
 
-  snps,disable-clk-gating:
-    description:
-      Disable DWC3 core clock gating by setting GCTL.DSBLCLKGTNG. Some
-      platforms need the core clocks ungated for reliable operation.
-    type: boolean
-
   snps,disable_scramble_quirk:
     description:
       True when SW should disable data scrambling. Only really useful for FPGA

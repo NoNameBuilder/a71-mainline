@@ -21,6 +21,7 @@
 #include <linux/delay.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
+#include <linux/limits.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
@@ -34,6 +35,9 @@
 
 #define TEMP_COMPEN		1
 #define BATCAP_LEARN	1
+
+/* Out-of-band failure value for measurement getters (negative mA/temp are valid). */
+#define S2MU106_FG_ERR		INT_MIN
 
 #define S2MU106_REG_STATUS		0x00
 #define S2MU106_REG_IRQ			0x02
@@ -218,7 +222,7 @@ static const enum power_supply_property s2mu106_fuelgauge_props[] = {
 	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_SCOPE,
 };
-static void s2mu106_set_trim_5mohm(struct s2mu106_fuelgauge_data *fuelgauge);
+static int s2mu106_set_trim_5mohm(struct s2mu106_fuelgauge_data *fuelgauge);
 static int s2mu106_get_vbat(struct s2mu106_fuelgauge_data *fuelgauge);
 static int s2mu106_get_ocv(struct s2mu106_fuelgauge_data *fuelgauge);
 static int s2mu106_get_current(struct s2mu106_fuelgauge_data *fuelgauge);
@@ -227,130 +231,59 @@ static int s2mu106_get_avgvbat(struct s2mu106_fuelgauge_data *fuelgauge);
 
 static int s2mu106_read_reg_byte(struct i2c_client *client, int reg, void *data)
 {
-	int ret = 0;
-	int cnt = 0;
+	int ret;
 
 	ret = i2c_smbus_read_byte_data(client, reg);
-	if (ret < 0) {
-		while (ret < 0 && cnt < 5) {
-			ret = i2c_smbus_read_byte_data(client, reg);
-			cnt++;
-			dev_dbg(&client->dev,
-					"%s: I2C read Incorrect! reg:0x%x, data:0x%x, cnt:%d\n",
-					__func__, reg, *(u8 *)data, cnt);
-		}
-		if (cnt == 5)
-			dev_err_ratelimited(&client->dev,
-				"%s: I2C read Failed reg:0x%x, data:0x%x\n",
-				__func__, reg, *(u8 *)data);
-	}
-	*(u8 *)data = (u8)ret;
+	if (ret < 0)
+		return ret;
+	*(u8 *)data = ret;
 
-	return ret;
+	return 0;
 }
 
-static int s2mu106_write_and_verify_reg_byte(struct i2c_client *client, int reg, u8 data)
+static int s2mu106_write_reg_byte(struct i2c_client *client, int reg, u8 data)
 {
-	int ret, i = 0;
-	int i2c_corrupted_cnt = 0;
-	u8 temp = 0;
-
-	ret = i2c_smbus_write_byte_data(client, reg, data);
-	if (ret < 0) {
-		for (i = 0; i < 3; i++) {
-			ret = i2c_smbus_write_byte_data(client, reg, data);
-			if (ret >= 0)
-				break;
-		}
-
-		if (i >= 3)
-			dev_err(&client->dev, "%s: Error(%d)\n", __func__, ret);
-	}
-
-	/* Skip non-writable registers */
-	if ((reg == 0xee) || (reg == 0xef) || (reg == 0xf2) || (reg == 0xf3) ||
-		(reg == 0x0C) || (reg == 0x1e) || (reg == 0x1f) || (reg == 0x27)) {
-		return ret;
-	}
-
-	s2mu106_read_reg_byte(client, reg, &temp);
-	while ((temp != data) && (i2c_corrupted_cnt < 5)) {
-		dev_dbg(&client->dev,
-			"%s: I2C write Incorrect! REG: 0x%x Expected: 0x%x Real-Value: 0x%x\n",
-			__func__, reg, data, temp);
-		ret = i2c_smbus_write_byte_data(client, reg, data);
-		s2mu106_read_reg_byte(client, reg, &temp);
-		i2c_corrupted_cnt++;
-	}
-
-	if (i2c_corrupted_cnt == 5)
-		dev_err(&client->dev,
-			"%s: I2C write failed REG: 0x%x Expected: 0x%x\n",
-			__func__, reg, data);
-
-	return ret;
+	return i2c_smbus_write_byte_data(client, reg, data);
 }
 
 static int s2mu106_write_reg(struct i2c_client *client, int reg, u8 *buf)
 {
 #if SINGLE_BYTE
-	int ret = 0;
+	int ret;
 
-	ret = s2mu106_write_and_verify_reg_byte(client, reg, buf[0]);
+	ret = s2mu106_write_reg_byte(client, reg, buf[0]);
 	if (ret < 0)
 		return ret;
-	ret = s2mu106_write_and_verify_reg_byte(client, reg+1, buf[1]);
-	if (ret < 0)
-		return ret;
+	return s2mu106_write_reg_byte(client, reg + 1, buf[1]);
 #else
-	int ret, i = 0;
-
-	ret = i2c_smbus_write_i2c_block_data(client, reg, 2, buf);
-	if (ret < 0) {
-		for (i = 0; i < 3; i++) {
-			ret = i2c_smbus_write_i2c_block_data(client, reg, 2, buf);
-			if (ret >= 0)
-				break;
-		}
-
-		if (i >= 3)
-			dev_err(&client->dev, "%s: Error(%d)\n", __func__, ret);
-	}
+	return i2c_smbus_write_i2c_block_data(client, reg, 2, buf);
 #endif
-	return ret;
 }
 
 static int s2mu106_read_reg(struct i2c_client *client, int reg, u8 *buf)
 {
-
 #if SINGLE_BYTE
-	int ret = 0;
+	int ret;
 	u8 data1 = 0, data2 = 0;
 
 	ret = s2mu106_read_reg_byte(client, reg, &data1);
 	if (ret < 0)
 		return ret;
-	ret = s2mu106_read_reg_byte(client, reg+1, &data2);
+	ret = s2mu106_read_reg_byte(client, reg + 1, &data2);
 	if (ret < 0)
 		return ret;
 	buf[0] = data1;
 	buf[1] = data2;
+
+	return 0;
 #else
-	int ret = 0, i = 0;
+	int ret;
 
 	ret = i2c_smbus_read_i2c_block_data(client, reg, 2, buf);
-	if (ret < 0) {
-		for (i = 0; i < 3; i++) {
-			ret = i2c_smbus_read_i2c_block_data(client, reg, 2, buf);
-			if (ret >= 0)
-				break;
-		}
-
-		if (i >= 3)
-			dev_err(&client->dev, "%s: Error(%d)\n", __func__, ret);
-	}
+	if (ret < 0)
+		return ret;
+	return ret == 2 ? 0 : -EIO;
 #endif
-	return ret;
 }
 
 static int s2mu106_fg_check_current_level(struct s2mu106_fuelgauge_data *fuelgauge)
@@ -378,50 +311,50 @@ static void s2mu106_reset_fg(struct s2mu106_fuelgauge_data *fuelgauge)
 	mutex_lock(&fuelgauge->fg_lock);
 
 	/* step 0: [Surge test] initialize register of FG */
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x0E,
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x0E,
 		fuelgauge->age_data_info[0].batcap[0]);
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x0F,
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x0F,
 		fuelgauge->age_data_info[0].batcap[1]);
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x10,
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x10,
 		fuelgauge->age_data_info[0].batcap[2]);
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x11,
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x11,
 		fuelgauge->age_data_info[0].batcap[3]);
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x13,
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x13,
 		fuelgauge->age_data_info[0].volt_mode_tunning);
 	fuelgauge->batcap_0x0E = fuelgauge->age_data_info[0].batcap[0];
 	fuelgauge->batcap_0x0F = fuelgauge->age_data_info[0].batcap[1];
 	/* After battery capacity update, set BATCAP_OCV_EN(0x0C[6]=1) */
 	s2mu106_read_reg_byte(fuelgauge->i2c, 0x0C, &temp);
 	temp |= 0x40;
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x0C, temp);
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x0C, temp);
 	for(i = 0x92; i <= 0xe9; i++) {
-		s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, i,
+		s2mu106_write_reg_byte(fuelgauge->i2c, i,
 			fuelgauge->age_data_info[0].battery_table3[i - 0x92]);
 	}
 	for(i = 0xea; i <= 0xff; i++) {
-		s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, i,
+		s2mu106_write_reg_byte(fuelgauge->i2c, i,
 			fuelgauge->age_data_info[0].battery_table4[i - 0xea]);
 	}
 
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x14, 0x67);
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x44,
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x14, 0x67);
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x44,
 		fuelgauge->age_data_info[0].accum[0]);
 	s2mu106_read_reg_byte(fuelgauge->i2c, 0x45, &temp);
 	temp &= 0xF0;
 	temp |= fuelgauge->age_data_info[0].accum[1];
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x45, temp);
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x45, temp);
 	s2mu106_read_reg_byte(fuelgauge->i2c, 0x4B, &temp);
 	temp &= 0x8F;
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x4B, temp);
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x4A, 0x10);
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x4B, temp);
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x4A, 0x10);
 
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x40, 0x08);
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x41, 0x04);
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x40, 0x08);
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x41, 0x04);
 
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x5C, fuelgauge->val_0x5C);
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x5C, fuelgauge->val_0x5C);
 
 	/* Dumpdone. Re-calculate SOC */
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1E, 0x0F);
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x1E, 0x0F);
 	/*
 	 * Table programming above is done; recalc runs in HW. Drop
 	 * fg_lock across the wait so MONOUT getters are not parked
@@ -435,10 +368,10 @@ static void s2mu106_reset_fg(struct s2mu106_fuelgauge_data *fuelgauge)
 
 	/* If it was voltage mode, recover it */
 	if (fuelgauge->mode == HIGH_SOC_VOLTAGE_MODE) {
-		s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x4A, 0xFF);
+		s2mu106_write_reg_byte(fuelgauge->i2c, 0x4A, 0xFF);
 		s2mu106_read_reg_byte(fuelgauge->i2c, 0x4B, &temp);
 		temp |= 0x70;
-		s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x4B, temp);
+		s2mu106_write_reg_byte(fuelgauge->i2c, 0x4B, temp);
 	}
 
 	mutex_unlock(&fuelgauge->fg_lock);
@@ -461,7 +394,7 @@ static void s2mu106_init_regs(struct s2mu106_fuelgauge_data *fuelgauge)
 	/* Disable VM3_flag_EN */
 	s2mu106_read_reg_byte(fuelgauge->i2c, S2MU106_REG_VM, &temp);
 	temp = temp & 0xFB;
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, S2MU106_REG_VM, temp);
+	s2mu106_write_reg_byte(fuelgauge->i2c, S2MU106_REG_VM, temp);
 
 	fuelgauge->batcap_0x0E = fuelgauge->age_data_info[0].batcap[0];
 	fuelgauge->batcap_0x0F = fuelgauge->age_data_info[0].batcap[1];
@@ -489,7 +422,7 @@ static int s2mu106_get_temperature(struct s2mu106_fuelgauge_data *fuelgauge)
 
 	mutex_lock(&fuelgauge->fg_lock);
 
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x18);
+	s2mu106_write_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x18);
 	if (s2mu106_read_reg(fuelgauge->i2c, S2MU106_REG_MONOUT, data) < 0)
 		goto err;
 /*	pr_debug("%s temp data = 0x%x 0x%x\n", __func__, data[0], data[1]); */
@@ -511,7 +444,7 @@ static int s2mu106_get_temperature(struct s2mu106_fuelgauge_data *fuelgauge)
 	return temperature;
 err:
 	mutex_unlock(&fuelgauge->fg_lock);
-	return -ERANGE;
+	return S2MU106_FG_ERR;
 }
 
 #if (TEMP_COMPEN)
@@ -556,6 +489,9 @@ static int s2mu106_get_soc_map(struct s2mu106_fuelgauge_data *fuelgauge,
 	int soc_map = 0;
 	int curr = s2mu106_get_current(fuelgauge);
 
+	if (curr == S2MU106_FG_ERR)
+		return -EIO;
+
 	if (bat_charging || (fuelgauge->is_charging && curr >= 30)) {
 		if (fuelgauge->soc0i >= 9950)
 			soc_map = 10000;
@@ -580,11 +516,12 @@ static int s2mu106_get_soc_map(struct s2mu106_fuelgauge_data *fuelgauge,
 	return soc_map;
 }
 
-static void s2mu106_temperature_compensation(struct s2mu106_fuelgauge_data *fuelgauge)
+static int s2mu106_temperature_compensation(struct s2mu106_fuelgauge_data *fuelgauge)
 {
 	int soc_map = 0;
 	int ui_soc = 0;
-	u8 data[2];
+	int ret;
+	u8 data[2] = { 0 };
 
 	fuelgauge->comp_socr = s2mu106_get_comp_socr(fuelgauge);
 
@@ -603,7 +540,10 @@ static void s2mu106_temperature_compensation(struct s2mu106_fuelgauge_data *fuel
 	if (fuelgauge->flag_mapping == true) {
 		if (fuelgauge->init_start) {
 			if (fuelgauge->temperature < fuelgauge->low_temp_limit) {
-				s2mu106_read_reg(fuelgauge->i2c, S2MU106_REG_RSOC_R, data);
+				ret = s2mu106_read_reg(fuelgauge->i2c,
+						       S2MU106_REG_RSOC_R, data);
+				if (ret < 0)
+					return ret;
 
 				if (data[1] == 0) {
 					ui_soc = (data[1] << 8) | (data[0]);
@@ -649,8 +589,10 @@ static void s2mu106_temperature_compensation(struct s2mu106_fuelgauge_data *fuel
 		}
 	}
 
-	soc_map =  s2mu106_get_soc_map(fuelgauge,
+	soc_map = s2mu106_get_soc_map(fuelgauge,
 			fuelgauge->bat_charging, fuelgauge->comp_socr);
+	if (soc_map < 0)
+		return soc_map;
 
 	if (fuelgauge->flag_mapping == true) {
 		if (fuelgauge->init_start) {
@@ -700,12 +642,18 @@ static void s2mu106_temperature_compensation(struct s2mu106_fuelgauge_data *fuel
 	/* Save UI SOC for maintain SOC, after low temperature reset */
 	data[0] = fuelgauge->ui_soc;
 	data[1] = 0;
-	s2mu106_write_reg(fuelgauge->i2c, S2MU106_REG_RSOC_R, data);
+	ret = s2mu106_write_reg(fuelgauge->i2c, S2MU106_REG_RSOC_R, data);
+	if (ret < 0)
+		return ret;
 
-	s2mu106_read_reg(fuelgauge->i2c, S2MU106_REG_RSOC_R, data);
+	ret = s2mu106_read_reg(fuelgauge->i2c, S2MU106_REG_RSOC_R, data);
+	if (ret < 0)
+		return ret;
 	ui_soc = (data[1] << 8) | (data[0]);
 	pr_debug("%s: saved UI SOC = %d, data[1] = 0x%02x, data[0] = 0x%02x\n",
 			__func__, ui_soc, data[1], data[0]);
+
+	return 0;
 }
 #endif
 
@@ -716,7 +664,7 @@ static int s2mu106_get_batcap_ocv(struct s2mu106_fuelgauge_data *fuelgauge)
 	u32 batcap_ocv = 0;
 
 	if (s2mu106_read_reg(fuelgauge->i2c, S2MU106_REG_RBATCAP, data) < 0)
-		return -EINVAL;
+		return S2MU106_FG_ERR;
 
 	dev_dbg(&fuelgauge->i2c->dev, "%s: data0 (%d) data1 (%d) \n", __func__, data[0], data[1]);
 	batcap_ocv = (data[0] + (data[1] << 8)) >> 2;
@@ -731,7 +679,7 @@ static int s2mu106_get_cycle(struct s2mu106_fuelgauge_data *fuelgauge)
 
 	mutex_lock(&fuelgauge->fg_lock);
 
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x27);
+	s2mu106_write_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x27);
 
 	/* fg_lock stays held across the settle: MONOUT_SEL is a shared
 	 * mux (0x16/0x17/0x18/0x27 getters); dropping it would let a
@@ -744,7 +692,7 @@ static int s2mu106_get_cycle(struct s2mu106_fuelgauge_data *fuelgauge)
 
 	cycle = compliment;
 
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x10);
+	s2mu106_write_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x10);
 
 	mutex_unlock(&fuelgauge->fg_lock);
 
@@ -752,7 +700,7 @@ static int s2mu106_get_cycle(struct s2mu106_fuelgauge_data *fuelgauge)
 
 err:
 	mutex_unlock(&fuelgauge->fg_lock);
-	return -EINVAL;
+	return S2MU106_FG_ERR;
 }
 
 static void s2mu106_batcap_learning(struct s2mu106_fuelgauge_data *fuelgauge)
@@ -782,7 +730,7 @@ static void s2mu106_batcap_learning(struct s2mu106_fuelgauge_data *fuelgauge)
 			/* After battery capacity update, set BATCAP_OCV_EN(0x0C[6]=1) */
 			s2mu106_read_reg_byte(fuelgauge->i2c, 0x0C, &temp);
 			temp |= 0x40;
-			s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x0C, temp);
+			s2mu106_write_reg_byte(fuelgauge->i2c, 0x0C, temp);
 
 			mutex_unlock(&fuelgauge->fg_lock);
 		}
@@ -796,9 +744,14 @@ static int s2mu106_get_cap_cc(struct s2mu106_fuelgauge_data *fuelgauge)
 {
 	u8 data1 = 0, data0 = 0;
 	int cap_cc = 0;
+	int ret;
 
-	s2mu106_read_reg_byte(fuelgauge->i2c, S2MU106_REG_CAPCC + 1, &data1);
-	s2mu106_read_reg_byte(fuelgauge->i2c, S2MU106_REG_CAPCC, &data0);
+	ret = s2mu106_read_reg_byte(fuelgauge->i2c, S2MU106_REG_CAPCC + 1, &data1);
+	if (ret < 0)
+		return S2MU106_FG_ERR;
+	ret = s2mu106_read_reg_byte(fuelgauge->i2c, S2MU106_REG_CAPCC, &data0);
+	if (ret < 0)
+		return S2MU106_FG_ERR;
 	cap_cc = (data1 << 8) | data0;
 	if (cap_cc & (1 << 15)) {
 		cap_cc = (~cap_cc) + 1;
@@ -816,6 +769,9 @@ static int s2mu106_get_soh(struct s2mu106_fuelgauge_data *fuelgauge)
 	u8 data1 = 0, data0 = 0;
 	int original = 0, ret = -1;
 	int batcap_ocv = s2mu106_get_batcap_ocv(fuelgauge);
+
+	if (batcap_ocv == S2MU106_FG_ERR)
+		return S2MU106_FG_ERR;
 
 	data0 = fuelgauge->batcap_0x0E;
 	data1 = fuelgauge->batcap_0x0F;
@@ -851,8 +807,11 @@ static bool s2mu106_get_bat_charging(struct s2mu106_fuelgauge_data *fuelgauge)
 #if (BATCAP_LEARN) && (TEMP_COMPEN)
 static int s2mu106_get_fullcharge_cap(struct s2mu106_fuelgauge_data *fuelgauge)
 {
-	int ret = -1;
+	int ret;
 	int batcap_ocv = s2mu106_get_batcap_ocv(fuelgauge);
+
+	if (batcap_ocv == S2MU106_FG_ERR)
+		return S2MU106_FG_ERR;
 
 	ret = ((100 - fuelgauge->comp_socr) * batcap_ocv) / 100;
 
@@ -861,8 +820,11 @@ static int s2mu106_get_fullcharge_cap(struct s2mu106_fuelgauge_data *fuelgauge)
 
 static int s2mu106_get_remaining_cap(struct s2mu106_fuelgauge_data *fuelgauge)
 {
-	int ret = -1;
+	int ret;
 	int fcc = s2mu106_get_fullcharge_cap(fuelgauge);
+
+	if (fcc == S2MU106_FG_ERR)
+		return S2MU106_FG_ERR;
 
 	ret = (fuelgauge->soc_r) * fcc / 10000;
 
@@ -872,15 +834,24 @@ static int s2mu106_get_remaining_cap(struct s2mu106_fuelgauge_data *fuelgauge)
 }
 #endif
 
-static void s2mu106_set_trim_5mohm(struct s2mu106_fuelgauge_data *fuelgauge)
+static int s2mu106_set_trim_5mohm(struct s2mu106_fuelgauge_data *fuelgauge)
 {
 	u8 temp_58 = 0, temp_59 = 0, temp_5a = 0, temp_5b = 0, temp = 0;
 	u32 cslope = 0, coffset = 0;
+	int ret;
 
-	s2mu106_read_reg_byte(fuelgauge->i2c, 0x58, &temp_58);
-	s2mu106_read_reg_byte(fuelgauge->i2c, 0x59, &temp_59);
-	s2mu106_read_reg_byte(fuelgauge->i2c, 0x5A, &temp_5a);
-	s2mu106_read_reg_byte(fuelgauge->i2c, 0x5B, &temp_5b);
+	ret = s2mu106_read_reg_byte(fuelgauge->i2c, 0x58, &temp_58);
+	if (ret < 0)
+		return ret;
+	ret = s2mu106_read_reg_byte(fuelgauge->i2c, 0x59, &temp_59);
+	if (ret < 0)
+		return ret;
+	ret = s2mu106_read_reg_byte(fuelgauge->i2c, 0x5A, &temp_5a);
+	if (ret < 0)
+		return ret;
+	ret = s2mu106_read_reg_byte(fuelgauge->i2c, 0x5B, &temp_5b);
+	if (ret < 0)
+		return ret;
 
 	cslope = ((temp_5b & 0xF0) << 12) | (temp_59 << 8) | temp_58;
 	coffset = ((temp_5b & 0x0F) << 8) | temp_5a;
@@ -900,16 +871,16 @@ static void s2mu106_set_trim_5mohm(struct s2mu106_fuelgauge_data *fuelgauge)
 		coffset = coffset * 2;
 	}
 
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c,
+	s2mu106_write_reg_byte(fuelgauge->i2c,
 		0x58, (cslope & 0xFF));
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c,
+	s2mu106_write_reg_byte(fuelgauge->i2c,
 		0x59, (cslope & 0xFF00) >> 8);
 
 	temp = ((cslope & 0xF0000) >> 12) | ((coffset & 0xF00) >> 8);
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c,
+	s2mu106_write_reg_byte(fuelgauge->i2c,
 		0x5B, temp);
 
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c,
+	s2mu106_write_reg_byte(fuelgauge->i2c,
 		0x5A, (coffset & 0xFF));
 
 	/* Check written value */
@@ -923,6 +894,8 @@ static void s2mu106_set_trim_5mohm(struct s2mu106_fuelgauge_data *fuelgauge)
 
 	pr_debug("%s: after cslope = 0x%x, coffset = 0x%x", __func__,
 		cslope, coffset);
+
+	return 0;
 }
 
 static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
@@ -959,9 +932,9 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 		(fuelgauge->reg_OTP_52 != reg_OTP_52 || fuelgauge->reg_OTP_53 != reg_OTP_53))) {
 		if (fuelgauge->reg_OTP_52 != reg_OTP_52 || fuelgauge->reg_OTP_53 != reg_OTP_53) {
 
-			s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1F, 0x40);
+			s2mu106_write_reg_byte(fuelgauge->i2c, 0x1F, 0x40);
 			msleep(50);
-			s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1F, 0x01);
+			s2mu106_write_reg_byte(fuelgauge->i2c, 0x1F, 0x01);
 
 			s2mu106_read_reg_byte(fuelgauge->i2c, 0x53, &reg_OTP_53);
 			s2mu106_read_reg_byte(fuelgauge->i2c, 0x52, &reg_OTP_52);
@@ -971,9 +944,9 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 					fuelgauge->reg_OTP_52, fuelgauge->reg_OTP_53, reg_OTP_52, reg_OTP_53);
 
 			if (fuelgauge->reg_OTP_52 != reg_OTP_52 || fuelgauge->reg_OTP_53 != reg_OTP_53) {
-				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1F, 0x40);
+				s2mu106_write_reg_byte(fuelgauge->i2c, 0x1F, 0x40);
 				msleep(50);
-				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1F, 0x01);
+				s2mu106_write_reg_byte(fuelgauge->i2c, 0x1F, 0x01);
 				dev_err(&fuelgauge->i2c->dev, "%s : 2nd reset\n", __func__);
 			}
 		}
@@ -981,9 +954,11 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 		dev_dbg(&fuelgauge->i2c->dev, "%s: FG reset\n", __func__);
 		s2mu106_reset_fg(fuelgauge);
 		por_state = 0x00;
-		s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1F, por_state);
+		s2mu106_write_reg_byte(fuelgauge->i2c, 0x1F, por_state);
 
-		s2mu106_set_trim_5mohm(fuelgauge);
+		ret = s2mu106_set_trim_5mohm(fuelgauge);
+		if (ret < 0)
+			return ret;
 
 	}
 
@@ -1008,11 +983,17 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 	fuelgauge->ui_soc = fuelgauge->rsoc / 100;
 
 	avg_current = s2mu106_get_avgcurrent(fuelgauge);
-	if (avg_current == -EINVAL)
-		return -EINVAL;
+	if (avg_current == S2MU106_FG_ERR)
+		return -EIO;
 	avg_vbat = s2mu106_get_avgvbat(fuelgauge);
+	if (avg_vbat == S2MU106_FG_ERR)
+		return -EIO;
 	vbat = s2mu106_get_vbat(fuelgauge);
+	if (vbat == S2MU106_FG_ERR)
+		return -EIO;
 	curr = s2mu106_get_current(fuelgauge);
+	if (curr == S2MU106_FG_ERR)
+		return -EIO;
 	prev_is_charging = fuelgauge->is_charging;
 	fuelgauge->is_charging = (curr > 0);
 	if (prev_is_charging != fuelgauge->is_charging && fuelgauge->psy_fg)
@@ -1020,11 +1001,13 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 
 
 	ret = s2mu106_read_reg_byte(fuelgauge->i2c, 0x46, &temp);
-	if ((temp != 0) && (ret >= 0)) {
+	if (ret < 0)
+		return ret;
+	if (temp != 0) {
 		fuelgauge->temperature = (temp & (0x1 << 7)) ? (-1 * ((~temp & 0xFF) + 1)) : (temp & 0x7F);
 		fuelgauge->temperature *= 10;
 		/* recover default value */
-		s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x46, 0x0);
+		s2mu106_write_reg_byte(fuelgauge->i2c, 0x46, 0x0);
 	} else {
 		fuelgauge->temperature = 300;
 	}
@@ -1038,7 +1021,9 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 #if (TEMP_COMPEN)
 	fuelgauge->vm_status = s2mu106_get_vm_status(fuelgauge);
 	fuelgauge->avg_curr = avg_current;
-	s2mu106_temperature_compensation(fuelgauge);
+	ret = s2mu106_temperature_compensation(fuelgauge);
+	if (ret < 0)
+		return ret;
 
 	dev_dbg(&fuelgauge->i2c->dev, "%s: current_soc (%d), compen_soc (%d), "
 			"previous_soc (%d), FG_mode(%s)\n",
@@ -1068,10 +1053,10 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 		if (fuelgauge->mode == HIGH_SOC_VOLTAGE_MODE) {
 			fuelgauge->mode = CURRENT_MODE;
 
-			s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x4A, 0x10);
+			s2mu106_write_reg_byte(fuelgauge->i2c, 0x4A, 0x10);
 			s2mu106_read_reg_byte(fuelgauge->i2c, 0x4B, &temp);
 			temp &= 0x8F;
-			s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x4B, temp);
+			s2mu106_write_reg_byte(fuelgauge->i2c, 0x4B, temp);
 
 			dev_dbg(&fuelgauge->i2c->dev, "%s: FG is in current mode\n", __func__);
 		}
@@ -1082,10 +1067,10 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 			if (fuelgauge->mode == CURRENT_MODE) { /* switch to VOLTAGE_MODE */
 				fuelgauge->mode = HIGH_SOC_VOLTAGE_MODE;
 
-				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x4A, 0xFF);
+				s2mu106_write_reg_byte(fuelgauge->i2c, 0x4A, 0xFF);
 				s2mu106_read_reg_byte(fuelgauge->i2c, 0x4B, &temp);
 				temp |= 0x70;
-				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x4B, temp);
+				s2mu106_write_reg_byte(fuelgauge->i2c, 0x4B, temp);
 
 				dev_dbg(&fuelgauge->i2c->dev, "%s: FG is in high soc voltage mode\n", __func__);
 			}
@@ -1093,10 +1078,10 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 			if (fuelgauge->mode == HIGH_SOC_VOLTAGE_MODE) {
 				fuelgauge->mode = CURRENT_MODE;
 
-				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x4A, 0x10);
+				s2mu106_write_reg_byte(fuelgauge->i2c, 0x4A, 0x10);
 				s2mu106_read_reg_byte(fuelgauge->i2c, 0x4B, &temp);
 				temp &= 0x8F;
-				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x4B, temp);
+				s2mu106_write_reg_byte(fuelgauge->i2c, 0x4B, temp);
 
 				dev_dbg(&fuelgauge->i2c->dev, "%s: FG is in current mode\n", __func__);
 			}
@@ -1108,18 +1093,24 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 	if ((avg_vbat > 3400) && (fuelgauge->is_charging == true) &&
 			(fuelgauge->rsoc < 400) && ((reg_0x67 & 0x02) == 0x02)) {
 		reg_0x67 &= 0xFD;
-		s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x67, reg_0x67);
+		s2mu106_write_reg_byte(fuelgauge->i2c, 0x67, reg_0x67);
 		pr_debug("%s: 0x67[1] = 0", __func__);
 	} else if ((fuelgauge->rsoc > 450) && ((reg_0x67 & 0x02) == 0x00)) {
 		reg_0x67 |= 0x02;
-		s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x67, reg_0x67);
+		s2mu106_write_reg_byte(fuelgauge->i2c, 0x67, reg_0x67);
 		pr_debug("%s: 0x67[1] = 1", __func__);
 	}
 
 #if (BATCAP_LEARN)
 	fuelgauge->capcc = s2mu106_get_cap_cc(fuelgauge);
+	if (fuelgauge->capcc == S2MU106_FG_ERR)
+		return -EIO;
 	fuelgauge->batcap_ocv = s2mu106_get_batcap_ocv(fuelgauge); // CC mode capacity
+	if (fuelgauge->batcap_ocv == S2MU106_FG_ERR)
+		return -EIO;
 	fuelgauge->cycle = s2mu106_get_cycle(fuelgauge);
+	if (fuelgauge->cycle == S2MU106_FG_ERR)
+		return -EIO;
 	BATCAP_L_VBAT = (BAT_L_CON[1] == 0) ? 4200:4100;
 
 	if (fuelgauge->temperature >= 200) {
@@ -1170,9 +1161,17 @@ batcap_learn_init:
 
 #if (TEMP_COMPEN) && (BATCAP_LEARN)
 	fuelgauge->soh = s2mu106_get_soh(fuelgauge);
+	if (fuelgauge->soh == S2MU106_FG_ERR)
+		return -EIO;
 	fuelgauge->capcc = s2mu106_get_cap_cc(fuelgauge);
+	if (fuelgauge->capcc == S2MU106_FG_ERR)
+		return -EIO;
 	fuelgauge->fcc = s2mu106_get_fullcharge_cap(fuelgauge);
+	if (fuelgauge->fcc == S2MU106_FG_ERR)
+		return -EIO;
 	fuelgauge->rmc = s2mu106_get_remaining_cap(fuelgauge);
+	if (fuelgauge->rmc == S2MU106_FG_ERR)
+		return -EIO;
 
 	pr_debug("%s: SOC_M = %d, Chg_stat = %d, VM = %d, avbVBAT = %d, avgCURR = %d, avgTEMP = %d, "
 			"SOCni = %d, SOC0i = %d, SOCr = %d, SOC_R = %d, "
@@ -1195,15 +1194,15 @@ batcap_learn_init:
 				dev_dbg(&fuelgauge->i2c->dev, "%s: Low voltage WA in normal temperature.\n", __func__);
 
 				mutex_lock(&fuelgauge->fg_reset_lock);
-				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x29, 0x07);
+				s2mu106_write_reg_byte(fuelgauge->i2c, 0x29, 0x07);
 
 				/* Dumpdone. Re-calculate SOC */
-				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x1E, 0x0F);
+				s2mu106_write_reg_byte(fuelgauge->i2c, 0x1E, 0x0F);
 				msleep(300);
 
 				s2mu106_read_reg_byte(fuelgauge->i2c, 0x29, &temp);
 				temp &= 0xFE;
-				s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x29, temp);
+				s2mu106_write_reg_byte(fuelgauge->i2c, 0x29, temp);
 				mutex_unlock(&fuelgauge->fg_reset_lock);
 
 				low_voltage_limit_cnt = 0;
@@ -1271,7 +1270,7 @@ static int s2mu106_get_current(struct s2mu106_fuelgauge_data *fuelgauge)
 	int curr = 0;
 
 	if (s2mu106_read_reg(fuelgauge->i2c, S2MU106_REG_RCUR_CC, data) < 0)
-		return -EINVAL;
+		return S2MU106_FG_ERR;
 	compliment = (data[1] << 8) | (data[0]);
 	dev_dbg(&fuelgauge->i2c->dev, "%s: rCUR_CC(0x%4x)\n", __func__, compliment);
 
@@ -1346,7 +1345,7 @@ static int s2mu106_get_avgcurrent(struct s2mu106_fuelgauge_data *fuelgauge)
 
 	mutex_lock(&fuelgauge->fg_lock);
 
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x17);
+	s2mu106_write_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x17);
 
 	if (s2mu106_read_reg(fuelgauge->i2c, S2MU106_REG_MONOUT, data) < 0)
 		goto err;
@@ -1360,7 +1359,7 @@ static int s2mu106_get_avgcurrent(struct s2mu106_fuelgauge_data *fuelgauge)
 		curr = compliment & 0x7FFF;
 		curr = (curr * (-1000)) >> 12;
 	}
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x10);
+	s2mu106_write_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x10);
 
 	mutex_unlock(&fuelgauge->fg_lock);
 
@@ -1370,7 +1369,7 @@ static int s2mu106_get_avgcurrent(struct s2mu106_fuelgauge_data *fuelgauge)
 
 err:
 	mutex_unlock(&fuelgauge->fg_lock);
-	return -EINVAL;
+	return S2MU106_FG_ERR;
 }
 
 static int s2mu106_maintain_avgcurrent(
@@ -1381,8 +1380,12 @@ static int s2mu106_maintain_avgcurrent(
 	int curr = 0;
 
 	curr = s2mu106_get_avgcurrent(fuelgauge);
+	if (curr == S2MU106_FG_ERR)
+		return S2MU106_FG_ERR;
 
 	vcell = s2mu106_get_vbat(fuelgauge);
+	if (vcell == S2MU106_FG_ERR)
+		return S2MU106_FG_ERR;
 	if ((cnt < 10) && (curr < 0) && (fuelgauge->is_charging) &&
 		(vcell < 3500)) {
 		curr = 1;
@@ -1400,7 +1403,7 @@ static int s2mu106_get_vbat(struct s2mu106_fuelgauge_data *fuelgauge)
 	u32 vbat = 0;
 
 	if (s2mu106_read_reg(fuelgauge->i2c, S2MU106_REG_RVBAT, data) < 0)
-		return -EINVAL;
+		return S2MU106_FG_ERR;
 
 	dev_dbg(&fuelgauge->i2c->dev, "%s: data0 (%d) data1 (%d)\n", __func__, data[0], data[1]);
 	vbat = ((data[0] + (data[1] << 8)) * 1000) >> 13;
@@ -1415,10 +1418,10 @@ static int s2mu106_get_avgvbat(struct s2mu106_fuelgauge_data *fuelgauge)
 	u8 data[2];
 	u16 compliment, avg_vbat;
 
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x40, 0x08);
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x40, 0x08);
 	mutex_lock(&fuelgauge->fg_lock);
 
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x16);
+	s2mu106_write_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x16);
 
 	/* fg_lock stays held across the settle: MONOUT_SEL is a shared
 	 * mux (0x16/0x17/0x18/0x27 getters); dropping it would let a
@@ -1431,7 +1434,7 @@ static int s2mu106_get_avgvbat(struct s2mu106_fuelgauge_data *fuelgauge)
 
 	avg_vbat = (compliment * 1000) >> 12;
 
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x10);
+	s2mu106_write_reg_byte(fuelgauge->i2c, S2MU106_REG_MONOUT_SEL, 0x10);
 
 	mutex_unlock(&fuelgauge->fg_lock);
 
@@ -1441,7 +1444,7 @@ static int s2mu106_get_avgvbat(struct s2mu106_fuelgauge_data *fuelgauge)
 
 err:
 	mutex_unlock(&fuelgauge->fg_lock);
-	return -EINVAL;
+	return S2MU106_FG_ERR;
 }
 
 static bool s2mu106_fuelgauge_fuelalert_init(struct i2c_client *client, int soc)
@@ -1546,7 +1549,12 @@ static int s2mu106_fg_calculate_dynamic_scale(
 		struct s2mu106_fuelgauge_data *fuelgauge, int capacity)
 {
 	union power_supply_propval raw_soc_val;
-	raw_soc_val.intval = s2mu106_get_rawsoc(fuelgauge) / 10;
+	int ret;
+
+	ret = s2mu106_get_rawsoc(fuelgauge);
+	if (ret < 0)
+		return ret;
+	raw_soc_val.intval = ret / 10;
 
 	if (raw_soc_val.intval <
 		fuelgauge->pdata->capacity_max -
@@ -1575,26 +1583,41 @@ static int s2mu106_fg_get_property(struct power_supply *psy,
 {
 	struct s2mu106_fuelgauge_data *fuelgauge =
 		power_supply_get_drvdata(psy);
+	int ret;
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
-		val->intval = s2mu106_get_vbat(fuelgauge) * 1000;
+		ret = s2mu106_get_vbat(fuelgauge);
+		if (ret == S2MU106_FG_ERR)
+			return -EIO;
+		val->intval = ret * 1000;
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_AVG:
-		val->intval = s2mu106_get_avgvbat(fuelgauge) * 1000;
+		ret = s2mu106_get_avgvbat(fuelgauge);
+		if (ret == S2MU106_FG_ERR)
+			return -EIO;
+		val->intval = ret * 1000;
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_OCV:
 		val->intval = s2mu106_get_ocv(fuelgauge) * 100;
 		break;
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
-		val->intval = s2mu106_get_current(fuelgauge) * 1000;
+		ret = s2mu106_get_current(fuelgauge);
+		if (ret == S2MU106_FG_ERR)
+			return -EIO;
+		val->intval = ret * 1000;
 		break;
 	case POWER_SUPPLY_PROP_CURRENT_AVG:
-		fuelgauge->current_avg = val->intval =
-			s2mu106_maintain_avgcurrent(fuelgauge) * 1000;
+		ret = s2mu106_maintain_avgcurrent(fuelgauge);
+		if (ret == S2MU106_FG_ERR)
+			return -EIO;
+		fuelgauge->current_avg = val->intval = ret * 1000;
 		break;
 	case POWER_SUPPLY_PROP_CAPACITY:
-		val->intval = s2mu106_get_rawsoc(fuelgauge) / 10;
+		ret = s2mu106_get_rawsoc(fuelgauge);
+		if (ret < 0)
+			return ret;
+		val->intval = ret / 10;
 
 		if (fuelgauge->pdata->capacity_calculation_type &
 			(SEC_FUELGAUGE_CAPACITY_TYPE_SCALE |
@@ -1648,10 +1671,16 @@ static int s2mu106_fg_get_property(struct power_supply *psy,
 			s2mu106_fg_get_atomic_capacity(fuelgauge, val);
 		break;
 	case POWER_SUPPLY_PROP_TEMP:
-		val->intval = s2mu106_get_temperature(fuelgauge);
+		ret = s2mu106_get_temperature(fuelgauge);
+		if (ret == S2MU106_FG_ERR)
+			return -EIO;
+		val->intval = ret;
 		break;
 	case POWER_SUPPLY_PROP_TEMP_AMBIENT:
-		val->intval = s2mu106_get_temperature(fuelgauge);
+		ret = s2mu106_get_temperature(fuelgauge);
+		if (ret == S2MU106_FG_ERR)
+			return -EIO;
+		val->intval = ret;
 		break;
 	case POWER_SUPPLY_PROP_SCOPE:
 		/* constant: DS fuelgauge->mode is FG calc mode, not scope enum */
@@ -1661,11 +1690,17 @@ static int s2mu106_fg_get_property(struct power_supply *psy,
 		val->intval = fuelgauge->pdata->capacity_full * 1000;
 		break;
 	case POWER_SUPPLY_PROP_STATE_OF_HEALTH:
-		fuelgauge->soh = s2mu106_get_soh(fuelgauge);
-		val->intval = fuelgauge->soh;
+		ret = s2mu106_get_soh(fuelgauge);
+		if (ret == S2MU106_FG_ERR)
+			return -EIO;
+		fuelgauge->soh = ret;
+		val->intval = ret;
 		break;
 	case POWER_SUPPLY_PROP_CYCLE_COUNT:
-		val->intval = s2mu106_get_cycle(fuelgauge);
+		ret = s2mu106_get_cycle(fuelgauge);
+		if (ret == S2MU106_FG_ERR)
+			return -EIO;
+		val->intval = ret;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
 		val->intval = fuelgauge->pdata->capacity_full * fuelgauge->raw_capacity;
@@ -1937,13 +1972,15 @@ static int s2mu106_fuelgauge_probe(struct i2c_client *client)
 
 	/* default CURRENT_MODE setting */
 	fuelgauge->mode = CURRENT_MODE;
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x4A, 0x10);
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x4A, 0x10);
 	s2mu106_read_reg_byte(fuelgauge->i2c, 0x4B, &temp);
 	temp &= 0x8F;
-	s2mu106_write_and_verify_reg_byte(fuelgauge->i2c, 0x4B, temp);
+	s2mu106_write_reg_byte(fuelgauge->i2c, 0x4B, temp);
 
-	raw_soc_val.intval = s2mu106_get_rawsoc(fuelgauge);
-	raw_soc_val.intval = raw_soc_val.intval / 10;
+	ret = s2mu106_get_rawsoc(fuelgauge);
+	if (ret < 0)
+		return ret;
+	raw_soc_val.intval = ret / 10;
 
 	if (raw_soc_val.intval > fuelgauge->capacity_max)
 		s2mu106_fg_calculate_dynamic_scale(fuelgauge, 100);

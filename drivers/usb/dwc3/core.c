@@ -1107,9 +1107,6 @@ static void dwc3_core_setup_global_control(struct dwc3 *dwc)
 	    hw_mode != DWC3_GHWPARAMS0_MODE_GADGET && DWC3_VER_IS(DWC31, 200A))
 		reg |= DWC3_GCTL_DSBLCLKGTNG;
 
-	if (device_property_read_bool(dwc->dev, "snps,disable-clk-gating"))
-		reg |= DWC3_GCTL_DSBLCLKGTNG;
-
 	/* check if current dwc3 is on simulation board */
 	if (dwc->hwparams.hwparams6 & DWC3_GHWPARAMS6_EN_FPGA) {
 		dev_info(dwc->dev, "Running with FPGA optimizations\n");

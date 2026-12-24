@@ -626,7 +626,7 @@ static void qusb2_phy_set_tune2_param(struct qusb2_phy *qphy)
 
 	/* Fused TUNE1/2 value is the higher nibble only */
 	if (cfg->update_tune1_with_efuse) {
-		qphy->efuse_hstx_trim = hstx_trim;
+		qphy->efuse_hstx_trim = hstx_trim & 0x0f;
 		qphy->has_efuse_hstx_trim = true;
 		qusb2_write_mask(qphy->base, cfg->regs[QUSB2PHY_PORT_TUNE1],
 				 hstx_trim << HSTX_TRIM_SHIFT, HSTX_TRIM_MASK);
@@ -636,8 +636,10 @@ static void qusb2_phy_set_tune2_param(struct qusb2_phy *qphy)
 }
 
 /*
- * Re-apply the TUNE1 high nibble on role change: trim =
- * clamp(efuse + diff_tune_<mode>, 1, 7), and HOST also sets BIT(7).
+ * Re-apply the TUNE1 high nibble on role change, matching the stock
+ * Samsung QUSB2 v2 driver: trim = clamp(efuse + diff_tune_<mode>, 1, 7),
+ * and HOST mode also sets BIT(7). The offsets come from the A71 DT
+ * (qcom,diff-tune-host/device, downstream qcom,diff_tune_host/device).
  * HSTX_TRIM_MASK preserves the pre-emphasis bits [3:0].
  */
 static void qusb2_phy_update_tune1(struct qusb2_phy *qphy,

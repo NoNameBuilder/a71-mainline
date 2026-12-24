@@ -10760,6 +10760,7 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 	int err;
 	struct Scsi_Host *host = hba->host;
 	struct device *dev = hba->dev;
+	bool init_full_reset;
 
 	/*
 	 * dev_set_drvdata() must be called before any callbacks are registered
@@ -10906,9 +10907,10 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 	}
 
 	/* Reset the attached device */
-	ufshcd_vops_full_reset(hba);
+	init_full_reset = !ufshcd_vops_full_reset(hba);
 	ufshcd_device_reset(hba);
-	ufshcd_set_ufs_dev_poweroff(hba);
+	if (init_full_reset)
+		ufshcd_set_ufs_dev_poweroff(hba);
 
 	ufshcd_init_crypto(hba);
 
@@ -10932,6 +10934,16 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 
 	/* Hold auto suspend until async scan completes */
 	pm_runtime_get_sync(dev);
+
+	if (!init_full_reset) {
+		/*
+		 * We are assuming that device wasn't put in sleep/power-down
+		 * state exclusively during the boot stage before kernel.
+		 * This assumption helps avoid doing link startup twice during
+		 * ufshcd_probe_hba().
+		 */
+		ufshcd_set_ufs_dev_active(hba);
+	}
 
 	/* Initialize hba, detect and initialize UFS device */
 	ktime_t probe_start = ktime_get();
