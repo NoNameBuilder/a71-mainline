@@ -611,7 +611,11 @@
 			};
 		};
 
-		/* PM6150 ADC-TM5 thermistors (stock *-therm-adc zones). */
+		/*
+		 * PM6150 ADC-TM5 thermistors (stock *-therm-adc zones).
+		 * These are userspace thermal thresholds, not emergency shutdown
+		 * trips; keep them hot so userspace is notified without poweroff.
+		 */
 		xo-thermal {
 			thermal-sensors = <&pm6150_adc_tm 0>;
 
@@ -619,7 +623,7 @@
 				active-config0 {
 					temperature = <125000>;
 					hysteresis = <1000>;
-					type = "critical";
+					type = "hot";
 				};
 			};
 		};
@@ -631,7 +635,7 @@
 				active-config0 {
 					temperature = <125000>;
 					hysteresis = <1000>;
-					type = "critical";
+					type = "hot";
 				};
 			};
 		};
@@ -643,7 +647,7 @@
 				active-config0 {
 					temperature = <125000>;
 					hysteresis = <1000>;
-					type = "critical";
+					type = "hot";
 				};
 			};
 		};
@@ -655,7 +659,7 @@
 				active-config0 {
 					temperature = <125000>;
 					hysteresis = <1000>;
-					type = "critical";
+					type = "hot";
 				};
 			};
 		};
@@ -667,7 +671,7 @@
 				active-config0 {
 					temperature = <125000>;
 					hysteresis = <1000>;
-					type = "critical";
+					type = "hot";
 				};
 			};
 		};
@@ -679,7 +683,7 @@
 				active-config0 {
 					temperature = <125000>;
 					hysteresis = <1000>;
-					type = "critical";
+					type = "hot";
 				};
 			};
 		};
@@ -691,7 +695,7 @@
 				active-config0 {
 					temperature = <125000>;
 					hysteresis = <1000>;
-					type = "critical";
+					type = "hot";
 				};
 			};
 		};
