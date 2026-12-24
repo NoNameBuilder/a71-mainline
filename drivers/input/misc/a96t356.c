@@ -63,7 +63,10 @@ struct a96_data {
 	bool skip_event;
 	bool sar_mode;
 	bool sar_only_suspend_set;
+	unsigned int recovery_retries;
 };
+
+#define A96_MAX_RECOVERY_RETRIES	3
 
 static int a96_i2c_read(struct a96_data *data, u8 reg, u8 *val, unsigned int len)
 {
@@ -189,6 +192,7 @@ static int __a96_set_enable(struct a96_data *data, bool enable, bool force)
 			data->irq_active = true;
 		}
 		data->enabled = true;
+		data->recovery_retries = 0;
 		return 0;
 
 err_off:
@@ -271,6 +275,20 @@ static int a96_reset(struct a96_data *data)
 		mutex_unlock(&data->state_lock);
 		return 0;
 	}
+
+	if (data->recovery_retries >= A96_MAX_RECOVERY_RETRIES) {
+		if (data->irq_active) {
+			disable_irq_nosync(data->client->irq);
+			data->irq_active = false;
+		}
+		data->enabled = false;
+		mutex_unlock(&data->state_lock);
+		dev_err_ratelimited(dev,
+			"grip sensor recovery failed %u times, disabling until re-enabled\n",
+			data->recovery_retries);
+		return -EIO;
+	}
+	data->recovery_retries++;
 
 	if (data->irq_active) {
 		disable_irq_nosync(data->client->irq);
@@ -369,6 +387,7 @@ static irqreturn_t a96_interrupt(int irq, void *dev_id)
 		return IRQ_HANDLED;
 	}
 
+	data->recovery_retries = 0;
 	grip_data = (buf >> 4) & 0x03;
 	grip_press = !(grip_data % 2);
 
