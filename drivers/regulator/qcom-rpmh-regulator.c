@@ -401,69 +401,51 @@ static const struct regulator_ops rpmh_regulator_xob_ops = {
 };
 
 /**
- * rpmh_regulator_round_constraints() - snap unsupported machine voltage
- * constraints to a voltage the regulator can actually produce
- * @dev:		Pointer to the top level rpmh-regulator PMIC device
- * @desc:	Pointer to the regulator descriptor being registered
- * @init_data:	Machine constraints parsed from the regulator's DT node
+ * rpmh_regulator_round_fixed_voltage() - snap a nearly reachable fixed voltage
+ * to the nearest supported setpoint
  *
- * Some device trees pin a rail to a voltage that is not present on the
- * PMIC's voltage ladder (for example the A71 stock DTBO overlay sets
- * 3.3 V on the PM6150 PLDOs, whose 8 mV steps only provide 3296 mV and
- * 3304 mV around that value).  The regulator core rejects such machine
- * constraints outright, which would make the whole RPMh regulator
- * device fail to probe.  Round the requested window to the nearest
- * supported voltage instead, matching the downstream driver behaviour.
+ * Keep other validation in regulator core, and never broaden machine
+ * constraints by more than one hardware voltage step.
  */
-static void rpmh_regulator_round_constraints(struct device *dev,
-					     const struct regulator_desc *desc,
-					     struct regulator_init_data *init_data)
+static void rpmh_regulator_round_fixed_voltage(struct rpmh_vreg *vreg,
+					       struct regulation_constraints *constraints)
 {
-	int min_uV = init_data->constraints.min_uV;
-	int max_uV = init_data->constraints.max_uV;
-	int best_lo = INT_MAX, best_hi = INT_MIN;
+	const struct regulator_desc *desc = &vreg->rdesc;
+	int voltage = constraints->min_uV;
 	int nearest = -1, best_delta = INT_MAX;
-	int i, value;
+	int i;
 
-	if (!desc->n_voltages || !desc->n_linear_ranges)
-		return;
-	if (min_uV <= 0 || max_uV <= 0 || min_uV > max_uV)
+	if (voltage <= 0 || voltage != constraints->max_uV)
 		return;
 
-	for (i = 0; i < desc->n_voltages; i++) {
-		value = regulator_desc_list_voltage_linear_range(desc, i);
-		if (value <= 0)
+	for (i = 0; i < desc->n_linear_ranges; i++) {
+		const struct linear_range *range = &desc->linear_ranges[i];
+		unsigned int selector = range->min_sel;
+		int delta, value;
+
+		if (!range->step || voltage < range->min ||
+		    voltage > linear_range_get_max_value(range))
 			continue;
-		if (value >= min_uV && value < best_lo)
-			best_lo = value;
-		if (value <= max_uV && value > best_hi)
-			best_hi = value;
+
+		/* Preserve the original scan's downward tie-breaking. */
+		selector += (voltage - range->min + range->step / 2 - 1) /
+				range->step;
+		value = regulator_desc_list_voltage_linear_range(desc, selector);
+		delta = abs(value - voltage);
+		if (delta > range->step || delta >= best_delta)
+			continue;
+
+		nearest = value;
+		best_delta = delta;
 	}
 
-	/* A supported voltage already fits inside the requested range. */
-	if (best_lo <= best_hi)
+	if (nearest < 0 || nearest == voltage)
 		return;
 
-	for (i = 0; i < desc->n_voltages; i++) {
-		int delta;
-
-		value = regulator_desc_list_voltage_linear_range(desc, i);
-		if (value <= 0)
-			continue;
-		delta = abs(value - min_uV);
-		if (delta < best_delta) {
-			best_delta = delta;
-			nearest = value;
-		}
-	}
-
-	if (nearest < 0)
-		return;
-
-	dev_warn(dev, "%pOFn: voltage %d-%duV unsupported by %s, using %duV\n",
-		 dev->of_node, min_uV, max_uV, desc->name, nearest);
-	init_data->constraints.min_uV = nearest;
-	init_data->constraints.max_uV = nearest;
+	dev_warn(vreg->dev, "%pOFn: fixed voltage %duV unsupported, using %duV\n",
+		 dev_of_node(vreg->dev), voltage, nearest);
+	constraints->min_uV = nearest;
+	constraints->max_uV = nearest;
 }
 
 /**
@@ -537,7 +519,7 @@ static int rpmh_regulator_init_vreg(struct rpmh_vreg *vreg, struct device *dev,
 	if (!init_data)
 		return -ENOMEM;
 
-	rpmh_regulator_round_constraints(dev, &vreg->rdesc, init_data);
+	rpmh_regulator_round_fixed_voltage(vreg, &init_data->constraints);
 
 	if (rpmh_data->hw_data->regulator_type == XOB &&
 	    init_data->constraints.min_uV &&
