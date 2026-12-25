@@ -2342,7 +2342,8 @@ static struct completion *qcom_scm_get_completion(struct qcom_scm *scm, u32 wq_c
 	return &scm->waitq_comps[wq_ctx];
 }
 
-int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
+int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx,
+				    unsigned long timeout)
 {
 	struct qcom_scm *scm = dev_get_drvdata(dev);
 	struct completion *wq;
@@ -2351,7 +2352,11 @@ int qcom_scm_wait_for_wq_completion(struct device *dev, u32 wq_ctx)
 	if (IS_ERR(wq))
 		return PTR_ERR(wq);
 
-	wait_for_completion(wq);
+	/* Keep complete() for the native completion's uninterruptible waiter. */
+	if (!wait_for_completion_timeout(wq, timeout)) {
+		dev_err(dev, "scm: waitq ctx %u completion timed out\n", wq_ctx);
+		return -ETIMEDOUT;
+	}
 
 	return 0;
 }

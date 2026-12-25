@@ -5,6 +5,7 @@
 #include <linux/cleanup.h>
 #include <linux/io.h>
 #include <linux/errno.h>
+#include <linux/jiffies.h>
 #include <linux/delay.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
@@ -96,22 +97,33 @@ int scm_get_wq_ctx(u32 *wq_ctx, u32 *flags, u32 *more_pending)
 }
 
 static int __scm_smc_do_quirk_handle_waitq(struct device *dev, struct arm_smccc_args *waitq,
-					   struct arm_smccc_res *res)
+					   struct arm_smccc_res *res,
+					   unsigned long deadline)
 {
+	long time_left;
 	int ret;
 	u32 wq_ctx, smc_call_ctx;
 	struct arm_smccc_args resume;
 	struct arm_smccc_args *smc = waitq;
 
 	do {
+		/* Do not issue or resume a call after its aggregate deadline. */
+		if (time_after_eq(jiffies, deadline))
+			return -ETIMEDOUT;
+
 		__scm_smc_do_quirk(smc, res);
 
 		if (res->a0 == QCOM_SCM_WAITQ_SLEEP) {
 			wq_ctx = res->a1;
 			smc_call_ctx = res->a2;
 
+			/* Sample the remaining time once to avoid a wrap race. */
+			time_left = deadline - jiffies;
+			if (time_left <= 0)
+				return -ETIMEDOUT;
 			trace_scm_waitq_sleep(wq_ctx, smc_call_ctx);
-			ret = qcom_scm_wait_for_wq_completion(dev, wq_ctx);
+			ret = qcom_scm_wait_for_wq_completion(dev, wq_ctx,
+							      time_left);
 			if (ret)
 				return ret;
 
@@ -128,16 +140,20 @@ static int __scm_smc_do(struct device *dev, struct arm_smccc_args *smc,
 			struct arm_smccc_res *res, bool atomic)
 {
 	int ret, retry_count = 0;
+	unsigned long deadline;
 
 	if (atomic) {
 		__scm_smc_do_quirk(smc, res);
 		return 0;
 	}
 
+	/* Bound waitq sleeps and EBUSY retries with one 10-second budget. */
+	deadline = jiffies + msecs_to_jiffies(10000);
+
 	do {
 		mutex_lock(&qcom_scm_lock);
 
-		ret = __scm_smc_do_quirk_handle_waitq(dev, smc, res);
+		ret = __scm_smc_do_quirk_handle_waitq(dev, smc, res, deadline);
 
 		mutex_unlock(&qcom_scm_lock);
 
@@ -166,7 +182,7 @@ int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
 	u32 smccc_call_type = atomic ? ARM_SMCCC_FAST_CALL : ARM_SMCCC_STD_CALL;
 	u32 qcom_smccc_convention = (qcom_convention == SMC_CONVENTION_ARM_32) ?
 				    ARM_SMCCC_SMC_32 : ARM_SMCCC_SMC_64;
-	struct arm_smccc_res smc_res;
+	struct arm_smccc_res smc_res = {};
 	struct arm_smccc_args smc = {0};
 
 	smc.args[0] = ARM_SMCCC_CALL_VAL(
