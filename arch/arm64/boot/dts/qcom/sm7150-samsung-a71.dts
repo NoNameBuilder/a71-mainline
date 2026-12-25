@@ -1540,7 +1540,12 @@
 		qcom,smem-state-names = "ipa-clock-enabled-valid",
 					"ipa-clock-enabled";
 
-		status = "okay";
+		/*
+		 * Disabled again: unbounded PAS15 SMC hang in ipa_firmware_load
+		 * was previously observed on this device (see 9ff37f809f which
+		 * disabled IPA in the 6.18.68 tree for boot certification).
+		 */
+		status = "disabled";
 	};
 };
 
