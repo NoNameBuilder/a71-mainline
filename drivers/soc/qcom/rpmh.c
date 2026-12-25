@@ -236,7 +236,11 @@ int rpmh_write_async(const struct device *dev, enum rpmh_state state,
 		return ret;
 	}
 
-	return __rpmh_write(dev, state, rpm_msg);
+	ret = __rpmh_write(dev, state, rpm_msg);
+	if (ret)
+		kfree(rpm_msg);
+
+	return ret;
 }
 EXPORT_SYMBOL_GPL(rpmh_write_async);
 
