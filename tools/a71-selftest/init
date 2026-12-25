@@ -1,0 +1,84 @@
+#!/bin/sh
+# A71 hardware self-test initramfs /init (PID 1).
+#
+# Boots straight into a hardware health check: mounts pseudo filesystems,
+# mounts the UFS rootfs / stock firmware partitions read-only to locate
+# firmware, runs /selftest.sh, prints a compact per-hardware report and
+# exposes an interactive shell over the USB ACM gadget for re-running it.
+
+PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH
+umask 022
+
+mkdir -p /proc /sys /dev /tmp /mnt /sys/kernel/debug /sys/kernel/config
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mount -t proc proc /proc 2>/dev/null
+mount -t sysfs sysfs /sys 2>/dev/null
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+mount -t configfs configfs /sys/kernel/config 2>/dev/null
+
+setup_usb_gadget() {
+	G=/sys/kernel/config/usb_gadget/g1
+	[ -d /sys/kernel/config ] || return 1
+	mkdir -p "$G" 2>/dev/null
+	echo 0x04e8 > "$G/idVendor" 2>/dev/null
+	echo 0x685d > "$G/idProduct" 2>/dev/null
+	echo 0x0100 > "$G/bcdDevice" 2>/dev/null
+	mkdir -p "$G/strings/0x409" 2>/dev/null
+	echo A71SELFTEST > "$G/strings/0x409/serialnumber" 2>/dev/null
+	echo Samsung > "$G/strings/0x409/manufacturer" 2>/dev/null
+	echo "A71 selftest" > "$G/strings/0x409/product" 2>/dev/null
+	mkdir -p "$G/functions/acm.0" 2>/dev/null
+	mkdir -p "$G/functions/ecm.0" 2>/dev/null
+	mkdir -p "$G/configs/c.1/strings/0x409" 2>/dev/null
+	echo ACM+ECM > "$G/configs/c.1/strings/0x409/configuration" 2>/dev/null
+	echo 120 > "$G/configs/c.1/MaxPower" 2>/dev/null
+	echo 02:a7:1e:42:00:01 > "$G/functions/ecm.0/dev_addr" 2>/dev/null
+	echo 02:a7:1e:42:00:02 > "$G/functions/ecm.0/host_addr" 2>/dev/null
+	ln -s "$G/functions/acm.0" "$G/configs/c.1/acm.0" 2>/dev/null
+	ln -s "$G/functions/ecm.0" "$G/configs/c.1/ecm.0" 2>/dev/null
+
+	udc=""
+	i=0
+	while [ "$i" -lt 10 ]; do
+		for u in /sys/class/udc/*; do
+			[ -e "$u" ] && {
+				udc=${u##*/}
+				break
+			}
+		done
+		[ -n "$udc" ] && break
+		i=$((i + 1))
+		sleep 1
+	done
+	[ -n "$udc" ] || return 1
+	echo "$udc" > "$G/UDC" 2>/dev/null || return 1
+
+	i=0
+	while [ "$i" -lt 10 ]; do
+		[ -c /dev/ttyGS0 ] && return 0
+		i=$((i + 1))
+		sleep 1
+	done
+	return 0
+}
+
+setup_usb_gadget || true
+
+SELFTEST_SOURCED=1 . /selftest.sh
+selftest_main
+
+if [ -c /dev/ttyGS0 ]; then
+	cat > /tmp/usb-shell.sh <<'EOF'
+#!/bin/sh
+cat /tmp/a71-selftest.log 2>/dev/null
+echo "A71 selftest shell: type 'selftest' to re-run, 'cat /tmp/a71-selftest.log' for report"
+exec /bin/sh -i
+EOF
+	chmod 755 /tmp/usb-shell.sh
+	setsid /tmp/usb-shell.sh < /dev/ttyGS0 > /dev/ttyGS0 2>&1 &
+fi
+
+while true; do
+	sleep 3600
+done
