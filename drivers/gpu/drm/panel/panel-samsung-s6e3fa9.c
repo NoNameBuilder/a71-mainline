@@ -1096,6 +1096,9 @@ static int s6e3fa9_self_mask_img_write(struct s6e3fa9_panel *ctx)
 				  ARRAY_SIZE(s6e3fa9_level1_disable_cmds), false);
 }
 
+static int s6e3fa9_send_brightness_packet(struct s6e3fa9_panel *ctx,
+					  unsigned int brightness);
+
 static int s6e3fa9_panel_enable(struct drm_panel *panel)
 {
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
