@@ -340,10 +340,16 @@ test_thermal() {
 		total=$((total + 1))
 		name=$(cat "$z/type" 2>/dev/null)
 		val=$(cat "$z/temp" 2>/dev/null)
-		if [ -n "$val" ]; then
+		case "$val" in
+		''|*[!0-9-]*)
+			bad="$bad ${name:-${z##*/}}(raw:$val)"
+			continue
+			;;
+		esac
+		if [ "$val" -ge -50000 ] && [ "$val" -le 200000 ]; then
 			ok=$((ok + 1))
 		else
-			bad="$bad ${name:-${z##*/}}"
+			bad="$bad ${name:-${z##*/}}($val)"
 		fi
 	done
 	if [ "$total" -ge 15 ] && [ "$ok" -eq "$total" ]; then

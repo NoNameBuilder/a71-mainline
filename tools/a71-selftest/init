@@ -79,6 +79,13 @@ EOF
 	setsid /tmp/usb-shell.sh < /dev/ttyGS0 > /dev/ttyGS0 2>&1 &
 fi
 
+# PID 1 must reap orphaned children (e.g. commands left behind by a USB
+# shell session that exited). Wait on a background sleep so SIGCHLD
+# interrupts the wait and every loop iteration reaps adopted zombies.
+trap ':' CHLD
 while true; do
-	sleep 3600
+	sleep 3600 &
+	sleep_pid=$!
+	wait "$sleep_pid" 2>/dev/null
+	wait 2>/dev/null
 done
