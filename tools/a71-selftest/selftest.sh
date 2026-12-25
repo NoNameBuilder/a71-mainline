@@ -215,7 +215,22 @@ install_fw_set() {
 				if [ ! -e "$FW_TARGET/$b" ]; then
 					cp -f "$f" "$FW_TARGET/$b" 2>/dev/null
 				fi
+				# Older A71 DTBs use flat firmware names; keep both
+				# layouts available without duplicating the data.
+				if [ ! -e "/lib/firmware/$b" ]; then
+					ln "$FW_TARGET/$b" "/lib/firmware/$b" 2>/dev/null ||
+						ln -s "qcom/sm7150/samsung/a71/$b" "/lib/firmware/$b" 2>/dev/null
+				fi
 			done
+			if [ "$set_name" = "a615_zap" ]; then
+				for f in "$FW_TARGET"/a615_zap.*; do
+					[ -f "$f" ] || continue
+					b=${f##*/}
+					[ -e "/lib/firmware/qcom/$b" ] ||
+						ln "$f" "/lib/firmware/qcom/$b" 2>/dev/null ||
+						ln -s "sm7150/samsung/a71/$b" "/lib/firmware/qcom/$b" 2>/dev/null
+				done
+			fi
 			return 0
 		fi
 	done

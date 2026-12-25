@@ -72,15 +72,17 @@ FW=$work/lib/firmware
 FW_A71=$FW/qcom/sm7150/samsung/a71
 mkdir -p "$FW_A71"
 
+# Keep the legacy flat paths for the currently flashed older DTB and also
+# expose the same files under the board path used by current master DTS.
 for pat in adsp cdsp; do
 	for f in "$FW/$pat".*; do
 		[ -f "$f" ] || continue
-		mv "$f" "$FW_A71/${f##*/}"
+		cp "$f" "$FW_A71/${f##*/}"
 	done
 done
 for f in "$FW"/qcom/a615_zap.*; do
 	[ -f "$f" ] || continue
-	mv "$f" "$FW_A71/${f##*/}"
+	cp "$f" "$FW_A71/${f##*/}"
 done
 
 # The small stock IPA ELF loads from the same board directory.
@@ -101,9 +103,7 @@ if [ -d "$REPO/firmware/tsp_sec" ]; then
 	done
 fi
 
-# Old split IPA files are not referenced by the A71 DTS; drop them to keep
-# the ramdisk small.
-rm -f "$FW"/ipa_fws.mdt "$FW"/ipa_fws.b*
+# Keep the legacy split ipa_fws.* files for older DTBs as well.
 
 echo "== packing ramdisk"
 (
