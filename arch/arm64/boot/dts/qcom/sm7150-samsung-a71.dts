@@ -25,9 +25,14 @@
 	model = "Samsung Galaxy A71 (SM-A715F)";
 	compatible = "samsung,a71", "qcom,sm7150";
 	chassis-type = "handset";
-	/* Stock root IDs (ABL/bootloader checks). */
+	/*
+	 * Stock root IDs (ABL/bootloader checks).  A71 board 0x22 is
+	 * fused with board revisions 0x0..0x7 (stock r00..r07 overlays);
+	 * ABL matches the device's qcom,board-id pair list.
+	 */
 	qcom,msm-id = <0x16d 0x00>;
-	qcom,board-id = <0x00 0x00>;
+	qcom,board-id = <0x22 0x00>, <0x22 0x01>, <0x22 0x02>, <0x22 0x03>,
+			<0x22 0x04>, <0x22 0x05>, <0x22 0x06>, <0x22 0x07>;
 
 	/* Label required for Samsung ABL ufdt overlay fixups (dtc -@ adds a
 	 * phandle here, which dtschema aliases.yaml rejects: the one known
