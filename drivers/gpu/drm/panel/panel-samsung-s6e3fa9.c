@@ -251,9 +251,11 @@ static int s6e3fa9_panel_prepare(struct drm_panel *panel)
 	s6e3fa9_panel_reset(ctx);
 
 	/* Stock waits 5 ms after reset before DSI_CMD_SET_PRE_ON;
-	 * DSI_CMD_SET_PRE_ON is empty for the A71 panel nodes.
+	 * DSI_CMD_SET_PRE_ON is empty for the A71 panel nodes. Give the
+	 * panel extra settle time so the first sleep-out command is not
+	 * sent while it is still coming out of reset.
 	 */
-	msleep(5);
+	msleep(20);
 
 	return 0;
 }
