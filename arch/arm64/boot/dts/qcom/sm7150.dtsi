@@ -3117,8 +3117,12 @@
 				     <GIC_SPI 423 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 424 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 425 IRQ_TYPE_LEVEL_HIGH>;
+			/*
+			 * Stock icnss assigns the MSA memory to the WLAN
+			 * VMIDs at runtime (hyp_assign_phys), so the
+			 * bootloader does not pre-assign the XPU permissions.
+			 */
 			memory-region = <&wlan_msa_mem>;
-			qcom,msa-fixed-perm;
 			status = "disabled";
 		};
 
