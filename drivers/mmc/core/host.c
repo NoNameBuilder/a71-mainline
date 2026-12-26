@@ -333,9 +333,11 @@ int mmc_of_parse(struct mmc_host *host)
 
 		ret = mmc_gpiod_request_cd(host, "cd", 0, false,
 					   cd_debounce_delay_ms * 1000);
-		if (!ret)
+		if (!ret) {
 			dev_info(host->parent, "Got CD GPIO\n");
-		else if (ret != -ENOENT && ret != -ENOSYS)
+			dev_info(host->parent, "CD GPIO value: %d\n",
+				 mmc_gpio_get_cd(host));
+		} else if (ret != -ENOENT && ret != -ENOSYS)
 			return ret;
 	}
 

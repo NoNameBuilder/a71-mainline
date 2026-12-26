@@ -1496,16 +1496,20 @@
 	/*
 	 * IPA v4.2 (stock hw-ver 16; downstream ipa-base
 	 * 0x1e00000 + reg base offset 0x40000, GSI @0x1e04000).
-	 * Load the complete stock ELF into pil_ipa_fw_mem: the split
-	 * ipa_fws.mdt image needs .b02/.b03/.b04 alongside it, while the
-	 * ELF contains the hash and every loadable segment in one file.
+	 * Load the stock split ipa_fws.mdt + .b02/.b03/.b04 from the
+	 * initramfs flat firmware dir (the IPA probes at ~4.4 s before
+	 * the rootfs is mounted). The ELF that was staged earlier is
+	 * signed with a test certificate chain (SecTools), which the TZ
+	 * PAS15 handler rejects with an unbounded SMC hang; the split
+	 * image carries the Samsung production signature and the same
+	 * loadable segments.
 	 */
 	ipa: ipa@1e40000 {
 		compatible = "qcom,sm7150-ipa", "qcom,sc7180-ipa";
 
 		qcom,gsi-loader = "self";
 		memory-region = <&pil_ipa_fw_mem>;
-		firmware-name = "qcom/sm7150/samsung/a71/ipa_fws.elf";
+		firmware-name = "ipa_fws.mdt";
 
 		iommus = <&apps_smmu 0x520 0x0>,
 			 <&apps_smmu 0x522 0x0>;
@@ -1541,11 +1545,11 @@
 					"ipa-clock-enabled";
 
 		/*
-		 * Disabled again: unbounded PAS15 SMC hang in ipa_firmware_load
-		 * was previously observed on this device (see 9ff37f809f which
-		 * disabled IPA in the 6.18.68 tree for boot certification).
+		 * Enabled with the production-signed split ipa_fws.mdt.
+		 * The earlier PAS15 SMC hang was caused by the test-signed
+		 * ipa_fws.elf, not by the IPA driver itself.
 		 */
-		status = "disabled";
+		status = "okay";
 	};
 };
 
@@ -1703,12 +1707,20 @@
 			regulator-min-microvolt = <1648000>;
 			regulator-max-microvolt = <3100000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+			/* SD vqmmc: sdhci-msm votes HPM via regulator_set_load(). */
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_HPM>;
 		};
 
 		pm6150l_l9: ldo9 {
 			regulator-min-microvolt = <2950000>;
 			regulator-max-microvolt = <3000000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+			/* SD vmmc: sdhci-msm votes HPM via regulator_set_load(). */
+			regulator-allow-set-load;
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+						   RPMH_REGULATOR_MODE_HPM>;
 		};
 
 		/* ET713/stmfts avdd (enable-only, disabled today):
@@ -2570,6 +2582,18 @@
 		compatible = "qcom,msm-bcl-soc";
 		#thermal-sensor-cells = <0>;
 	};
+
+	pm6150_sdam: nvram@b100 {
+		compatible = "qcom,spmi-sdam";
+		reg = <0xb100>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges = <0 0xb100 0x100>;
+
+		pm6150_rtc_offset: rtc-offset@48 {
+			reg = <0x48 0x4>;
+		};
+	};
 };
 
 &pm6150l_lsid4 {
@@ -2588,9 +2612,11 @@
 
 &pm6150_rtc {
 	status = "okay";
-	/* Stock leaves the RTC read-only (qpnp-rtc-write=<0>); allow writes
-	 * for SYSTOHC/timedated time persistence. */
-	allow-set-time;
+	/* Stock leaves the RTC read-only (qpnp-rtc-write=<0>); the APSS
+	 * APID cannot write the RTC registers. Keep the RTC read-only and
+	 * store the system-time offset in the PM6150 SDAM instead. */
+	nvmem-cells = <&pm6150_rtc_offset>;
+	nvmem-cell-names = "offset";
 };
 
 /* Stock: PON resin is the volume-down key (KEY_VOLUMEDOWN). */
@@ -2849,8 +2875,6 @@
 	status = "okay";
 
 	etspi-spi@0 {
-		/* eSE probe stalls boot with SPI transfer timeouts; keep
-		 * disabled until SE6 transfers work. */
 		status = "disabled";
 		compatible = "egis,et713";
 		reg = <0>;
@@ -3000,6 +3024,9 @@
 		vddrf-supply = <&pm6150l_l2>;
 		vddch0-supply = <&pm6150l_l10>;
 		max-speed = <3200000>;
+		/* Locally administered BD address derived from the AP serial
+		 * (B90D182F); the stock NVM BD address tag is all zero. */
+		local-bd-address = [11 2f 18 0d b9 02];
 	};
 };
 
@@ -3201,7 +3228,6 @@
 	status = "okay";
 	clocks = <&rpmhcc RPMH_RF_CLK2>, <&aoss_qmp>;
 	clock-names = "cxo_ref_clk_pin", "qdss";
-	qcom,snoc-host-cap-8bit-quirk;
 	vdd-0.8-cx-mx-supply = <&pm6150_l9>;
 	vdd-1.8-xo-supply = <&pm6150l_l1>;
 	vdd-1.3-rfa-supply = <&pm6150l_l2>;

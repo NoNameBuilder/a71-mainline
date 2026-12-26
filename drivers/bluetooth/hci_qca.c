@@ -1348,6 +1348,7 @@ static int qca_set_baudrate(struct hci_dev *hdev, uint8_t baudrate)
 	struct hci_uart *hu = hci_get_drvdata(hdev);
 	struct qca_data *qca = hu->priv;
 	struct sk_buff *skb;
+	unsigned long timeout;
 	u8 cmd[] = { 0x01, 0x48, 0xFC, 0x01, 0x00 };
 
 	if (baudrate > QCA_BAUDRATE_3200000)
@@ -1368,10 +1369,14 @@ static int qca_set_baudrate(struct hci_dev *hdev, uint8_t baudrate)
 	skb_queue_tail(&qca->txq, skb);
 	hci_uart_tx_wakeup(hu);
 
-	/* Wait for the baudrate change request to be sent */
-
-	while (!skb_queue_empty(&qca->txq))
+	/* Wait for the baudrate change request to be sent.
+	 * Bounded: a wedged UART TX path must not spin setup forever. */
+	timeout = jiffies + msecs_to_jiffies(1000);
+	while (!skb_queue_empty(&qca->txq)) {
+		if (time_after(jiffies, timeout))
+			return -ETIMEDOUT;
 		usleep_range(100, 200);
+	}
 
 	if (hu->serdev)
 		serdev_device_wait_until_sent(hu->serdev,

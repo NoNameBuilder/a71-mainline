@@ -7,6 +7,7 @@
 #include <linux/dma/qcom-gpi-dma.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/irq.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
@@ -100,6 +101,7 @@ struct spi_geni_master {
 	struct dma_chan *tx;
 	struct dma_chan *rx;
 	int cur_xfer_mode;
+	bool hw_initialized;
 };
 
 static void spi_slv_setup(struct spi_geni_master *mas)
@@ -704,6 +706,7 @@ static int spi_geni_init(struct spi_geni_master *mas)
 	case 1:
 		ret = spi_geni_grab_gpi_chan(mas);
 		if (!ret) { /* success case */
+			spi->dma_map_dev = mas->tx->device->dev;
 			mas->cur_xfer_mode = GENI_GPI_DMA;
 			geni_se_select_mode(se, GENI_GPI_DMA);
 			dev_dbg(mas->dev, "Using GPI DMA mode for SPI\n");
@@ -738,7 +741,26 @@ static int spi_geni_init(struct spi_geni_master *mas)
 		writel(spi_tx_cfg, se->base + SE_SPI_TRANS_CFG);
 	}
 
-	return ret;
+	if (ret)
+		return ret;
+
+	mas->hw_initialized = true;
+	if (!spi->target && mas->cur_xfer_mode == GENI_SE_FIFO)
+		spi->set_cs = spi_geni_set_cs;
+	if (mas->cur_xfer_mode == GENI_GPI_DMA)
+		spi->flags = SPI_CONTROLLER_MUST_TX;
+
+	return 0;
+}
+
+static int spi_geni_prepare_transfer_hardware(struct spi_controller *spi)
+{
+	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
+
+	if (mas->hw_initialized)
+		return 0;
+
+	return spi_geni_init(mas);
 }
 
 static unsigned int geni_byte_per_fifo_word(struct spi_geni_master *mas)
@@ -798,13 +820,6 @@ static void geni_spi_handle_rx(struct spi_geni_master *mas)
 
 	rx_fifo_status = readl(se->base + SE_GENI_RX_FIFO_STATUS);
 
-	/* Clear out the FIFO and bail if nowhere to put it. */
-	if (!mas->cur_xfer || !mas->cur_xfer->rx_buf) {
-		for (i = 0; i < (rx_fifo_status & RX_FIFO_WC_MSK); i++)
-			readl(se->base + SE_GENI_RX_FIFOn);
-		return;
-	}
-
 	bytes_per_fifo_word = geni_byte_per_fifo_word(mas);
 	rx_bytes = (rx_fifo_status & RX_FIFO_WC_MSK) * bytes_per_fifo_word;
 	if (rx_fifo_status & RX_LAST) {
@@ -815,6 +830,22 @@ static void geni_spi_handle_rx(struct spi_geni_master *mas)
 					      spi_bpw_to_bytes(mas->cur_bits_per_word));
 		if (rx_last_byte_valid && rx_last_byte_valid < bytes_per_fifo_word)
 			rx_bytes -= bytes_per_fifo_word - rx_last_byte_valid;
+	}
+
+	/*
+	 * Cap to FIFO capacity. RX_FIFO_WC_MSK is 25 bits; a garbage or
+	 * dead-SE status read otherwise spins this ISR-context loop up to
+	 * ~33M reads with mas->lock held. Bounded by probed FIFO depth
+	 * (tx depth == rx depth).
+	 */
+	rx_bytes = min_t(unsigned int, rx_bytes,
+			 mas->tx_fifo_depth * bytes_per_fifo_word);
+
+	/* Clear out the FIFO and bail if nowhere to put it. */
+	if (!mas->cur_xfer || !mas->cur_xfer->rx_buf) {
+		for (i = 0; i < DIV_ROUND_UP(rx_bytes, bytes_per_fifo_word); i++)
+			readl(se->base + SE_GENI_RX_FIFOn);
+		return;
 	}
 
 	if (mas->rx_rem_bytes < rx_bytes)
@@ -1109,6 +1140,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 	spi->max_speed_hz = 50000000;
 	spi->max_dma_len = 0xffff0; /* 24 bits for tx/rx dma length */
 	spi->prepare_message = spi_geni_prepare_message;
+	spi->prepare_transfer_hardware = spi_geni_prepare_transfer_hardware;
 	spi->transfer_one = spi_geni_transfer_one;
 	spi->can_dma = geni_can_dma;
 	spi->dma_map_dev = dev->parent;
@@ -1144,24 +1176,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	ret = spi_geni_init(mas);
-	if (ret)
-		return ret;
-
-	/*
-	 * check the mode supported and set_cs for fifo mode only
-	 * for dma (gsi) mode, the gsi will set cs based on params passed in
-	 * TRE
-	 */
-	if (!spi->target && mas->cur_xfer_mode == GENI_SE_FIFO)
-		spi->set_cs = spi_geni_set_cs;
-
-	/*
-	 * TX is required per GSI spec, see setup_gsi_xfer().
-	 */
-	if (mas->cur_xfer_mode == GENI_GPI_DMA)
-		spi->flags = SPI_CONTROLLER_MUST_TX;
-
+	irq_set_status_flags(mas->irq, IRQ_NOAUTOEN);
 	ret = devm_request_irq(dev, mas->irq, geni_spi_isr, 0, dev_name(dev), spi);
 	if (ret)
 		return ret;
@@ -1175,12 +1190,16 @@ static int __maybe_unused spi_geni_runtime_suspend(struct device *dev)
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	int ret;
 
+	disable_irq(mas->irq);
+
 	/* Drop the performance state vote */
 	dev_pm_opp_set_rate(dev, 0);
 
 	ret = geni_se_resources_off(&mas->se);
-	if (ret)
+	if (ret) {
+		enable_irq(mas->irq);
 		return ret;
+	}
 
 	return geni_icc_disable(&mas->se);
 }
@@ -1199,7 +1218,12 @@ static int __maybe_unused spi_geni_runtime_resume(struct device *dev)
 	if (ret)
 		return ret;
 
-	return dev_pm_opp_set_rate(mas->dev, mas->cur_sclk_hz);
+	ret = dev_pm_opp_set_rate(mas->dev, mas->cur_sclk_hz);
+	if (ret)
+		return ret;
+
+	enable_irq(mas->irq);
+	return 0;
 }
 
 static int __maybe_unused spi_geni_suspend(struct device *dev)

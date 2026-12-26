@@ -369,6 +369,8 @@ static void qcom_geni_serial_abort_rx(struct uart_port *uport)
 	writel(FORCE_DEFAULT, uport->membase + GENI_FORCE_DEFAULT_REG);
 }
 
+static int geni_serial_resources_on(struct uart_port *uport);
+
 #ifdef CONFIG_CONSOLE_POLL
 static int qcom_geni_serial_get_char(struct uart_port *uport)
 {
@@ -430,6 +432,10 @@ static int qcom_geni_serial_poll_init(struct uart_port *uport)
 {
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
 	int ret;
+
+	ret = geni_serial_resources_on(uport);
+	if (ret)
+		return ret;
 
 	if (!port->setup) {
 		ret = qcom_geni_serial_port_setup(uport);

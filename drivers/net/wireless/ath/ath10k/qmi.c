@@ -668,10 +668,21 @@ static int ath10k_qmi_host_cap_send_sync(struct ath10k_qmi *qmi)
 	if (ret < 0)
 		goto out;
 
-	if (test_bit(ATH10K_SNOC_FLAG_8BIT_HOST_CAP_QUIRK, &ar_snoc->flags))
+	if (test_bit(ATH10K_SNOC_FLAG_8BIT_HOST_CAP_QUIRK, &ar_snoc->flags)) {
 		req_ei = wlfw_host_cap_8bit_req_msg_v01_ei;
-	else
+	} else {
+		/* newer WLFW firmware expects the cnss2-style host cap TLVs */
+		req.daemon_support = 1;
+		req.bdf_support_valid = 1;
+		req.bdf_support = 1;
+		req.m3_support_valid = 1;
+		req.m3_support = 1;
+		req.m3_cache_support_valid = 1;
+		req.m3_cache_support = 1;
+		req.cal_done_valid = 1;
+		req.cal_done = 0;
 		req_ei = wlfw_host_cap_req_msg_v01_ei;
+	}
 
 	ret = qmi_send_request(&qmi->qmi_hdl, NULL, &txn,
 			       QMI_WLFW_HOST_CAP_REQ_V01,

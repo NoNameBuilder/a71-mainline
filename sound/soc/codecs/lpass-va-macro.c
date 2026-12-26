@@ -1578,21 +1578,29 @@ static int va_macro_probe(struct platform_device *pdev)
 	}
 
 	ret = clk_prepare_enable(va->macro);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "failed to enable macro clock: %d\n", ret);
 		goto err;
+	}
 
 	ret = clk_prepare_enable(va->dcodec);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "failed to enable dcodec clock: %d\n", ret);
 		goto err_dcodec;
+	}
 
 	ret = clk_prepare_enable(va->mclk);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "failed to enable mclk: %d\n", ret);
 		goto err_mclk;
+	}
 
 	if (va->has_npl_clk) {
 		ret = clk_prepare_enable(va->npl);
-		if (ret)
+		if (ret) {
+			dev_err(dev, "failed to enable npl clock: %d\n", ret);
 			goto err_npl;
+		}
 	}
 
 	/**

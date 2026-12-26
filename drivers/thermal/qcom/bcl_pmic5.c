@@ -230,10 +230,6 @@ static int bcl_read_ibat(struct thermal_zone_device *tz, int *adc_value)
 	/* IBat ADC reading is in 2's compliment form */
 	*adc_value = sign_extend32(val, 7);
 	if (!val) {
-		if (!bat_data->last_valid) {
-			ret = -ENODATA;
-			goto bcl_read_exit;
-		}
 		*adc_value = bat_data->last_val;
 	} else {
 		convert_adc_to_ibat_val(adc_value);
@@ -284,10 +280,6 @@ static int bcl_read_vbat(struct thermal_zone_device *tz, int *adc_value)
 	if (ret)
 		goto bcl_read_exit;
 	if (val == BCL_VBAT_NO_READING) {
-		if (!bat_data->last_valid) {
-			ret = -ENODATA;
-			goto bcl_read_exit;
-		}
 		*adc_value = bat_data->last_val;
 	} else {
 		*adc_value = val;

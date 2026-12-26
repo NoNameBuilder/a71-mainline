@@ -3875,24 +3875,34 @@ static int rx_macro_probe(struct platform_device *pdev)
 	clk_set_rate(rx->npl, MCLK_FREQ);
 
 	ret = clk_prepare_enable(rx->macro);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "failed to enable macro clock: %d\n", ret);
 		return ret;
+	}
 
 	ret = clk_prepare_enable(rx->dcodec);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "failed to enable dcodec clock: %d\n", ret);
 		goto err_dcodec;
+	}
 
 	ret = clk_prepare_enable(rx->mclk);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "failed to enable mclk: %d\n", ret);
 		goto err_mclk;
+	}
 
 	ret = clk_prepare_enable(rx->npl);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "failed to enable npl clock: %d\n", ret);
 		goto err_npl;
+	}
 
 	ret = clk_prepare_enable(rx->fsgen);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "failed to enable fsgen clock: %d\n", ret);
 		goto err_fsgen;
+	}
 
 	/* reset swr block  */
 	regmap_update_bits(rx->regmap, CDC_RX_CLK_RST_CTRL_SWR_CONTROL,

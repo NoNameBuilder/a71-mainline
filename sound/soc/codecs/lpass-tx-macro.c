@@ -2319,24 +2319,34 @@ static int tx_macro_probe(struct platform_device *pdev)
 	clk_set_rate(tx->npl, MCLK_FREQ);
 
 	ret = clk_prepare_enable(tx->macro);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "failed to enable macro clock: %d\n", ret);
 		goto err;
+	}
 
 	ret = clk_prepare_enable(tx->dcodec);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "failed to enable dcodec clock: %d\n", ret);
 		goto err_dcodec;
+	}
 
 	ret = clk_prepare_enable(tx->mclk);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "failed to enable mclk: %d\n", ret);
 		goto err_mclk;
+	}
 
 	ret = clk_prepare_enable(tx->npl);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "failed to enable npl clock: %d\n", ret);
 		goto err_npl;
+	}
 
 	ret = clk_prepare_enable(tx->fsgen);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "failed to enable fsgen clock: %d\n", ret);
 		goto err_fsgen;
+	}
 
 
 	/* reset soundwire block */

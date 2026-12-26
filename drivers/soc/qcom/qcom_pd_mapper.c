@@ -334,6 +334,12 @@ static const struct qcom_pdm_domain_data mpss_root_pd_gps = {
 	},
 };
 
+static const struct qcom_pdm_domain_data mpss_root_pd_servreg = {
+	.domain = "msm/modem/root_pd",
+	.instance_id = 180,
+	.services = { NULL },
+};
+
 static const struct qcom_pdm_domain_data mpss_root_pd_gps_pdr = {
 	.domain = "msm/modem/root_pd",
 	.instance_id = 180,
@@ -493,7 +499,7 @@ static const struct qcom_pdm_domain_data *sm7150_domains[] = {
 	&adsp_root_pd,
 	&adsp_sensor_pd,
 	&cdsp_root_pd,
-	&mpss_root_pd_gps,
+	&mpss_root_pd_servreg,
 	&mpss_wlan_pd,
 	NULL,
 };

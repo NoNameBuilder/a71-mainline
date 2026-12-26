@@ -7,6 +7,7 @@
 
 #include <linux/slab.h>
 #include <linux/export.h>
+#include <linux/ktime.h>
 #include <linux/types.h>
 #include <linux/scatterlist.h>
 
@@ -513,25 +514,43 @@ int __mmc_poll_for_busy(struct mmc_host *host, unsigned int period_us,
 			void *cb_data)
 {
 	int err;
-	unsigned long timeout;
+	ktime_t deadline;
 	unsigned int udelay = period_us ? period_us : 32, udelay_max = 32768;
+	unsigned long max_polls, polls = 0;
 	bool expired = false;
 	bool busy = false;
 
-	timeout = jiffies + msecs_to_jiffies(timeout_ms) + 1;
+	/*
+	 * Tick-independent deadline: a frozen jiffies tick must not turn
+	 * a stuck-busy card into an infinite poll, because usleep_range()
+	 * is hrtimer based and keeps returning. ktime_get() follows the
+	 * landed sdhci poll pattern in this subsystem. The +1ms preserves
+	 * the old deadline's +1 jiffy slop (the minimum tick is 1ms).
+	 *
+	 * max_polls is only a backstop for a stalled ktime_get() or early
+	 * returning sleeps: after the doubling ramp each busy poll sleeps
+	 * at least udelay_max us, so assuming >= udelay_max/2 per poll
+	 * plus 64 ramp polls keeps the cap above the poll count reachable
+	 * before the deadline at minimum sleep durations.
+	 */
+	deadline = ktime_add_ms(ktime_get(), (u64)timeout_ms + 1);
+	max_polls = 64 + DIV_ROUND_UP((u64)timeout_ms * USEC_PER_MSEC,
+				      udelay_max / 2);
 	do {
 		/*
 		 * Due to the possibility of being preempted while polling,
 		 * check the expiration time first.
 		 */
-		expired = time_after(jiffies, timeout);
+		expired = ktime_after(ktime_get(), deadline);
 
 		err = (*busy_cb)(cb_data, &busy);
 		if (err)
 			return err;
 
+		polls++;
+
 		/* Timeout if the device still remains busy. */
-		if (expired && busy) {
+		if ((expired || polls >= max_polls) && busy) {
 			pr_err("%s: Card stuck being busy! %s\n",
 				mmc_hostname(host), __func__);
 			return -ETIMEDOUT;

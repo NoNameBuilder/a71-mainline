@@ -45,6 +45,8 @@ struct qcom_pas_data {
 	int lite_dtb_pas_id;
 	unsigned int minidump_id;
 	bool auto_boot;
+	bool recovery_disabled;
+	bool keep_proxy_pds;
 	bool decrypt_shutdown;
 
 	char **proxy_pd_names;
@@ -86,6 +88,7 @@ struct qcom_pas {
 	int crash_reason_smem;
 	unsigned int smem_host_id;
 	bool decrypt_shutdown;
+	bool keep_proxy_pds;
 	const char *info_name;
 
 	const struct firmware *firmware;
@@ -157,9 +160,14 @@ static int qcom_pas_pds_enable(struct qcom_pas *pas, struct device **pds,
 	int i;
 
 	for (i = 0; i < pd_count; i++) {
+		if (pas->pas_id == 1)
+			dev_info(pas->dev, "enabling proxy PD %s\n", dev_name(pds[i]));
 		dev_pm_genpd_set_performance_state(pds[i], INT_MAX);
 		ret = pm_runtime_get_sync(pds[i]);
 		if (ret < 0) {
+			if (pas->pas_id == 1)
+				dev_err(pas->dev, "failed to enable proxy PD %s: %d\n",
+					dev_name(pds[i]), ret);
 			pm_runtime_put_noidle(pds[i]);
 			dev_pm_genpd_set_performance_state(pds[i], 0);
 			goto unroll_pd_votes;
@@ -183,6 +191,8 @@ static void qcom_pas_pds_disable(struct qcom_pas *pas, struct device **pds,
 	int i;
 
 	for (i = 0; i < pd_count; i++) {
+		if (pas->pas_id == 1)
+			dev_info(pas->dev, "disabling proxy PD %s\n", dev_name(pds[i]));
 		dev_pm_genpd_set_performance_state(pds[i], 0);
 		pm_runtime_put(pds[i]);
 	}
@@ -320,9 +330,12 @@ static int qcom_pas_start(struct rproc *rproc)
 	ret = qcom_scm_pas_auth_and_reset(pas->pas_id);
 	if (ret) {
 		dev_err(pas->dev,
-			"failed to authenticate image and release reset\n");
+			"failed to authenticate image and release reset: %d\n", ret);
 		goto release_pas_metadata;
 	}
+
+	if (pas->pas_id == 1)
+		dev_info(pas->dev, "ADSP auth and reset done, waiting for start\n");
 
 	ret = qcom_q6v5_wait_for_start(&pas->q6v5, msecs_to_jiffies(5000));
 	if (ret == -ETIMEDOUT) {
@@ -330,6 +343,9 @@ static int qcom_pas_start(struct rproc *rproc)
 		qcom_scm_pas_shutdown(pas->pas_id);
 		goto release_pas_metadata;
 	}
+
+	if (pas->pas_id == 1)
+		dev_info(pas->dev, "ADSP start complete\n");
 
 	qcom_scm_pas_metadata_release(&pas->pas_metadata);
 	if (pas->dtb_pas_id)
@@ -369,13 +385,18 @@ static void qcom_pas_handover(struct qcom_q6v5 *q6v5)
 {
 	struct qcom_pas *pas = container_of(q6v5, struct qcom_pas, q6v5);
 
+	if (pas->pas_id == 1)
+		dev_info(pas->dev, "ADSP handover (keep_proxy_pds=%d)\n",
+			 pas->keep_proxy_pds);
+
 	if (pas->px_supply)
 		regulator_disable(pas->px_supply);
 	if (pas->cx_supply)
 		regulator_disable(pas->cx_supply);
 	clk_disable_unprepare(pas->aggre2_clk);
 	clk_disable_unprepare(pas->xo);
-	qcom_pas_pds_disable(pas, pas->proxy_pds, pas->proxy_pd_count);
+	if (!pas->keep_proxy_pds)
+		qcom_pas_pds_disable(pas, pas->proxy_pds, pas->proxy_pd_count);
 }
 
 static int qcom_pas_stop(struct rproc *rproc)
@@ -383,6 +404,9 @@ static int qcom_pas_stop(struct rproc *rproc)
 	struct qcom_pas *pas = rproc->priv;
 	int handover;
 	int ret;
+
+	if (pas->pas_id == 1)
+		dev_info(pas->dev, "ADSP stop\n");
 
 	ret = qcom_q6v5_request_stop(&pas->q6v5, pas->sysmon);
 	if (ret == -ETIMEDOUT)
@@ -716,6 +740,7 @@ static int qcom_pas_probe(struct platform_device *pdev)
 	}
 
 	rproc->auto_boot = desc->auto_boot;
+	rproc->recovery_disabled = desc->recovery_disabled;
 	rproc_coredump_set_elf_info(rproc, ELFCLASS32, EM_NONE);
 
 	pas = rproc->priv;
@@ -728,6 +753,7 @@ static int qcom_pas_probe(struct platform_device *pdev)
 	pas->info_name = desc->sysmon_name;
 	pas->smem_host_id = desc->smem_host_id;
 	pas->decrypt_shutdown = desc->decrypt_shutdown;
+	pas->keep_proxy_pds = desc->keep_proxy_pds;
 	pas->region_assign_idx = desc->region_assign_idx;
 	pas->region_assign_count = min_t(int, MAX_ASSIGN_COUNT, desc->region_assign_count);
 	pas->region_assign_vmid = desc->region_assign_vmid;
@@ -910,6 +936,8 @@ static const struct qcom_pas_data sm7150_adsp_resource = {
 	.smem_host_id = 2,
 	.minidump_id = 5,
 	.auto_boot = true,
+	.recovery_disabled = true,
+	.keep_proxy_pds = true,
 	.proxy_pd_names = (char*[]){
 		"lcx",
 		"lmx",
@@ -1062,6 +1090,7 @@ static const struct qcom_pas_data sm7150_cdsp_resource = {
 	.pas_id = 18,
 	.smem_host_id = 5,
 	.auto_boot = true,
+	.recovery_disabled = true,
 	.proxy_pd_names = (char*[]){
 		"cx",
 		"mx",
