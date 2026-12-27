@@ -2720,6 +2720,7 @@ ath10k_wmi_tlv_op_gen_peer_assoc(struct ath10k *ar,
 	cmd->phy_mode = __cpu_to_le32(arg->peer_phymode);
 	cmd->num_legacy_rates = __cpu_to_le32(arg->peer_legacy_rates.num_rates);
 	cmd->num_ht_rates = __cpu_to_le32(arg->peer_ht_rates.num_rates);
+	cmd->peer_bw_rxnss_override = 0;
 	ether_addr_copy(cmd->mac_addr.addr, arg->addr);
 
 	ptr += sizeof(*tlv);

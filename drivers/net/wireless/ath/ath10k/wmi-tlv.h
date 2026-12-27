@@ -1916,6 +1916,7 @@ struct wmi_tlv_peer_assoc_cmd {
 	__le32 ht_info[2];
 	__le32 num_legacy_rates;
 	__le32 num_ht_rates;
+	__le32 peer_bw_rxnss_override;
 } __packed;
 
 struct wmi_tlv_pdev_suspend {
