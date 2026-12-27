@@ -1880,6 +1880,8 @@ struct wmi_tlv_vdev_start_cmd {
 	__le32 bcn_tx_power;
 	__le32 num_noa_descr;
 	__le32 disable_hw_ack;
+	__le32 preferred_tx_streams;
+	__le32 preferred_rx_streams;
 } __packed;
 
 enum {

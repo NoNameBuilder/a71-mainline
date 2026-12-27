@@ -1504,6 +1504,8 @@ static int ath10k_vdev_stop(struct ath10k_vif *arvif)
 	return ret;
 }
 
+static u32 get_nss_from_chainmask(u16 chain_mask);
+
 static int ath10k_vdev_start_restart(struct ath10k_vif *arvif,
 				     const struct cfg80211_chan_def *chandef,
 				     bool restart)
@@ -1530,6 +1532,9 @@ static int ath10k_vdev_start_restart(struct ath10k_vif *arvif,
 	arg.channel.max_power = chandef->chan->max_power * 2;
 	arg.channel.max_reg_power = chandef->chan->max_reg_power * 2;
 	arg.channel.max_antenna_gain = chandef->chan->max_antenna_gain;
+
+	arg.preferred_tx_streams = get_nss_from_chainmask(ar->cfg_tx_chainmask);
+	arg.preferred_rx_streams = get_nss_from_chainmask(ar->cfg_rx_chainmask);
 
 	if (arvif->vdev_type == WMI_VDEV_TYPE_AP) {
 		arg.ssid = arvif->u.ap.ssid;
