@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    name: Build a71 mainline Image + DTB
+    name: Build a71 mainline Image.gz + DTB (Full USB-C Dock + Desktop)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout a71-mainline
@@ -14,24 +14,36 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev gcc-aarch64-linux-gnu device-tree-compiler python3
+          sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev gcc-aarch64-linux-gnu device-tree-compiler python3 gzip
 
-      - name: Build Image and DTBs with a71_defconfig
+      - name: Configure and build Image.gz + DTBs
         run: |
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
           make a71_defconfig
           ./scripts/config --set-str EXTRA_FIRMWARE ""
           ./scripts/config --set-str EXTRA_FIRMWARE_DIR ""
+          # USB-C Dock Storage (Flash drives, external SSDs/HDDs, exFAT/NTFS/VFAT)
+          ./scripts/config -e USB_STORAGE -e UAS -e EXFAT_FS -e NTFS3_FS -e VFAT_FS
+          # USB-C Dock Gigabit Ethernet (Realtek RTL8152/8153 in HP Docks, ASIX, CDC-ECM/NCM/EEM, RNDIS)
+          ./scripts/config -e USB_NET_DRIVERS -e USB_RTL8152 -e USB_USBNET -e USB_NET_CDCETHER -e USB_NET_CDC_NCM -e USB_NET_CDC_EEM -e USB_NET_AX88179_178A -e USB_NET_RNDIS_HOST
+          # USB-C Dock Audio (3.5mm jack on dock, USB headsets, mics, DACs)
+          ./scripts/config -e SND_USB -e SND_USB_AUDIO
+          # USB-C Dock DisplayLink External Monitor (USB 2.0 -> HDMI/DP on HP Universal Docks)
+          ./scripts/config -e DRM_UDL
+          # USB-C Dock Keyboards, Mice, Dongles & Webcams
+          ./scripts/config -e HID_GENERIC -e USB_HID -e HID_APPLE -e HID_LOGITECH -e HID_LOGITECH_DJ -e HID_LOGITECH_HIDPP -e HID_MICROSOFT -e HID_CHERRY -e HID_CHICONY -e HID_MULTITOUCH -e USB_VIDEO_CLASS
+          # Desktop Linux Namespaces & Sandboxing (systemd, Firefox/Chromium, Flatpak, Docker)
+          ./scripts/config -e NAMESPACES -e UTS_NS -e IPC_NS -e USER_NS -e PID_NS -e NET_NS -e BINFMT_MISC -e POSIX_MQUEUE -e SECCOMP
           make olddefconfig
-          make -j$(nproc) Image dtbs
+          make -j$(nproc) Image.gz dtbs
           mkdir -p out
-          cp arch/arm64/boot/Image out/
+          cp arch/arm64/boot/Image.gz out/
           cp arch/arm64/boot/dts/qcom/sm7150-samsung-a71*.dtb out/
           ls -lh out/
 
       - name: Upload kernel + DTBs
         uses: actions/upload-artifact@v4
         with:
-          name: a71-mainline-kernel
+          name: a71-mainline-kernel-dock
           path: out/*
