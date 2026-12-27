@@ -37,96 +37,34 @@ jobs:
               sudo ca-certificates curl nano wget \
               openssh-server network-manager wpasupplicant wireless-regdb \
               xorg xserver-xorg-core xserver-xorg-input-libinput \
-              xfce4 xfce4-terminal xfce4-goodies dbus-x11 \
+              xfce4 xfce4-terminal dbus-x11 \
               lightdm lightdm-gtk-greeter \
               mesa-vulkan-drivers libgl1-mesa-dri libegl1 \
               onboard fonts-dejavu-core fonts-liberation
-
-            # Create user "a71" with password "a71" + sudo + video/render/input/netdev
             useradd -m -s /bin/bash -G sudo,video,render,input,audio,plugdev,netdev a71 || true
             echo "a71:a71" | chpasswd
             echo "root:a71" | chpasswd
             echo "a71 ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/a71
-
-            # Enable LightDM auto-login straight into XFCE4 Desktop!
-            mkdir -p /etc/lightdm/lightdm.conf.d
-            cat > /etc/lightdm/lightdm.conf.d/50-a71.conf << LDM
-[Seat:*]
-autologin-user=a71
-autologin-user-timeout=0
-user-session=xfce
-LDM
-
-            # Enable SSH + NetworkManager + LightDM
             systemctl enable ssh || true
             systemctl enable NetworkManager || true
             systemctl enable lightdm || true
-
-            # Disable systemd-wait-online so boot stays instant (~3s!)
             systemctl mask systemd-networkd-wait-online.service NetworkManager-wait-online.service || true
-
-            # Clean apt caches to keep tarball lightweight
             apt-get clean
             rm -rf /var/lib/apt/lists/*
           '
 
-          # Install USB-Ethernet gadget service so Mac gets instant SSH over USB (10.42.0.2)
-          sudo bash -c 'cat > /tmp/rootfs/usr/local/sbin/a71-usb-net.sh << USB
-#!/bin/sh
-mount -t configfs configfs /sys/kernel/config 2>/dev/null || true
-G=/sys/kernel/config/usb_gadget/g1
-if [ -d /sys/kernel/config/usb_gadget ] && [ ! -e "\$G/UDC" -o -z "\$(cat \$G/UDC 2>/dev/null)" ]; then
-  mkdir -p "\$G/strings/0x409" "\$G/configs/c.1/strings/0x409" "\$G/functions/ecm.usb0" 2>/dev/null || true
-  echo 0x1d6b > "\$G/idVendor" 2>/dev/null || true
-  echo 0x0104 > "\$G/idProduct" 2>/dev/null || true
-  echo "A71-Ubuntu" > "\$G/strings/0x409/serialnumber" 2>/dev/null || true
-  echo "Samsung" > "\$G/strings/0x409/manufacturer" 2>/dev/null || true
-  echo "Galaxy A71 Ubuntu 26.04" > "\$G/strings/0x409/product" 2>/dev/null || true
-  echo "ECM" > "\$G/configs/c.1/strings/0x409/configuration" 2>/dev/null || true
-  echo "02:aa:bb:cc:dd:01" > "\$G/functions/ecm.usb0/host_addr" 2>/dev/null || true
-  echo "02:aa:bb:cc:dd:02" > "\$G/functions/ecm.usb0/dev_addr" 2>/dev/null || true
-  ln -sf "\$G/functions/ecm.usb0" "\$G/configs/c.1/" 2>/dev/null || true
-  UDC=\$(ls /sys/class/udc 2>/dev/null | head -n1)
-  [ -n "\$UDC" ] && echo "\$UDC" > "\$G/UDC" 2>/dev/null || true
-  sleep 1
-  ip link set usb0 up 2>/dev/null || true
-  ip addr add 10.42.0.2/24 dev usb0 2>/dev/null || true
-fi
-USB
-chmod +x /tmp/rootfs/usr/local/sbin/a71-usb-net.sh'
+          sudo mkdir -p /tmp/rootfs/etc/lightdm/lightdm.conf.d /tmp/rootfs/usr/local/sbin /tmp/rootfs/etc/systemd/system/multi-user.target.wants
+          echo "W1NlYXQ6Kl0KYXV0b2xvZ2luLXVzZXI9YTcxCmF1dG9sb2dpbi11c2VyLXRpbWVvdXQ9MAp1c2VyLXNlc3Npb249eGZjZQo=" | base64 -d | sudo tee /tmp/rootfs/etc/lightdm/lightdm.conf.d/50-a71.conf > /dev/null
+          echo "IyEvYmluL3NoCm1vdW50IC10IGNvbmZpZ2ZzIGNvbmZpZ2ZzIC9zeXMva2VybmVsL2NvbmZpZyAyPi9kZXYvbnVsbCB8fCB0cnVlCkc9L3N5cy9rZXJuZWwvY29uZmlnL3VzYl9nYWRnZXQvZzEKaWYgWyAtZCAvc3lzL2tlcm5lbC9jb25maWcvdXNiX2dhZGdldCBdICYmIFsgISAtZSAiJEcvVURDIiAtbyAteiAiJChjYXQgJEcvVURDIDI+L2Rldi9udWxsKSIgXTsgdGhlbgogIG1rZGlyIC1wICIkRy9zdHJpbmdzLzB4NDA5IiAiJEcvY29uZmlncy9jLjEvc3RyaW5ncy8weDQwOSIgIiRHL2Z1bmN0aW9ucy9lY20udXNiMCIgMj4vZGV2L251bGwgfHwgdHJ1ZQogIGVjaG8gMHgxZDZiID4gIiRHL2lkVmVuZG9yIiAyPi9kZXYvbnVsbCB8fCB0cnVlCiAgZWNobyAweDAxMDQgPiAiJEcvaWRQcm9kdWN0IiAyPi9kZXYvbnVsbCB8fCB0cnVlCiAgZWNobyAiQTcxLVVidW50dSIgPiAiJEcvc3RyaW5ncy8weDQwOS9zZXJpYWxudW1iZXIiIDI+L2Rldi9udWxsIHx8IHRydWUKICBlY2hvICJTYW1zdW5nIiA+ICIkRy9zdHJpbmdzLzB4NDA5L21hbnVmYWN0dXJlciIgMj4vZGV2L251bGwgfHwgdHJ1ZQogIGVjaG8gIkdhbGF4eSBBNzEgVWJ1bnR1IDI2LjA0IiA+ICIkRy9zdHJpbmdzLzB4NDA5L3Byb2R1Y3QiIDI+L2Rldi9udWxsIHx8IHRydWUKICBlY2hvICJFQ00iID4gIiRHL2NvbmZpZ3MvYy4xL3N0cmluZ3MvMHg0MDkvY29uZmlndXJhdGlvbiIgMj4vZGV2L251bGwgfHwgdHJ1ZQogIGVjaG8gIjAyOmFhOmJiOmNjOmRkOjAxIiA+ICIkRy9mdW5jdGlvbnMvZWNtLnVzYjAvaG9zdF9hZGRyIiAyPi9kZXYvbnVsbCB8fCB0cnVlCiAgZWNobyAiMDI6YWE6YmI6Y2M6ZGQ6MDIiID4gIiRHL2Z1bmN0aW9ucy9lY20udXNiMC9kZXZfYWRkciIgMj4vZGV2L251bGwgfHwgdHJ1ZQogIGxuIC1zZiAiJEcvZnVuY3Rpb25zL2VjbS51c2IwIiAiJEcvY29uZmlncy9jLjEvIiAyPi9kZXYvbnVsbCB8fCB0cnVlCiAgVURDPSQobHMgL3N5cy9jbGFzcy91ZGMgMj4vZGV2L251bGwgfCBoZWFkIC1uMSkKICBbIC1uICIkVURDIiBdICYmIGVjaG8gIiRVREMiID4gIiRHL1VEQyIgMj4vZGV2L251bGwgfHwgdHJ1ZQogIHNsZWVwIDEKICBpcCBsaW5rIHNldCB1c2IwIHVwIDI+L2Rldi9udWxsIHx8IHRydWUKICBpcCBhZGRyIGFkZCAxMC40Mi4wLjIvMjQgZGV2IHVzYjAgMj4vZGV2L251bGwgfHwgdHJ1ZQpmaQo=" | base64 -d | sudo tee /tmp/rootfs/usr/local/sbin/a71-usb-net.sh > /dev/null
+          sudo chmod +x /tmp/rootfs/usr/local/sbin/a71-usb-net.sh
+          echo "W1VuaXRdCkRlc2NyaXB0aW9uPUdhbGF4eSBBNzEgVVNCIEVDTSBFdGhlcm5ldCBHYWRnZXQKQWZ0ZXI9bG9jYWwtZnMudGFyZ2V0CltTZXJ2aWNlXQpUeXBlPW9uZXNob3QKRXhlY1N0YXJ0PS91c3IvbG9jYWwvc2Jpbi9hNzEtdXNiLW5ldC5zaApSZW1haW5BZnRlckV4aXQ9eWVzCltJbnN0YWxsXQpXYW50ZWRCeT1tdWx0aS11c2VyLnRhcmdldAo=" | base64 -d | sudo tee /tmp/rootfs/etc/systemd/system/a71-usb-net.service > /dev/null
+          echo "W1VuaXRdCkRlc2NyaXB0aW9uPVJlLXByb2JlIEdQVS90b3VjaC9XaS1GaSBkcml2ZXJzIGFmdGVyIHJvb3RmcyBmaXJtd2FyZSBpcyBhdmFpbGFibGUKQWZ0ZXI9bG9jYWwtZnMudGFyZ2V0CkJlZm9yZT1kaXNwbGF5LW1hbmFnZXIuc2VydmljZQpbU2VydmljZV0KVHlwZT1vbmVzaG90CkV4ZWNTdGFydD0vYmluL3NoIC1jICJlY2hvIDEtMDA0OCA+IC9zeXMvYnVzL2kyYy9kcml2ZXJzL3M2c3k3NjEvYmluZCAyPi9kZXYvbnVsbCB8fCB0cnVlOyB1ZGV2YWRtIHRyaWdnZXIgLS1hY3Rpb249YWRkIDI+L2Rldi9udWxsIHx8IHRydWUiCltJbnN0YWxsXQpXYW50ZWRCeT1tdWx0aS11c2VyLnRhcmdldAo=" | base64 -d | sudo tee /tmp/rootfs/etc/systemd/system/a71-fw-rebind.service > /dev/null
+          sudo ln -sf /etc/systemd/system/a71-usb-net.service /tmp/rootfs/etc/systemd/system/multi-user.target.wants/a71-usb-net.service
+          sudo ln -sf /etc/systemd/system/a71-fw-rebind.service /tmp/rootfs/etc/systemd/system/multi-user.target.wants/a71-fw-rebind.service
 
-          sudo bash -c 'cat > /tmp/rootfs/etc/systemd/system/a71-usb-net.service << SVC
-[Unit]
-Description=Galaxy A71 USB ECM Ethernet Gadget
-After=local-fs.target
-[Service]
-Type=oneshot
-ExecStart=/usr/local/sbin/a71-usb-net.sh
-RemainAfterExit=yes
-[Install]
-WantedBy=multi-user.target
-SVC
-ln -sf /etc/systemd/system/a71-usb-net.service /tmp/rootfs/etc/systemd/system/multi-user.target.wants/a71-usb-net.service'
-
-          # Trigger udev/firmware reload right after rootfs mounts (for Adreno 618 + touchscreen + Wi-Fi!)
-          sudo bash -c 'cat > /tmp/rootfs/etc/systemd/system/a71-fw-rebind.service << FW
-[Unit]
-Description=Re-probe GPU/touch/Wi-Fi drivers after rootfs firmware is available
-After=local-fs.target
-Before=display-manager.service
-[Service]
-Type=oneshot
-ExecStart=/bin/sh -c "echo 1-0048 > /sys/bus/i2c/drivers/s6sy761/bind 2>/dev/null || true; udevadm trigger --action=add 2>/dev/null || true"
-[Install]
-WantedBy=multi-user.target
-FW
-ln -sf /etc/systemd/system/a71-fw-rebind.service /tmp/rootfs/etc/systemd/system/multi-user.target.wants/a71-fw-rebind.service'
-
-          # Unmount virtual filesystems & remove qemu binary
           sudo umount /tmp/rootfs/dev/pts /tmp/rootfs/dev /tmp/rootfs/sys /tmp/rootfs/proc
           sudo rm -f /tmp/rootfs/usr/bin/qemu-aarch64-static
 
-          # Pack rootfs tarball
           sudo tar --numeric-owner -C /tmp/rootfs -cf - . | pigz -6 > "$GITHUB_WORKSPACE/ubuntu-26.04-xfce4-a71.tar.gz"
           ls -lh "$GITHUB_WORKSPACE/ubuntu-26.04-xfce4-a71.tar.gz"
 
