@@ -1,0 +1,86 @@
+name: Build Real Ubuntu 26.04.1 GNOME Desktop (Landscape + 3D) for Galaxy A71
+on:
+  workflow_dispatch:
+jobs:
+  rootfs:
+    name: Build ubuntu-26.04-gnome-a71.tar.gz
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install qemu-user-static and tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user-static binfmt-support curl ca-certificates pigz
+
+      - name: Build real Ubuntu 26.04.1 GNOME (Yaru + Dock + Wayland + Mesa 3D)
+        run: |
+          set -e
+          sudo mkdir -p /tmp/rootfs
+          curl -fSL -o /tmp/ub.tar.gz "https://cdimage.ubuntu.com/ubuntu-base/releases/26.04.1/release/ubuntu-base-26.04.1-base-arm64.tar.gz"
+          sudo tar -xzpf /tmp/ub.tar.gz -C /tmp/rootfs
+          sudo cp /usr/bin/qemu-aarch64-static /tmp/rootfs/usr/bin/
+          sudo bash -c 'echo "nameserver 1.1.1.1" > /tmp/rootfs/etc/resolv.conf'
+          sudo bash -c 'echo "a71" > /tmp/rootfs/etc/hostname'
+          sudo bash -c 'echo "127.0.0.1 localhost a71" > /tmp/rootfs/etc/hosts'
+          sudo bash -c 'echo "LABEL=linux / ext4 defaults,noatime 0 1" > /tmp/rootfs/etc/fstab'
+
+          sudo mount --bind /proc /tmp/rootfs/proc
+          sudo mount --bind /sys /tmp/rootfs/sys
+          sudo mount --bind /dev /tmp/rootfs/dev
+          sudo mount --bind /dev/pts /tmp/rootfs/dev/pts
+
+          sudo chroot /tmp/rootfs /usr/bin/qemu-aarch64-static /bin/bash -e -c '
+            export DEBIAN_FRONTEND=noninteractive
+            export LC_ALL=C
+            apt-get update
+            apt-get install -y --no-install-recommends \
+              systemd-sysv dbus udev kmod iproute2 iputils-ping \
+              sudo ca-certificates curl nano wget \
+              openssh-server network-manager wpasupplicant wireless-regdb \
+              ubuntu-desktop-minimal gdm3 \
+              gnome-shell-extension-ubuntu-dock gnome-shell-extension-appindicator \
+              yaru-theme-gtk yaru-theme-icon yaru-theme-gnome-shell ubuntu-wallpapers \
+              gnome-terminal nautilus gnome-control-center \
+              mesa-vulkan-drivers libgl1-mesa-dri libegl1 mesa-utils \
+              fonts-ubuntu fonts-dejavu-core
+            useradd -m -s /bin/bash -G sudo,video,render,input,audio,plugdev,netdev a71 || true
+            echo "a71:a71" | chpasswd
+            echo "root:a71" | chpasswd
+            echo "a71 ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/a71
+            systemctl enable ssh || true
+            systemctl enable NetworkManager || true
+            systemctl enable gdm3 || systemctl enable gdm || true
+            systemctl mask systemd-networkd-wait-online.service NetworkManager-wait-online.service || true
+            apt-get clean
+            rm -rf /var/lib/apt/lists/*
+          '
+
+          # Configure GDM3 auto-login + Wayland + Landscape monitors.xml + Yaru Dark theme
+          sudo mkdir -p /tmp/rootfs/etc/gdm3 /tmp/rootfs/home/a71/.config /tmp/rootfs/usr/share/glib-2.0/schemas /tmp/rootfs/usr/local/sbin /tmp/rootfs/etc/systemd/system/multi-user.target.wants
+          echo "W2RhZW1vbl0KQXV0b21hdGljTG9naW5FbmFibGU9dHJ1ZQpBdXRvbWF0aWNMb2dpbj1hNzEKV2F5bGFuZEVuYWJsZT10cnVlCg==" | base64 -d | sudo tee /tmp/rootfs/etc/gdm3/custom.conf > /dev/null
+          echo "PG1vbml0b3JzIHZlcnNpb249IjIiPgogIDxjb25maWd1cmF0aW9uPgogICAgPGxvZ2ljYWxtb25pdG9yPgogICAgICA8eD4wPC94PgogICAgICA8eT4wPC95PgogICAgICA8c2NhbGU+MS41PC9zY2FsZT4KICAgICAgPHByaW1hcnk+eWVzPC9wcmltYXJ5PgogICAgICA8dHJhbnNmb3JtPgogICAgICAgIDxyb3RhdGlvbj5sZWZ0PC9yb3RhdGlvbj4KICAgICAgICA8ZmxpcHBlZD5ubzwvZmxpcHBlZD4KICAgICAgPC90cmFuc2Zvcm0+CiAgICAgIDxtb25pdG9yPgogICAgICAgIDxtb25pdG9yc3BlYz4KICAgICAgICAgIDxjb25uZWN0b3I+RFNJLTE8L2Nvbm5lY3Rvcj4KICAgICAgICAgIDx2ZW5kb3I+dW5rbm93bjwvdmVuZG9yPgogICAgICAgICAgPHByb2R1Y3Q+dW5rbm93bjwvcHJvZHVjdD4KICAgICAgICAgIDxzZXJpYWw+dW5rbm93bjwvc2VyaWFsPgogICAgICAgIDwvbW9uaXRvcnNwZWM+CiAgICAgICAgPG1vZGU+CiAgICAgICAgICA8d2lkdGg+MTA4MDwvd2lkdGg+CiAgICAgICAgICA8aGVpZ2h0PjI0MDA8L2hlaWdodD4KICAgICAgICAgIDxyYXRlPjYwLjAwMDwvcmF0ZT4KICAgICAgICA8L21vZGU+CiAgICAgIDwvbW9uaXRvcj4KICAgIDwvbG9naWNhbG1vbml0b3I+CiAgPC9jb25maWd1cmF0aW9uPgo8L21vbml0b3JzPgo=" | base64 -d | sudo tee /tmp/rootfs/home/a71/.config/monitors.xml > /dev/null
+          echo "W29yZy5nbm9tZS5kZXNrdG9wLmludGVyZmFjZV0KY29sb3Itc2NoZW1lPSdwcmVmZXItZGFyaycKZ3RrLXRoZW1lPSdZYXJ1LWRhcmsnCmljb24tdGhlbWU9J1lhcnUnCltvcmcuZ25vbWUuZGVza3RvcC5hMTF5LmFwcGxpY2F0aW9uc10Kc2NyZWVuLWtleWJvYXJkLWVuYWJsZWQ9dHJ1ZQpbb3JnLmdub21lLm11dHRlcl0KZXhwZXJpbWVudGFsLWZlYXR1cmVzPVsnc2NhbGUtbW9uaXRvci1mcmFtZWJ1ZmZlciddCltvcmcuZ25vbWUuZGVza3RvcC5zZXNzaW9uXQppZGxlLWRlbGF5PXVpbnQzMiAwCltvcmcuZ25vbWUuc2V0dGluZ3MtZGFlbW9uLnBsdWdpbnMucG93ZXJdCnNsZWVwLWluYWN0aXZlLWFjLXR5cGU9J25vdGhpbmcnCnNsZWVwLWluYWN0aXZlLWJhdHRlcnktdHlwZT0nbm90aGluZycK" | base64 -d | sudo tee /tmp/rootfs/usr/share/glib-2.0/schemas/99-a71-ubuntu.gschema.override > /dev/null
+          sudo chroot /tmp/rootfs /usr/bin/qemu-aarch64-static /usr/bin/glib-compile-schemas /usr/share/glib-2.0/schemas || true
+          sudo chown -R 1000:1000 /tmp/rootfs/home/a71/.config
+
+          # USB-Ethernet + Adreno/Touchscreen firmware rebind services
+          echo "IyEvYmluL3NoCm1vdW50IC10IGNvbmZpZ2ZzIGNvbmZpZ2ZzIC9zeXMva2VybmVsL2NvbmZpZyAyPi9kZXYvbnVsbCB8fCB0cnVlCkc9L3N5cy9rZXJuZWwvY29uZmlnL3VzYl9nYWRnZXQvZzEKaWYgWyAtZCAvc3lzL2tlcm5lbC9jb25maWcvdXNiX2dhZGdldCBdICYmIFsgISAtZSAiJEcvVURDIiAtbyAteiAiJChjYXQgJEcvVURDIDI+L2Rldi9udWxsKSIgXTsgdGhlbgogIG1rZGlyIC1wICIkRy9zdHJpbmdzLzB4NDA5IiAiJEcvY29uZmlncy9jLjEvc3RyaW5ncy8weDQwOSIgIiRHL2Z1bmN0aW9ucy9lY20udXNiMCIgMj4vZGV2L251bGwgfHwgdHJ1ZQogIGVjaG8gMHgxZDZiID4gIiRHL2lkVmVuZG9yIiAyPi9kZXYvbnVsbCB8fCB0cnVlCiAgZWNobyAweDAxMDQgPiAiJEcvaWRQcm9kdWN0IiAyPi9kZXYvbnVsbCB8fCB0cnVlCiAgZWNobyAiQTcxLVVidW50dSIgPiAiJEcvc3RyaW5ncy8weDQwOS9zZXJpYWxudW1iZXIiIDI+L2Rldi9udWxsIHx8IHRydWUKICBlY2hvICJTYW1zdW5nIiA+ICIkRy9zdHJpbmdzLzB4NDA5L21hbnVmYWN0dXJlciIgMj4vZGV2L251bGwgfHwgdHJ1ZQogIGVjaG8gIkdhbGF4eSBBNzEgVWJ1bnR1IDI2LjA0IEdOT01FIiA+ICIkRy9zdHJpbmdzLzB4NDA5L3Byb2R1Y3QiIDI+L2Rldi9udWxsIHx8IHRydWUKICBlY2hvICJFQ00iID4gIiRHL2NvbmZpZ3MvYy4xL3N0cmluZ3MvMHg0MDkvY29uZmlndXJhdGlvbiIgMj4vZGV2L251bGwgfHwgdHJ1ZQogIGVjaG8gIjAyOmFhOmJiOmNjOmRkOjAxIiA+ICIkRy9mdW5jdGlvbnMvZWNtLnVzYjAvaG9zdF9hZGRyIiAyPi9kZXYvbnVsbCB8fCB0cnVlCiAgZWNobyAiMDI6YWE6YmI6Y2M6ZGQ6MDIiID4gIiRHL2Z1bmN0aW9ucy9lY20udXNiMC9kZXZfYWRkciIgMj4vZGV2L251bGwgfHwgdHJ1ZQogIGxuIC1zZiAiJEcvZnVuY3Rpb25zL2VjbS51c2IwIiAiJEcvY29uZmlncy9jLjEvIiAyPi9kZXYvbnVsbCB8fCB0cnVlCiAgVURDPSQobHMgL3N5cy9jbGFzcy91ZGMgMj4vZGV2L251bGwgfCBoZWFkIC1uMSkKICBbIC1uICIkVURDIiBdICYmIGVjaG8gIiRVREMiID4gIiRHL1VEQyIgMj4vZGV2L251bGwgfHwgdHJ1ZQogIHNsZWVwIDEKICBpcCBsaW5rIHNldCB1c2IwIHVwIDI+L2Rldi9udWxsIHx8IHRydWUKICBpcCBhZGRyIGFkZCAxMC40Mi4wLjIvMjQgZGV2IHVzYjAgMj4vZGV2L251bGwgfHwgdHJ1ZQpmaQo=" | base64 -d | sudo tee /tmp/rootfs/usr/local/sbin/a71-usb-net.sh > /dev/null
+          sudo chmod +x /tmp/rootfs/usr/local/sbin/a71-usb-net.sh
+          echo "IyEvYmluL3NoCiMgUmUtYmluZCB0b3VjaHNjcmVlbiAoczZzeTc2MSkgKyBBZHJlbm8gNjE4IEdQVSAobXNtX2RwdS9hZHJlbm8pIG5vdyB0aGF0IC9saWIvZmlybXdhcmUgaXMgbW91bnRlZCEKaWYgWyAtZCAvc3lzL2J1cy9pMmMvZHJpdmVycy9zNnN5NzYxIF07IHRoZW4KICBlY2hvIC1uICIxLTAwNDgiID4gL3N5cy9idXMvaTJjL2RyaXZlcnMvczZzeTc2MS9iaW5kIDI+L2Rldi9udWxsIHx8IHRydWUKZmkKIyBFbnN1cmUgRFJNL0dQVSBkcml2ZXIgc2VlcyAvbGliL2Zpcm13YXJlL3Fjb20vYTYzMF9zcWUuZncgKyBhNjE1X3phcC4qCmlmIFsgLWUgL3N5cy9idXMvcGxhdGZvcm0vZHJpdmVycy9hZHJlbm8vYmluZCBdICYmIFsgLWUgL3N5cy9idXMvcGxhdGZvcm0vZGV2aWNlcy81MDAwMDAwLmdwdSBdOyB0aGVuCiAgZWNobyAtbiAiNTAwMDAwMC5ncHUiID4gL3N5cy9idXMvcGxhdGZvcm0vZHJpdmVycy9hZHJlbm8vdW5iaW5kIDI+L2Rldi9udWxsIHx8IHRydWUKICBzbGVlcCAwLjIKICBlY2hvIC1uICI1MDAwMDAwLmdwdSIgPiAvc3lzL2J1cy9wbGF0Zm9ybS9kcml2ZXJzL2FkcmVuby9iaW5kIDI+L2Rldi9udWxsIHx8IHRydWUKZmkKaWYgWyAtZSAvc3lzL2J1cy9wbGF0Zm9ybS9kcml2ZXJzL21zbV9kcHUvYmluZCBdICYmIFsgLWUgL3N5cy9idXMvcGxhdGZvcm0vZGV2aWNlcy9hZTAxMDAwLmRpc3BsYXktY29udHJvbGxlciBdOyB0aGVuCiAgZWNobyAtbiAiYWUwMTAwMC5kaXNwbGF5LWNvbnRyb2xsZXIiID4gL3N5cy9idXMvcGxhdGZvcm0vZHJpdmVycy9tc21fZHB1L3VuYmluZCAyPi9kZXYvbnVsbCB8fCB0cnVlCiAgc2xlZXAgMC4yCiAgZWNobyAtbiAiYWUwMTAwMC5kaXNwbGF5LWNvbnRyb2xsZXIiID4gL3N5cy9idXMvcGxhdGZvcm0vZHJpdmVycy9tc21fZHB1L2JpbmQgMj4vZGV2L251bGwgfHwgdHJ1ZQpmaQp1ZGV2YWRtIHRyaWdnZXIgLS1hY3Rpb249YWRkIDI+L2Rldi9udWxsIHx8IHRydWUK" | base64 -d | sudo tee /tmp/rootfs/usr/local/sbin/a71-fw-rebind.sh > /dev/null
+          sudo chmod +x /tmp/rootfs/usr/local/sbin/a71-fw-rebind.sh
+          echo "W1VuaXRdCkRlc2NyaXB0aW9uPUdhbGF4eSBBNzEgVVNCIEVDTSBFdGhlcm5ldCBHYWRnZXQKQWZ0ZXI9bG9jYWwtZnMudGFyZ2V0CltTZXJ2aWNlXQpUeXBlPW9uZXNob3QKRXhlY1N0YXJ0PS91c3IvbG9jYWwvc2Jpbi9hNzEtdXNiLW5ldC5zaApSZW1haW5BZnRlckV4aXQ9eWVzCltJbnN0YWxsXQpXYW50ZWRCeT1tdWx0aS11c2VyLnRhcmdldAo=" | base64 -d | sudo tee /tmp/rootfs/etc/systemd/system/a71-usb-net.service > /dev/null
+          echo "W1VuaXRdCkRlc2NyaXB0aW9uPVJlLXByb2JlIEE3MSBHUFUgKEFkcmVubyA2MTgpIGFuZCBUb3VjaHNjcmVlbiAoczZzeTc2MSkgd2l0aCBmaXJtd2FyZQpBZnRlcj1sb2NhbC1mcy50YXJnZXQKQmVmb3JlPWdkbS5zZXJ2aWNlIGRpc3BsYXktbWFuYWdlci5zZXJ2aWNlCltTZXJ2aWNlXQpUeXBlPW9uZXNob3QKRXhlY1N0YXJ0PS91c3IvbG9jYWwvc2Jpbi9hNzEtZnctcmViaW5kLnNoClJlbWFpbkFmdGVyRXhpdD15ZXMKW0luc3RhbGxdCldhbnRlZEJ5PW11bHRpLXVzZXIudGFyZ2V0Cg==" | base64 -d | sudo tee /tmp/rootfs/etc/systemd/system/a71-fw-rebind.service > /dev/null
+          sudo ln -sf /etc/systemd/system/a71-usb-net.service /tmp/rootfs/etc/systemd/system/multi-user.target.wants/a71-usb-net.service
+          sudo ln -sf /etc/systemd/system/a71-fw-rebind.service /tmp/rootfs/etc/systemd/system/multi-user.target.wants/a71-fw-rebind.service
+
+          # Unmount virtual filesystems & remove qemu binary
+          sudo umount /tmp/rootfs/dev/pts /tmp/rootfs/dev /tmp/rootfs/sys /tmp/rootfs/proc
+          sudo rm -f /tmp/rootfs/usr/bin/qemu-aarch64-static
+
+          sudo tar --numeric-owner -C /tmp/rootfs -cf - . | pigz -6 > "$GITHUB_WORKSPACE/ubuntu-26.04-gnome-a71.tar.gz"
+          ls -lh "$GITHUB_WORKSPACE/ubuntu-26.04-gnome-a71.tar.gz"
+
+      - name: Upload Ubuntu 26.04.1 GNOME Desktop rootfs
+        uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu-26-04-gnome-a71
+          path: ubuntu-26.04-gnome-a71.tar.gz
