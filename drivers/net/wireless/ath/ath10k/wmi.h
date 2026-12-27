@@ -4935,10 +4935,6 @@ enum wmi_vdev_subtype_10_4 {
  *  associate with AP with RMF enabled.
  */
 #define WMI_VDEV_START_PMF_ENABLED  (1 << 1)
-/*
- * Indicates LDPC RX is enabled.
- */
-#define WMI_VDEV_START_LDPC_RX_ENABLED (1 << 3)
 
 struct wmi_p2p_noa_descriptor {
 	__le32 type_count; /* 255: continuous schedule, 0: reserved */
@@ -4993,8 +4989,6 @@ struct wmi_vdev_start_request_arg {
 	bool disable_hw_ack;
 	bool hidden_ssid;
 	bool pmf_enabled;
-	u32 preferred_tx_streams;
-	u32 preferred_rx_streams;
 };
 
 struct wmi_vdev_delete_cmd {
