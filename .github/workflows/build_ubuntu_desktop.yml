@@ -1,0 +1,137 @@
+name: Build Ubuntu 26.04.1 ARM64 XFCE4 Desktop for Galaxy A71
+on:
+  workflow_dispatch:
+jobs:
+  rootfs:
+    name: Build ubuntu-26.04-xfce4-a71.tar.gz
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install qemu-user-static and tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user-static binfmt-support curl ca-certificates pigz
+
+      - name: Build preconfigured ARM64 XFCE4 + Mesa 3D rootfs
+        run: |
+          set -e
+          sudo mkdir -p /tmp/rootfs
+          curl -fSL -o /tmp/ub.tar.gz "https://cdimage.ubuntu.com/ubuntu-base/releases/26.04.1/release/ubuntu-base-26.04.1-base-arm64.tar.gz"
+          sudo tar -xzpf /tmp/ub.tar.gz -C /tmp/rootfs
+          sudo cp /usr/bin/qemu-aarch64-static /tmp/rootfs/usr/bin/
+          sudo bash -c 'echo "nameserver 1.1.1.1" > /tmp/rootfs/etc/resolv.conf'
+          sudo bash -c 'echo "a71" > /tmp/rootfs/etc/hostname'
+          sudo bash -c 'echo "127.0.0.1 localhost a71" > /tmp/rootfs/etc/hosts'
+          sudo bash -c 'echo "LABEL=linux / ext4 defaults,noatime 0 1" > /tmp/rootfs/etc/fstab'
+
+          sudo mount --bind /proc /tmp/rootfs/proc
+          sudo mount --bind /sys /tmp/rootfs/sys
+          sudo mount --bind /dev /tmp/rootfs/dev
+          sudo mount --bind /dev/pts /tmp/rootfs/dev/pts
+
+          sudo chroot /tmp/rootfs /usr/bin/qemu-aarch64-static /bin/bash -e -c '
+            export DEBIAN_FRONTEND=noninteractive
+            export LC_ALL=C
+            apt-get update
+            apt-get install -y --no-install-recommends \
+              systemd-sysv dbus udev kmod iproute2 iputils-ping \
+              sudo ca-certificates curl nano wget \
+              openssh-server network-manager wpasupplicant wireless-regdb \
+              xorg xserver-xorg-core xserver-xorg-input-libinput \
+              xfce4 xfce4-terminal xfce4-goodies dbus-x11 \
+              lightdm lightdm-gtk-greeter \
+              mesa-vulkan-drivers libgl1-mesa-dri libegl1 \
+              onboard fonts-dejavu-core fonts-liberation
+
+            # Create user "a71" with password "a71" + sudo + video/render/input/netdev
+            useradd -m -s /bin/bash -G sudo,video,render,input,audio,plugdev,netdev a71 || true
+            echo "a71:a71" | chpasswd
+            echo "root:a71" | chpasswd
+            echo "a71 ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/a71
+
+            # Enable LightDM auto-login straight into XFCE4 Desktop!
+            mkdir -p /etc/lightdm/lightdm.conf.d
+            cat > /etc/lightdm/lightdm.conf.d/50-a71.conf << LDM
+[Seat:*]
+autologin-user=a71
+autologin-user-timeout=0
+user-session=xfce
+LDM
+
+            # Enable SSH + NetworkManager + LightDM
+            systemctl enable ssh || true
+            systemctl enable NetworkManager || true
+            systemctl enable lightdm || true
+
+            # Disable systemd-wait-online so boot stays instant (~3s!)
+            systemctl mask systemd-networkd-wait-online.service NetworkManager-wait-online.service || true
+
+            # Clean apt caches to keep tarball lightweight
+            apt-get clean
+            rm -rf /var/lib/apt/lists/*
+          '
+
+          # Install USB-Ethernet gadget service so Mac gets instant SSH over USB (10.42.0.2)
+          sudo bash -c 'cat > /tmp/rootfs/usr/local/sbin/a71-usb-net.sh << USB
+#!/bin/sh
+mount -t configfs configfs /sys/kernel/config 2>/dev/null || true
+G=/sys/kernel/config/usb_gadget/g1
+if [ -d /sys/kernel/config/usb_gadget ] && [ ! -e "\$G/UDC" -o -z "\$(cat \$G/UDC 2>/dev/null)" ]; then
+  mkdir -p "\$G/strings/0x409" "\$G/configs/c.1/strings/0x409" "\$G/functions/ecm.usb0" 2>/dev/null || true
+  echo 0x1d6b > "\$G/idVendor" 2>/dev/null || true
+  echo 0x0104 > "\$G/idProduct" 2>/dev/null || true
+  echo "A71-Ubuntu" > "\$G/strings/0x409/serialnumber" 2>/dev/null || true
+  echo "Samsung" > "\$G/strings/0x409/manufacturer" 2>/dev/null || true
+  echo "Galaxy A71 Ubuntu 26.04" > "\$G/strings/0x409/product" 2>/dev/null || true
+  echo "ECM" > "\$G/configs/c.1/strings/0x409/configuration" 2>/dev/null || true
+  echo "02:aa:bb:cc:dd:01" > "\$G/functions/ecm.usb0/host_addr" 2>/dev/null || true
+  echo "02:aa:bb:cc:dd:02" > "\$G/functions/ecm.usb0/dev_addr" 2>/dev/null || true
+  ln -sf "\$G/functions/ecm.usb0" "\$G/configs/c.1/" 2>/dev/null || true
+  UDC=\$(ls /sys/class/udc 2>/dev/null | head -n1)
+  [ -n "\$UDC" ] && echo "\$UDC" > "\$G/UDC" 2>/dev/null || true
+  sleep 1
+  ip link set usb0 up 2>/dev/null || true
+  ip addr add 10.42.0.2/24 dev usb0 2>/dev/null || true
+fi
+USB
+chmod +x /tmp/rootfs/usr/local/sbin/a71-usb-net.sh'
+
+          sudo bash -c 'cat > /tmp/rootfs/etc/systemd/system/a71-usb-net.service << SVC
+[Unit]
+Description=Galaxy A71 USB ECM Ethernet Gadget
+After=local-fs.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/a71-usb-net.sh
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+SVC
+ln -sf /etc/systemd/system/a71-usb-net.service /tmp/rootfs/etc/systemd/system/multi-user.target.wants/a71-usb-net.service'
+
+          # Trigger udev/firmware reload right after rootfs mounts (for Adreno 618 + touchscreen + Wi-Fi!)
+          sudo bash -c 'cat > /tmp/rootfs/etc/systemd/system/a71-fw-rebind.service << FW
+[Unit]
+Description=Re-probe GPU/touch/Wi-Fi drivers after rootfs firmware is available
+After=local-fs.target
+Before=display-manager.service
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c "echo 1-0048 > /sys/bus/i2c/drivers/s6sy761/bind 2>/dev/null || true; udevadm trigger --action=add 2>/dev/null || true"
+[Install]
+WantedBy=multi-user.target
+FW
+ln -sf /etc/systemd/system/a71-fw-rebind.service /tmp/rootfs/etc/systemd/system/multi-user.target.wants/a71-fw-rebind.service'
+
+          # Unmount virtual filesystems & remove qemu binary
+          sudo umount /tmp/rootfs/dev/pts /tmp/rootfs/dev /tmp/rootfs/sys /tmp/rootfs/proc
+          sudo rm -f /tmp/rootfs/usr/bin/qemu-aarch64-static
+
+          # Pack rootfs tarball
+          sudo tar --numeric-owner -C /tmp/rootfs -cf - . | pigz -6 > "$GITHUB_WORKSPACE/ubuntu-26.04-xfce4-a71.tar.gz"
+          ls -lh "$GITHUB_WORKSPACE/ubuntu-26.04-xfce4-a71.tar.gz"
+
+      - name: Upload Ubuntu 26.04.1 XFCE4 Desktop rootfs
+        uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu-26-04-xfce4-a71
+          path: ubuntu-26.04-xfce4-a71.tar.gz
