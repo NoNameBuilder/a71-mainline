@@ -21,6 +21,9 @@ jobs:
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
           make a71_defconfig
+          ./scripts/config --set-str EXTRA_FIRMWARE ""
+          ./scripts/config --set-str EXTRA_FIRMWARE_DIR ""
+          make olddefconfig
           make -j$(nproc) Image dtbs
           mkdir -p out
           cp arch/arm64/boot/Image out/
