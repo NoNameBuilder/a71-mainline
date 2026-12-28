@@ -2225,6 +2225,8 @@ ath10k_wmi_tlv_op_gen_vdev_start(struct ath10k *ar,
 	cmd->bcn_tx_rate = __cpu_to_le32(arg->bcn_tx_rate);
 	cmd->bcn_tx_power = __cpu_to_le32(arg->bcn_tx_power);
 	cmd->disable_hw_ack = __cpu_to_le32(arg->disable_hw_ack);
+	cmd->preferred_tx_streams = __cpu_to_le32(arg->preferred_tx_streams);
+	cmd->preferred_rx_streams = __cpu_to_le32(arg->preferred_rx_streams);
 
 	if (arg->ssid) {
 		cmd->ssid.ssid_len = __cpu_to_le32(arg->ssid_len);
@@ -2718,6 +2720,7 @@ ath10k_wmi_tlv_op_gen_peer_assoc(struct ath10k *ar,
 	cmd->phy_mode = __cpu_to_le32(arg->peer_phymode);
 	cmd->num_legacy_rates = __cpu_to_le32(arg->peer_legacy_rates.num_rates);
 	cmd->num_ht_rates = __cpu_to_le32(arg->peer_ht_rates.num_rates);
+	cmd->peer_bw_rxnss_override = 0;
 	ether_addr_copy(cmd->mac_addr.addr, arg->addr);
 
 	ptr += sizeof(*tlv);

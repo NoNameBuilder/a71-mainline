@@ -4989,6 +4989,8 @@ struct wmi_vdev_start_request_arg {
 	bool disable_hw_ack;
 	bool hidden_ssid;
 	bool pmf_enabled;
+	u32 preferred_tx_streams;
+	u32 preferred_rx_streams;
 };
 
 struct wmi_vdev_delete_cmd {

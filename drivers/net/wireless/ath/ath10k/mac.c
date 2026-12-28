@@ -1504,6 +1504,8 @@ static int ath10k_vdev_stop(struct ath10k_vif *arvif)
 	return ret;
 }
 
+static u32 get_nss_from_chainmask(u16 chain_mask);
+
 static int ath10k_vdev_start_restart(struct ath10k_vif *arvif,
 				     const struct cfg80211_chan_def *chandef,
 				     bool restart)
@@ -1530,6 +1532,9 @@ static int ath10k_vdev_start_restart(struct ath10k_vif *arvif,
 	arg.channel.max_power = chandef->chan->max_power * 2;
 	arg.channel.max_reg_power = chandef->chan->max_reg_power * 2;
 	arg.channel.max_antenna_gain = chandef->chan->max_antenna_gain;
+
+	arg.preferred_tx_streams = get_nss_from_chainmask(ar->cfg_tx_chainmask);
+	arg.preferred_rx_streams = get_nss_from_chainmask(ar->cfg_rx_chainmask);
 
 	if (arvif->vdev_type == WMI_VDEV_TYPE_AP) {
 		arg.ssid = arvif->u.ap.ssid;
@@ -7568,14 +7573,22 @@ static int ath10k_sta_state(struct ieee80211_hw *hw,
 			}
 		}
 
-		ret = ath10k_peer_create(ar, vif, sta, arvif->vdev_id,
-					 sta->addr, peer_type);
-		if (ret) {
-			ath10k_warn(ar, "failed to add peer %pM for vdev %d when adding a new sta: %i\n",
-				    sta->addr, arvif->vdev_id, ret);
-			ath10k_mac_dec_num_stations(arvif, sta);
-			kfree(arsta->tx_stats);
-			goto exit;
+		spin_lock_bh(&ar->data_lock);
+		peer = ath10k_peer_find(ar, arvif->vdev_id, sta->addr);
+		if (peer)
+			peer->sta = sta;
+		spin_unlock_bh(&ar->data_lock);
+
+		if (!peer) {
+			ret = ath10k_peer_create(ar, vif, sta, arvif->vdev_id,
+						 sta->addr, peer_type);
+			if (ret) {
+				ath10k_warn(ar, "failed to add peer %pM for vdev %d when adding a new sta: %i\n",
+					    sta->addr, arvif->vdev_id, ret);
+				ath10k_mac_dec_num_stations(arvif, sta);
+				kfree(arsta->tx_stats);
+				goto exit;
+			}
 		}
 
 		spin_lock_bh(&ar->data_lock);
@@ -8990,6 +9003,7 @@ ath10k_mac_op_assign_vif_chanctx(struct ieee80211_hw *hw,
 {
 	struct ath10k *ar = hw->priv;
 	struct ath10k_vif *arvif = (void *)vif->drv_priv;
+	struct ath10k_peer *peer;
 	int ret;
 
 	mutex_lock(&ar->conf_mutex);
@@ -9001,6 +9015,26 @@ ath10k_mac_op_assign_vif_chanctx(struct ieee80211_hw *hw,
 	if (WARN_ON(arvif->is_started)) {
 		mutex_unlock(&ar->conf_mutex);
 		return -EBUSY;
+	}
+
+	if (arvif->vdev_type == WMI_VDEV_TYPE_STA &&
+	    vif->type == NL80211_IFTYPE_STATION &&
+	    !is_zero_ether_addr(vif->cfg.ap_addr)) {
+		spin_lock_bh(&ar->data_lock);
+		peer = ath10k_peer_find(ar, arvif->vdev_id, vif->cfg.ap_addr);
+		spin_unlock_bh(&ar->data_lock);
+
+		if (!peer) {
+			ret = ath10k_peer_create(ar, vif, NULL, arvif->vdev_id,
+						 vif->cfg.ap_addr,
+						 WMI_PEER_TYPE_DEFAULT);
+			if (ret) {
+				ath10k_warn(ar, "failed to create peer %pM on vdev %i before start: %d\n",
+					    vif->cfg.ap_addr, arvif->vdev_id,
+					    ret);
+				goto err;
+			}
+		}
 	}
 
 	ret = ath10k_vdev_start(arvif, &ctx->def);

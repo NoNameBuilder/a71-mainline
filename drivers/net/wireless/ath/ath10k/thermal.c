@@ -130,6 +130,13 @@ void ath10k_thermal_set_throttling(struct ath10k *ar)
 
 	lockdep_assert_held(&ar->conf_mutex);
 
+	/* The WLAN.HL.3.0.1 firmware on SM7150 (WCN3990) asserts in its
+	 * PDEV_SET_QUIET_MODE handler (wlan_vdev_find_vdev bounds check),
+	 * crashing the modem Q6. Do not send the command on this hardware.
+	 */
+	if (QCA_REV_WCN3990(ar))
+		return;
+
 	if (!test_bit(WMI_SERVICE_THERM_THROT, ar->wmi.svc_map))
 		return;
 
@@ -157,6 +164,9 @@ int ath10k_thermal_register(struct ath10k *ar)
 	struct thermal_cooling_device *cdev;
 	struct device *hwmon_dev;
 	int ret;
+
+	if (QCA_REV_WCN3990(ar))
+		return 0;
 
 	if (!test_bit(WMI_SERVICE_THERM_THROT, ar->wmi.svc_map))
 		return 0;

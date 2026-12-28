@@ -1880,6 +1880,8 @@ struct wmi_tlv_vdev_start_cmd {
 	__le32 bcn_tx_power;
 	__le32 num_noa_descr;
 	__le32 disable_hw_ack;
+	__le32 preferred_tx_streams;
+	__le32 preferred_rx_streams;
 } __packed;
 
 enum {
@@ -1914,6 +1916,7 @@ struct wmi_tlv_peer_assoc_cmd {
 	__le32 ht_info[2];
 	__le32 num_legacy_rates;
 	__le32 num_ht_rates;
+	__le32 peer_bw_rxnss_override;
 } __packed;
 
 struct wmi_tlv_pdev_suspend {
