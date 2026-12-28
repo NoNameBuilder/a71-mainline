@@ -489,6 +489,15 @@
 			qcom,vmid = <QCOM_SCM_VMID_MSS_MSA>;
 			qcom,use-guard-pages;
 		};
+
+		linux_cma: linux,cma {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0 0 0 0xffffffff>;
+			reusable;
+			alignment = <0 0x400000>;
+			size = <0 0x2000000>;
+			linux,cma-default;
+		};
 	};
 
 	smem: smem {

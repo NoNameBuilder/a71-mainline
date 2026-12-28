@@ -308,6 +308,43 @@ err0:
 }
 EXPORT_SYMBOL_NS_GPL(dma_heap_add, "DMA_BUF_HEAP");
 
+/**
+ * dma_heap_buffer_alloc_by_name() - Allocate a dma-buf from a named heap.
+ * @name:       Name of the heap to allocate from.
+ * @len:        Size of the allocation in bytes.
+ * @fd_flags:   Flags passed to the heap allocator.
+ * @heap_flags: Heap-specific flags.
+ *
+ * Returns a dma-buf on success or an ERR_PTR on failure.
+ */
+struct dma_buf *dma_heap_buffer_alloc_by_name(const char *name,
+					      unsigned long len,
+					      u32 fd_flags, u64 heap_flags)
+{
+	struct dma_heap *heap;
+	struct dma_buf *dmabuf = ERR_PTR(-ENODEV);
+
+	if (!name)
+		return ERR_PTR(-EINVAL);
+
+	len = PAGE_ALIGN(len);
+	if (!len)
+		return ERR_PTR(-EINVAL);
+
+	mutex_lock(&heap_list_lock);
+	list_for_each_entry(heap, &heap_list, list) {
+		if (!strcmp(heap->name, name)) {
+			dmabuf = heap->ops->allocate(heap, len, fd_flags,
+						     heap_flags);
+			break;
+		}
+	}
+	mutex_unlock(&heap_list_lock);
+
+	return dmabuf;
+}
+EXPORT_SYMBOL_NS_GPL(dma_heap_buffer_alloc_by_name, "DMA_BUF_HEAP");
+
 static char *dma_heap_devnode(const struct device *dev, umode_t *mode)
 {
 	return kasprintf(GFP_KERNEL, "dma_heap/%s", dev_name(dev));

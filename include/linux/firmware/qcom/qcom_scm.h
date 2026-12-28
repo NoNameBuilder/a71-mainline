@@ -172,6 +172,12 @@ int qcom_scm_shm_bridge_delete(u64 handle);
 int qcom_scm_qseecom_app_get_id(const char *app_name, u32 *app_id);
 int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
 			      void *rsp, size_t rsp_size);
+int qcom_scm_qseecom_app_start(u32 mdt_len, u32 img_len, phys_addr_t phy_addr,
+			       u32 *app_id);
+int qcom_scm_qseecom_app_shutdown(u32 app_id);
+int qcom_scm_qseecom_app_send_phys(u32 app_id, phys_addr_t req_phys,
+				   size_t req_size, phys_addr_t rsp_phys,
+				   size_t rsp_size);
 
 #else /* CONFIG_QCOM_QSEECOM */
 
@@ -183,6 +189,26 @@ static inline int qcom_scm_qseecom_app_get_id(const char *app_name, u32 *app_id)
 static inline int qcom_scm_qseecom_app_send(u32 app_id,
 					    void *req, size_t req_size,
 					    void *rsp, size_t rsp_size)
+{
+	return -EINVAL;
+}
+
+static inline int qcom_scm_qseecom_app_start(u32 mdt_len, u32 img_len,
+					     phys_addr_t phy_addr, u32 *app_id)
+{
+	return -EINVAL;
+}
+
+static inline int qcom_scm_qseecom_app_shutdown(u32 app_id)
+{
+	return -EINVAL;
+}
+
+static inline int qcom_scm_qseecom_app_send_phys(u32 app_id,
+						 phys_addr_t req_phys,
+						 size_t req_size,
+						 phys_addr_t rsp_phys,
+						 size_t rsp_size)
 {
 	return -EINVAL;
 }
