@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    name: Build a71 mainline Image.gz + DTB (Full USB-C Dock + Desktop)
+    name: Build a71 mainline Image.gz + DTB (Wi-Fi Fixes + USB-C Dock + DisplayLink)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout a71-mainline
@@ -23,6 +23,8 @@ jobs:
           make a71_defconfig
           ./scripts/config --set-str EXTRA_FIRMWARE ""
           ./scripts/config --set-str EXTRA_FIRMWARE_DIR ""
+          # USB-C Host / OTG Role Switch (for HP Docks, hubs, adapters, keyboards, mice, DisplayLink)
+          ./scripts/config -e USB_XHCI_HCD -e USB_XHCI_PLATFORM -e USB_DWC3 -e USB_DWC3_DUAL_ROLE -e USB_ROLE_SWITCH
           # USB-C Dock Storage (Flash drives, external SSDs/HDDs, exFAT/NTFS/VFAT)
           ./scripts/config -e USB_STORAGE -e UAS -e EXFAT_FS -e NTFS3_FS -e VFAT_FS
           # USB-C Dock Gigabit Ethernet (Realtek RTL8152/8153 in HP Docks, ASIX, CDC-ECM/NCM/EEM, RNDIS)
@@ -33,6 +35,8 @@ jobs:
           ./scripts/config -e DRM_UDL
           # USB-C Dock Keyboards, Mice, Dongles & Webcams
           ./scripts/config -e HID_GENERIC -e USB_HID -e HID_APPLE -e HID_LOGITECH -e HID_LOGITECH_DJ -e HID_LOGITECH_HIDPP -e HID_MICROSOFT -e HID_CHERRY -e HID_CHICONY -e HID_MULTITOUCH -e USB_VIDEO_CLASS
+          # Bluetooth Audio & HID (keyboards, mice, headphones, controllers)
+          ./scripts/config -e BT_RFCOMM -e BT_RFCOMM_TTY -e BT_HIDP -e UHID
           # Desktop Linux Namespaces & Sandboxing (systemd, Firefox/Chromium, Flatpak, Docker)
           ./scripts/config -e NAMESPACES -e UTS_NS -e IPC_NS -e USER_NS -e PID_NS -e NET_NS -e BINFMT_MISC -e POSIX_MQUEUE -e SECCOMP
           make olddefconfig
@@ -45,5 +49,5 @@ jobs:
       - name: Upload kernel + DTBs
         uses: actions/upload-artifact@v4
         with:
-          name: a71-mainline-kernel-dock
+          name: a71-mainline-kernel-wifi-dock
           path: out/*
