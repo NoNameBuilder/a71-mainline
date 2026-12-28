@@ -2420,6 +2420,7 @@
 /* Venus firmware comes from stock BL NON-HLOS (lib/firmware/qcom/venus-5.4/);
  * video_mem matches its ELF span. */
 &venus {
+	firmware-name = "venus.mdt";
 	status = "okay";
 };
 
@@ -3248,12 +3249,12 @@
 	status = "okay";
 
 	zap-shader {
-		firmware-name = "qcom/sm7150/samsung/a71/a615_zap.mdt";
+		firmware-name = "a615_zap.mdt";
 	};
 };
 
 &remoteproc_adsp {
-	firmware-name = "qcom/sm7150/samsung/a71/adsp.mdt";
+	firmware-name = "adsp.mdt";
 	status = "okay";
 };
 
@@ -3266,12 +3267,12 @@
 };
 
 &remoteproc_cdsp {
-	firmware-name = "qcom/sm7150/samsung/a71/cdsp.mdt";
+	firmware-name = "cdsp.mdt";
 	status = "okay";
 };
 
 &remoteproc_mpss {
-	firmware-name = "qcom/sm7150/samsung/a71/modem.mdt";
+	firmware-name = "modem.mdt";
 	status = "okay";
 };
 
