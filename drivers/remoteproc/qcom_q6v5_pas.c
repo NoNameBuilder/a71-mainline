@@ -22,6 +22,7 @@
 #include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/regulator/consumer.h>
 #include <linux/remoteproc.h>
+#include <linux/soc/qcom/qcom_aoss.h>
 #include <linux/soc/qcom/mdt_loader.h>
 #include <linux/soc/qcom/smem.h>
 #include <linux/soc/qcom/smem_state.h>
@@ -66,6 +67,7 @@ struct qcom_pas_data {
 struct qcom_pas {
 	struct device *dev;
 	struct rproc *rproc;
+	struct qmp *qmp;
 
 	struct qcom_q6v5 q6v5;
 
@@ -277,6 +279,10 @@ static int qcom_pas_start(struct rproc *rproc)
 	struct qcom_pas *pas = rproc->priv;
 	int ret;
 
+	if (pas->qmp)
+		qmp_send(pas->qmp, "{class: image, res: load_state, name: %s, val: on}",
+			 pas->info_name);
+
 	ret = qcom_q6v5_prepare(&pas->q6v5);
 	if (ret)
 		return ret;
@@ -431,6 +437,10 @@ static int qcom_pas_stop(struct rproc *rproc)
 
 	if (pas->smem_host_id)
 		ret = qcom_smem_bust_hwspin_lock_by_host(pas->smem_host_id);
+
+	if (pas->qmp)
+		qmp_send(pas->qmp, "{class: image, res: load_state, name: %s, val: off}",
+			 pas->info_name);
 
 	return ret;
 }
@@ -764,6 +774,13 @@ static int qcom_pas_probe(struct platform_device *pdev)
 	}
 	platform_set_drvdata(pdev, pas);
 
+	pas->qmp = qmp_get(&pdev->dev);
+	if (IS_ERR(pas->qmp)) {
+		if (PTR_ERR(pas->qmp) == -EPROBE_DEFER)
+			return -EPROBE_DEFER;
+		pas->qmp = NULL;
+	}
+
 	ret = device_init_wakeup(pas->dev, true);
 	if (ret)
 		goto free_rproc;
@@ -842,6 +859,7 @@ static void qcom_pas_remove(struct platform_device *pdev)
 	qcom_remove_pdm_subdev(pas->rproc, &pas->pdm_subdev);
 	qcom_remove_ssr_subdev(pas->rproc, &pas->ssr_subdev);
 	qcom_pas_pds_detach(pas, pas->proxy_pds, pas->proxy_pd_count);
+	qmp_put(pas->qmp);
 	device_init_wakeup(pas->dev, false);
 }
 
@@ -935,10 +953,11 @@ static const struct qcom_pas_data sm7150_adsp_resource = {
 	.pas_id = 1,
 	.smem_host_id = 2,
 	.minidump_id = 5,
-	.auto_boot = true,
-	.recovery_disabled = true,
+	.auto_boot = false,
+	.recovery_disabled = false,
 	.keep_proxy_pds = true,
 	.proxy_pd_names = (char*[]){
+		"cx",
 		"lcx",
 		"lmx",
 		NULL

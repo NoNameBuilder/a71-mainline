@@ -536,6 +536,12 @@ static int s2mu107_probe_common(struct device *dev, struct i2c_client *client,
 
 static int s2mu107_probe(struct i2c_client *client)
 {
+	/* The stock A71 DTBO adds a non-ACKing flash_led node at 0x74;
+	 * the real FLED lives on the S2MU106 MFD @0x3D.
+	 */
+	if (client->addr == 0x74)
+		return -ENODEV;
+
 	return s2mu107_probe_common(&client->dev, client, false);
 }
 

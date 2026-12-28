@@ -3129,6 +3129,14 @@ static void ath10k_bss_assoc(struct ieee80211_hw *hw,
 		return;
 	}
 
+	ath10k_info(ar, "peer assoc debug: flags=0x%x caps=0x%x ht_caps=0x%x max_mpdu=%u density=%u rate_caps=0x%x legacy=%u ht=%u nss=%u vht_caps=0x%x phymode=%d vht_rx=0x%x vht_tx=0x%x bw_override=0x%x\n",
+		    peer_arg.peer_flags, peer_arg.peer_caps, peer_arg.peer_ht_caps,
+		    peer_arg.peer_max_mpdu, peer_arg.peer_mpdu_density,
+		    peer_arg.peer_rate_caps, peer_arg.peer_legacy_rates.num_rates,
+		    peer_arg.peer_ht_rates.num_rates, peer_arg.peer_num_spatial_streams,
+		    peer_arg.peer_vht_caps, peer_arg.peer_phymode,
+		    peer_arg.peer_vht_rates.rx_mcs_set, peer_arg.peer_vht_rates.tx_mcs_set, peer_arg.peer_bw_rxnss_override);
+
 	rcu_read_unlock();
 
 	ret = ath10k_wmi_peer_assoc(ar, &peer_arg);

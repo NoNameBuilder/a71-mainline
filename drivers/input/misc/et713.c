@@ -987,7 +987,7 @@ static int et713_probe(struct spi_device *spi)
 		return ret;
 
 	spi_set_drvdata(spi, et);
-	et713_type_check(et);
+	dev_info(dev, "ET713 probed (type check deferred)\n");
 
 	et->misc.minor = MISC_DYNAMIC_MINOR;
 	et->misc.name = "esfp0";

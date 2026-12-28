@@ -1511,6 +1511,7 @@ static int va_macro_probe(struct platform_device *pdev)
 	u32 sample_rate = 0;
 	int ret;
 
+	pr_info("DBG va_macro_probe enter\n");
 	va = devm_kzalloc(dev, sizeof(*va), GFP_KERNEL);
 	if (!va)
 		return -ENOMEM;
@@ -1577,26 +1578,33 @@ static int va_macro_probe(struct platform_device *pdev)
 		clk_set_rate(va->npl, 2 * VA_MACRO_MCLK_FREQ);
 	}
 
+	pr_info("DBG va_macro_probe clk macro\n");
 	ret = clk_prepare_enable(va->macro);
+	pr_info("DBG va_macro_probe clk macro done %d\n", ret);
 	if (ret) {
 		dev_err(dev, "failed to enable macro clock: %d\n", ret);
 		goto err;
 	}
 
+	pr_info("DBG va_macro_probe clk dcodec\n");
 	ret = clk_prepare_enable(va->dcodec);
 	if (ret) {
 		dev_err(dev, "failed to enable dcodec clock: %d\n", ret);
 		goto err_dcodec;
 	}
 
+	pr_info("DBG va_macro_probe clk mclk\n");
 	ret = clk_prepare_enable(va->mclk);
+	pr_info("DBG va_macro_probe clk mclk done %d\n", ret);
 	if (ret) {
 		dev_err(dev, "failed to enable mclk: %d\n", ret);
 		goto err_mclk;
 	}
 
 	if (va->has_npl_clk) {
+		pr_info("DBG va_macro_probe clk npl\n");
 		ret = clk_prepare_enable(va->npl);
+		pr_info("DBG va_macro_probe clk npl done %d\n", ret);
 		if (ret) {
 			dev_err(dev, "failed to enable npl clock: %d\n", ret);
 			goto err_npl;
@@ -1635,9 +1643,11 @@ static int va_macro_probe(struct platform_device *pdev)
 				   CDC_VA_SWR_RESET_MASK, 0x0);
 	}
 
+	pr_info("DBG va_macro_probe register component\n");
 	ret = devm_snd_soc_register_component(dev, &va_macro_component_drv,
 					      va_macro_dais,
 					      ARRAY_SIZE(va_macro_dais));
+	pr_info("DBG va_macro_probe register component done %d\n", ret);
 	if (ret)
 		goto err_clkout;
 
@@ -1657,6 +1667,7 @@ static int va_macro_probe(struct platform_device *pdev)
 		goto err_clkout;
 	}
 
+	pr_info("DBG va_macro_probe exit 0\n");
 	return 0;
 
 err_clkout:

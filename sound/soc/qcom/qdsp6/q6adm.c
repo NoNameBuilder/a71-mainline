@@ -154,7 +154,7 @@ err:
 static int q6adm_device_close(struct q6adm *adm, struct q6copp *copp,
 			      int port_id, int copp_idx)
 {
-	struct apr_pkt close;
+	struct apr_pkt close = {};
 
 	close.hdr.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,
 					APR_HDR_LEN(APR_HDR_SIZE),

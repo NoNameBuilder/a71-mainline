@@ -14,6 +14,8 @@
 #include <linux/workqueue.h>
 #include <trace/events/sock.h>
 #include <linux/soc/qcom/qmi.h>
+static atomic_t qmi_dbg_cnt = ATOMIC_INIT(0);
+#define qmi_dbg(fmt, ...) do { if (atomic_inc_return(&qmi_dbg_cnt) < 400) pr_info("DBG " fmt, ##__VA_ARGS__); } while (0)
 
 static struct socket *qmi_sock_create(struct qmi_handle *qmi,
 				      struct sockaddr_qrtr *sq);
@@ -529,6 +531,7 @@ static void qmi_data_ready_work(struct work_struct *work)
 	struct kvec iv;
 	ssize_t msglen;
 
+	qmi_dbg("qmi_data_ready_work enter\n");
 	for (;;) {
 		iv.iov_base = qmi->recv_buf;
 		iv.iov_len = qmi->recv_buf_size;
