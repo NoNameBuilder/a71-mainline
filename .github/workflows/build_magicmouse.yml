@@ -16,7 +16,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev gcc-aarch64-linux-gnu python3
 
-      - name: Build hid-magicmouse.ko (~30s)
+      - name: Build hid-magicmouse.ko (~20s)
         run: |
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
@@ -26,14 +26,16 @@ jobs:
           ./scripts/config -e MODULES -e MODULE_UNLOAD -e UIO
           ./scripts/config -d LOCALVERSION_AUTO
           ./scripts/config --set-str LOCALVERSION "-g94b9c98e693c"
-          ./scripts/config -m HID_MAGICMOUSE
           make olddefconfig
           make -j$(nproc) modules_prepare
           touch Module.symvers
-          make -j$(nproc) M=drivers/hid drivers/hid/hid-magicmouse.ko KBUILD_MODPOST_WARN=1
+          mkdir -p mm-build
+          cp drivers/hid/hid-magicmouse.c drivers/hid/hid-ids.h mm-build/
+          echo "obj-m := hid-magicmouse.o" > mm-build/Makefile
+          make -C "$PWD" M="$PWD/mm-build" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KBUILD_MODPOST_WARN=1 modules
           mkdir -p out
-          cp drivers/hid/hid-magicmouse.ko out/
-          modinfo out/hid-magicmouse.ko || strings out/hid-magicmouse.ko | grep vermagic
+          cp mm-build/hid-magicmouse.ko out/
+          strings out/hid-magicmouse.ko | grep -E "vermagic=|name="
 
       - name: Upload hid-magicmouse.ko
         uses: actions/upload-artifact@v4
