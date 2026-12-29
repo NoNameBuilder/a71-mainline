@@ -24,6 +24,13 @@ enum {
 #define GPR_DYNAMIC_PORT_START	0x10000000
 #define GPR_DYNAMIC_PORT_END	0x20000000
 
+static atomic_t apr_dbg_count = ATOMIC_INIT(0);
+#define apr_dbg(fmt, ...)						\
+	do {								\
+		if (atomic_inc_return(&apr_dbg_count) < 300)		\
+			pr_info("APRDBG " fmt, ##__VA_ARGS__);		\
+	} while (0)
+
 struct packet_router {
 	struct rpmsg_endpoint *ch;
 	struct device *dev;
@@ -35,6 +42,7 @@ struct packet_router {
 	struct pdr_handle *pdr;
 	struct workqueue_struct *rxwq;
 	struct work_struct rx_work;
+	struct work_struct add_dev_work;
 	struct list_head rx_list;
 };
 
@@ -67,8 +75,10 @@ int apr_send_pkt(struct apr_device *adev, struct apr_pkt *pkt)
 	hdr->dest_domain = adev->domain_id;
 	hdr->dest_svc = adev->svc.id;
 
+	pr_info("DBG apr_send_pkt enter opcode=0x%x size=%u\n", hdr->opcode, hdr->pkt_size);
 	ret = rpmsg_trysend(apr->ch, pkt, hdr->pkt_size);
 	spin_unlock_irqrestore(&adev->svc.lock, flags);
+	pr_info("DBG apr_send_pkt exit ret=%d\n", ret);
 
 	return ret ? ret : hdr->pkt_size;
 }
@@ -165,6 +175,8 @@ static int apr_callback(struct rpmsg_device *rpdev, void *buf,
 	struct apr_rx_buf *abuf;
 	unsigned long flags;
 
+	apr_dbg("callback len=%d\n", len);
+
 	if (len <= APR_HDR_SIZE) {
 		dev_err(apr->dev, "APR: Improper apr pkt received:%p %d\n",
 			buf, len);
@@ -201,6 +213,9 @@ static int apr_do_rx_callback(struct packet_router *apr, struct apr_rx_buf *abuf
 
 	hdr = buf;
 	ver = APR_HDR_FIELD_VER(hdr->hdr_field);
+	apr_dbg("rx_cb len=%d opcode=0x%x svc=%u/%u type=%u\n", len,
+		hdr->opcode, hdr->src_svc, hdr->dest_svc,
+		APR_HDR_FIELD_MT(hdr->hdr_field));
 	if (ver > APR_PKT_VER + 1)
 		return -EINVAL;
 
@@ -590,6 +605,8 @@ static void apr_pd_status(int state, char *svc_path, void *priv)
 {
 	struct packet_router *apr = (struct packet_router *)priv;
 
+	apr_dbg("pd_status state=%d path=%s\n", state, svc_path);
+
 	switch (state) {
 	case SERVREG_SERVICE_STATE_UP:
 		of_register_apr_devices(apr->dev, svc_path);
@@ -598,6 +615,21 @@ static void apr_pd_status(int state, char *svc_path, void *priv)
 		device_for_each_child(apr->dev, svc_path, apr_remove_device);
 		break;
 	}
+}
+
+static void apr_add_dev_work(struct work_struct *work)
+{
+	struct packet_router *apr = container_of(work, struct packet_router,
+						 add_dev_work);
+	int ret;
+
+	apr_dbg("add_dev_work enter\n");
+	ret = of_apr_add_pd_lookups(apr->dev);
+	if (ret)
+		dev_err(apr->dev, "failed to add PD lookups: %d\n", ret);
+
+	of_register_apr_devices(apr->dev, NULL);
+	apr_dbg("add_dev_work done\n");
 }
 
 static int apr_probe(struct rpmsg_device *rpdev)
@@ -648,16 +680,11 @@ static int apr_probe(struct rpmsg_device *rpdev)
 	spin_lock_init(&apr->svcs_lock);
 	idr_init(&apr->svcs_idr);
 
-	ret = of_apr_add_pd_lookups(dev);
-	if (ret)
-		goto handle_release;
-
-	of_register_apr_devices(dev, NULL);
+	INIT_WORK(&apr->add_dev_work, apr_add_dev_work);
+	schedule_work(&apr->add_dev_work);
 
 	return 0;
 
-handle_release:
-	pdr_handle_release(apr->pdr);
 destroy_wq:
 	destroy_workqueue(apr->rxwq);
 	return ret;
@@ -667,6 +694,7 @@ static void apr_remove(struct rpmsg_device *rpdev)
 {
 	struct packet_router *apr = dev_get_drvdata(&rpdev->dev);
 
+	cancel_work_sync(&apr->add_dev_work);
 	pdr_handle_release(apr->pdr);
 	device_for_each_child(&rpdev->dev, NULL, apr_remove_device);
 	destroy_workqueue(apr->rxwq);

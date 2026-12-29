@@ -305,6 +305,7 @@ struct rproc {
 	struct idr notifyids;
 	int index;
 	struct work_struct attach_work;
+	struct delayed_work auto_boot_work;
 	struct work_struct crash_handler;
 	spinlock_t crash_handler_lock;
 	bool deleting;

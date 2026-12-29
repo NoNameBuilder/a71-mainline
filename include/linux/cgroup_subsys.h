@@ -69,6 +69,10 @@ SUBSYS(misc)
 SUBSYS(dmem)
 #endif
 
+#if IS_ENABLED(CONFIG_SCHEDTUNE)
+SUBSYS(schedtune)
+#endif
+
 /*
  * The following subsystems are not supported on the default hierarchy.
  */

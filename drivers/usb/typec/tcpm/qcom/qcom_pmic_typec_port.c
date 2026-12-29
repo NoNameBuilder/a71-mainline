@@ -605,13 +605,6 @@ static int qcom_pmic_typec_port_start_toggling(struct tcpc_dev *tcpc,
 
 	qcom_pmic_set_cc_debounce(pmic_typec_port);
 
-	/* force it to toggle at least once */
-	ret = regmap_write(pmic_typec_port->regmap,
-			   pmic_typec_port->base + TYPEC_MODE_CFG_REG,
-			   TYPEC_DISABLE_CMD);
-	if (ret)
-		goto done;
-
 	ret = regmap_write(pmic_typec_port->regmap,
 			   pmic_typec_port->base + TYPEC_MODE_CFG_REG,
 			   mode);
@@ -681,6 +674,19 @@ static int qcom_pmic_typec_port_start(struct pmic_typec *tcpm,
 
 	for (i = 0; i < pmic_typec_port->nr_irqs; i++)
 		enable_irq(pmic_typec_port->irq_data[i].irq);
+
+	{
+		unsigned int v1, v2, vm;
+		regmap_read(pmic_typec_port->regmap,
+			    pmic_typec_port->base + TYPEC_INTERRUPT_EN_CFG_1_REG, &v1);
+		regmap_read(pmic_typec_port->regmap,
+			    pmic_typec_port->base + TYPEC_INTERRUPT_EN_CFG_2_REG, &v2);
+		regmap_read(pmic_typec_port->regmap,
+			    pmic_typec_port->base + TYPEC_MODE_CFG_REG, &vm);
+		dev_info(pmic_typec_port->dev,
+			 "typec start: intr1=0x%x intr2=0x%x mode=0x%x\n",
+			 v1, v2, vm);
+	}
 
 done:
 	if (ret)

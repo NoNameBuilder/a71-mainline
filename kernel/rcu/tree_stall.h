@@ -10,6 +10,7 @@
 #include <linux/console.h>
 #include <linux/kvm_para.h>
 #include <linux/rcu_notifier.h>
+#include <linux/sched/signal.h>
 #include <linux/smp.h>
 
 //////////////////////////////////////////////////////////////////////////////
@@ -411,10 +412,23 @@ static void rcu_dump_cpu_stacks(unsigned long gp_seq)
 				continue;
 			raw_spin_lock_irqsave_rcu_node(rnp, flags);
 			if (rnp->qsmask & leaf_node_cpu_bit(rnp, cpu)) {
-				if (cpu_is_offline(cpu))
+				if (cpu_is_offline(cpu)) {
 					pr_err("Offline CPU %d blocking current GP.\n", cpu);
-				else
+				} else {
+					struct task_struct *g, *p;
+
+					rcu_read_lock();
+					for_each_process_thread(g, p) {
+						if (READ_ONCE(p->on_cpu) && task_cpu(p) == cpu) {
+							pr_err("STUCKCPU cpu=%d task=%s pid=%d state=%x\n",
+							       cpu, p->comm, p->pid, READ_ONCE(p->__state));
+							sched_show_task(p);
+							break;
+						}
+					}
+					rcu_read_unlock();
 					dump_cpu_task(cpu);
+				}
 			}
 			raw_spin_unlock_irqrestore_rcu_node(rnp, flags);
 		}

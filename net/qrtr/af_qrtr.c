@@ -13,6 +13,8 @@
 #include <net/sock.h>
 
 #include "qrtr.h"
+static atomic_t qrtr_dbg_cnt = ATOMIC_INIT(0);
+#define qrtr_dbg(fmt, ...) do { if (atomic_inc_return(&qrtr_dbg_cnt) < 400) pr_info("DBG " fmt, ##__VA_ARGS__); } while (0)
 
 #define QRTR_PROTO_VER_1 1
 #define QRTR_PROTO_VER_2 3
@@ -341,7 +343,9 @@ static int qrtr_node_enqueue(struct qrtr_node *node, struct sk_buff *skb,
 	size_t len = skb->len;
 	int rc, confirm_rx;
 
+	qrtr_dbg("qrtr_node_enqueue enter type=%d\n", type);
 	confirm_rx = qrtr_tx_wait(node, to->sq_node, to->sq_port, type);
+	qrtr_dbg("qrtr_node_enqueue tx_wait done %d\n", confirm_rx);
 	if (confirm_rx < 0) {
 		kfree_skb(skb);
 		return confirm_rx;
@@ -440,6 +444,7 @@ int qrtr_endpoint_post(struct qrtr_endpoint *ep, const void *data, size_t len)
 	unsigned int ver;
 	size_t hdrlen;
 
+	qrtr_dbg("qrtr_endpoint_post enter len=%zu\n", len);
 	if (len == 0 || len & 3)
 		return -EINVAL;
 
@@ -906,6 +911,7 @@ static int qrtr_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
 	u32 type;
 	int rc;
 
+	qrtr_dbg("qrtr_sendmsg enter len=%zu\n", len);
 	if (msg->msg_flags & ~(MSG_DONTWAIT))
 		return -EINVAL;
 

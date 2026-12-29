@@ -661,4 +661,13 @@ source "drivers/misc/mchp_pci1xxxx/Kconfig"
 source "drivers/misc/keba/Kconfig"
 source "drivers/misc/amd-sbi/Kconfig"
 source "drivers/misc/rp1/Kconfig"
+
+config QCOM_QSEECOM_COMPAT
+	tristate "Qualcomm QSEECOM and ION compatibility shims"
+	depends on QCOM_SCM && QCOM_QSEECOM && DMABUF_HEAPS
+	help
+	  Minimal /dev/ion and /dev/qseecom compatibility devices for
+	  running Qualcomm vendor QSEECom clients (keymaster, gatekeeper)
+	  on mainline kernels.  /dev/ion is backed by the CMA dma-heap and
+	  /dev/qseecom translates the vendor ioctls into QSEECOM SCM calls.
 endmenu

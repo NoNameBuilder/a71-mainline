@@ -2694,7 +2694,8 @@ ath10k_wmi_tlv_op_gen_peer_assoc(struct ath10k *ar,
 	len = (sizeof(*tlv) + sizeof(*cmd)) +
 	      (sizeof(*tlv) + legacy_rate_len) +
 	      (sizeof(*tlv) + ht_rate_len) +
-	      (sizeof(*tlv) + sizeof(*vht_rate));
+	      (sizeof(*tlv) + sizeof(*vht_rate)) +
+	      sizeof(*tlv);
 	skb = ath10k_wmi_alloc_skb(ar, len);
 	if (!skb)
 		return ERR_PTR(-ENOMEM);
@@ -2756,6 +2757,12 @@ ath10k_wmi_tlv_op_gen_peer_assoc(struct ath10k *ar,
 
 	ptr += sizeof(*tlv);
 	ptr += sizeof(*vht_rate);
+
+	tlv = ptr;
+	tlv->tag = __cpu_to_le16(WMI_TLV_TAG_ARRAY_STRUCT);
+	tlv->len = 0;
+
+	ptr += sizeof(*tlv);
 
 	ath10k_dbg(ar, ATH10K_DBG_WMI, "wmi tlv peer assoc\n");
 	return skb;

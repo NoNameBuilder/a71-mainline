@@ -2902,6 +2902,7 @@ static int wcd937x_probe(struct platform_device *pdev)
 	struct wcd_mbhc_config *cfg;
 	int ret;
 
+	pr_info("DBG wcd937x_probe enter\n");
 	wcd937x = devm_kzalloc(dev, sizeof(*wcd937x), GFP_KERNEL);
 	if (!wcd937x)
 		return -ENOMEM;
@@ -2949,9 +2950,13 @@ static int wcd937x_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	pr_info("DBG wcd937x_probe reset\n");
 	wcd937x_reset(wcd937x);
+	pr_info("DBG wcd937x_probe reset done\n");
 
+	pr_info("DBG wcd937x_probe component_master_add\n");
 	ret = component_master_add_with_match(dev, &wcd937x_comp_ops, match);
+	pr_info("DBG wcd937x_probe component_master_add done %d\n", ret);
 	if (ret)
 		return ret;
 
@@ -2962,6 +2967,7 @@ static int wcd937x_probe(struct platform_device *pdev)
 	pm_runtime_enable(dev);
 	pm_runtime_idle(dev);
 
+	pr_info("DBG wcd937x_probe exit 0\n");
 	return 0;
 }
 

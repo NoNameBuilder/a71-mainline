@@ -1588,6 +1588,9 @@ static int venus_suspend_3xx(struct venus_core *core)
 	bool val;
 	int ret;
 
+	if (of_device_is_compatible(dev->of_node, "qcom,sm7150-venus"))
+		return 0;
+
 	if (!hdev->power_enabled || hdev->suspended)
 		return 0;
 
@@ -1612,10 +1615,11 @@ static int venus_suspend_3xx(struct venus_core *core)
 	 * 2. Send a command to prepare for power collapse.
 	 * 3. Check for WFI and PC_READY bits.
 	 */
-	ret = readx_poll_timeout(venus_cpu_and_video_core_idle, hdev, val, val,
-				 1500, 100 * 1500);
+	ret = readx_poll_timeout(venus_cpu_and_video_core_idle, hdev,
+				 val, val, 1500, 100 * 1500);
 	if (ret) {
-		dev_err(dev, "wait for cpu and video core idle fail (%d)\n", ret);
+		dev_err(dev, "wait for cpu and video core idle fail (%d)\n",
+			ret);
 		return ret;
 	}
 
@@ -1627,8 +1631,10 @@ static int venus_suspend_3xx(struct venus_core *core)
 
 	ret = readx_poll_timeout(venus_cpu_idle_and_pc_ready, hdev, val, val,
 				 1500, 100 * 1500);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "wait for pc ready fail (%d)\n", ret);
 		return ret;
+	}
 
 power_off:
 	mutex_lock(&hdev->lock);

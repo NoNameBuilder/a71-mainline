@@ -2247,6 +2247,7 @@ static int tx_macro_probe(struct platform_device *pdev)
 	void __iomem *base;
 	int ret, reg;
 
+	pr_info("DBG tx_macro_probe enter\n");
 	tx = devm_kzalloc(dev, sizeof(*tx), GFP_KERNEL);
 	if (!tx)
 		return -ENOMEM;
@@ -2318,31 +2319,41 @@ static int tx_macro_probe(struct platform_device *pdev)
 	clk_set_rate(tx->mclk, MCLK_FREQ);
 	clk_set_rate(tx->npl, MCLK_FREQ);
 
+	pr_info("DBG tx_macro_probe clk macro\n");
 	ret = clk_prepare_enable(tx->macro);
+	pr_info("DBG tx_macro_probe clk macro done %d\n", ret);
 	if (ret) {
 		dev_err(dev, "failed to enable macro clock: %d\n", ret);
 		goto err;
 	}
 
+	pr_info("DBG tx_macro_probe clk dcodec\n");
 	ret = clk_prepare_enable(tx->dcodec);
+	pr_info("DBG tx_macro_probe clk dcodec done %d\n", ret);
 	if (ret) {
 		dev_err(dev, "failed to enable dcodec clock: %d\n", ret);
 		goto err_dcodec;
 	}
 
+	pr_info("DBG tx_macro_probe clk mclk\n");
 	ret = clk_prepare_enable(tx->mclk);
+	pr_info("DBG tx_macro_probe clk mclk done %d\n", ret);
 	if (ret) {
 		dev_err(dev, "failed to enable mclk: %d\n", ret);
 		goto err_mclk;
 	}
 
+	pr_info("DBG tx_macro_probe clk npl\n");
 	ret = clk_prepare_enable(tx->npl);
+	pr_info("DBG tx_macro_probe clk npl done %d\n", ret);
 	if (ret) {
 		dev_err(dev, "failed to enable npl clock: %d\n", ret);
 		goto err_npl;
 	}
 
+	pr_info("DBG tx_macro_probe clk fsgen\n");
 	ret = clk_prepare_enable(tx->fsgen);
+	pr_info("DBG tx_macro_probe clk fsgen done %d\n", ret);
 	if (ret) {
 		dev_err(dev, "failed to enable fsgen clock: %d\n", ret);
 		goto err_fsgen;
@@ -2362,9 +2373,11 @@ static int tx_macro_probe(struct platform_device *pdev)
 		regmap_update_bits(tx->regmap, CDC_TX_CLK_RST_CTRL_SWR_CONTROL,
 				   CDC_TX_SWR_RESET_MASK, 0x0);
 
+	pr_info("DBG tx_macro_probe register component\n");
 	ret = devm_snd_soc_register_component(dev, &tx_macro_component_drv,
 					      tx_macro_dai,
 					      ARRAY_SIZE(tx_macro_dai));
+	pr_info("DBG tx_macro_probe register component done %d\n", ret);
 	if (ret)
 		goto err_clkout;
 
@@ -2378,6 +2391,7 @@ static int tx_macro_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_clkout;
 
+	pr_info("DBG tx_macro_probe exit 0\n");
 	return 0;
 
 err_clkout:

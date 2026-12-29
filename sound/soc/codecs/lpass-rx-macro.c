@@ -3777,6 +3777,7 @@ static int rx_macro_probe(struct platform_device *pdev)
 
 	flags = (kernel_ulong_t)device_get_match_data(dev);
 
+	pr_info("DBG rx_macro_probe enter\n");
 	rx = devm_kzalloc(dev, sizeof(*rx), GFP_KERNEL);
 	if (!rx)
 		return -ENOMEM;
@@ -3874,31 +3875,41 @@ static int rx_macro_probe(struct platform_device *pdev)
 	clk_set_rate(rx->mclk, MCLK_FREQ);
 	clk_set_rate(rx->npl, MCLK_FREQ);
 
+	pr_info("DBG rx_macro_probe clk macro\n");
 	ret = clk_prepare_enable(rx->macro);
+	pr_info("DBG rx_macro_probe clk macro done %d\n", ret);
 	if (ret) {
 		dev_err(dev, "failed to enable macro clock: %d\n", ret);
 		return ret;
 	}
 
+	pr_info("DBG rx_macro_probe clk dcodec\n");
 	ret = clk_prepare_enable(rx->dcodec);
+	pr_info("DBG rx_macro_probe clk dcodec done %d\n", ret);
 	if (ret) {
 		dev_err(dev, "failed to enable dcodec clock: %d\n", ret);
 		goto err_dcodec;
 	}
 
+	pr_info("DBG rx_macro_probe clk mclk\n");
 	ret = clk_prepare_enable(rx->mclk);
+	pr_info("DBG rx_macro_probe clk mclk done %d\n", ret);
 	if (ret) {
 		dev_err(dev, "failed to enable mclk: %d\n", ret);
 		goto err_mclk;
 	}
 
+	pr_info("DBG rx_macro_probe clk npl\n");
 	ret = clk_prepare_enable(rx->npl);
+	pr_info("DBG rx_macro_probe clk npl done %d\n", ret);
 	if (ret) {
 		dev_err(dev, "failed to enable npl clock: %d\n", ret);
 		goto err_npl;
 	}
 
+	pr_info("DBG rx_macro_probe clk fsgen\n");
 	ret = clk_prepare_enable(rx->fsgen);
+	pr_info("DBG rx_macro_probe clk fsgen done %d\n", ret);
 	if (ret) {
 		dev_err(dev, "failed to enable fsgen clock: %d\n", ret);
 		goto err_fsgen;
@@ -3915,9 +3926,11 @@ static int rx_macro_probe(struct platform_device *pdev)
 	regmap_update_bits(rx->regmap, CDC_RX_CLK_RST_CTRL_SWR_CONTROL,
 			   CDC_RX_SWR_RESET_MASK, 0);
 
+	pr_info("DBG rx_macro_probe register component\n");
 	ret = devm_snd_soc_register_component(dev, &rx_macro_component_drv,
 					      rx_macro_dai,
 					      ARRAY_SIZE(rx_macro_dai));
+	pr_info("DBG rx_macro_probe register component done %d\n", ret);
 	if (ret)
 		goto err_clkout;
 
@@ -3932,6 +3945,7 @@ static int rx_macro_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_clkout;
 
+	pr_info("DBG rx_macro_probe exit 0\n");
 	return 0;
 
 err_clkout:

@@ -1757,11 +1757,13 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
 		};
 
-		/* Stock rail, unused on mainline (ABL overlay symbol). */
+		/* Stock sensor_vdd rail for the ADSP/SSC; keep it on. */
 		pm6150l_l8: ldo8 {
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1900000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_LPM>;
+			regulator-always-on;
+			regulator-boot-on;
 		};
 
 		/* Grip-main dvdd (enable-only driver): stock pin 3.3V.
@@ -2418,6 +2420,7 @@
 /* Venus firmware comes from stock BL NON-HLOS (lib/firmware/qcom/venus-5.4/);
  * video_mem matches its ELF span. */
 &venus {
+	firmware-name = "qcom/venus-5.4/venus.mdt";
 	status = "okay";
 };
 
@@ -2643,7 +2646,7 @@
  * Modelled as led-0/led-1.
  */
 &pm6150l_flash {
-	status = "okay";
+	status = "disabled";
 
 	led-0 {
 		function = LED_FUNCTION_FLASH;
@@ -2872,10 +2875,13 @@
 	/delete-property/pinctrl-names;
 	/delete-property/pinctrl-0;
 	/delete-property/pinctrl-1;
+	/* Force FIFO mode: the GPI DMA path faults in the QUP1 SMMU. */
+	/delete-property/dmas;
+	/delete-property/dma-names;
 	status = "okay";
 
 	etspi-spi@0 {
-		status = "disabled";
+		status = "okay";
 		compatible = "egis,et713";
 		reg = <0>;
 		spi-max-frequency = <20000000>;
@@ -3243,22 +3249,30 @@
 	status = "okay";
 
 	zap-shader {
-		firmware-name = "qcom/sm7150/samsung/a71/a615_zap.mdt";
+		firmware-name = "a615_zap.mdt";
 	};
 };
 
 &remoteproc_adsp {
-	firmware-name = "qcom/sm7150/samsung/a71/adsp.mdt";
+	firmware-name = "adsp.mdt";
+	status = "okay";
+};
+
+&fastrpc_adsp {
+	status = "disabled";
+};
+
+&apr_adsp {
 	status = "okay";
 };
 
 &remoteproc_cdsp {
-	firmware-name = "qcom/sm7150/samsung/a71/cdsp.mdt";
+	firmware-name = "cdsp.mdt";
 	status = "okay";
 };
 
 &remoteproc_mpss {
-	firmware-name = "qcom/sm7150/samsung/a71/modem.mdt";
+	firmware-name = "modem.mdt";
 	status = "okay";
 };
 

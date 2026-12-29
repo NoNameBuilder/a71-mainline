@@ -148,6 +148,7 @@ static inline void __pm_clk_enable(struct device *dev, struct pm_clock_entry *ce
 {
 	int ret;
 
+	if (strstr(dev_name(dev), "pinctrl")) pr_info("DBG __pm_clk_enable dev=%s status=%d\n", dev_name(dev), ce->status);
 	switch (ce->status) {
 	case PCE_STATUS_ACQUIRED:
 		ret = clk_prepare_enable(ce->clk);
@@ -474,6 +475,7 @@ int pm_clk_suspend(struct device *dev)
 	unsigned long flags;
 	int ret;
 
+	if (strstr(dev_name(dev), "pinctrl")) pr_info("DBG pm_clk_resume dev=%s\n", dev_name(dev));
 	dev_dbg(dev, "%s()\n", __func__);
 
 	if (!psd)

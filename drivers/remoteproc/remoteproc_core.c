@@ -1674,9 +1674,17 @@ disable_iommu:
  * to unregister the device. one other option is just to use kref here,
  * that might be cleaner).
  */
+static int rproc_trigger_auto_boot(struct rproc *rproc);
+
 static void rproc_auto_boot_callback(const struct firmware *fw, void *context)
 {
 	struct rproc *rproc = context;
+
+	if (!fw) {
+		/* Firmware may live on a partition mounted later by init */
+		schedule_delayed_work(&rproc->auto_boot_work, msecs_to_jiffies(5000));
+		return;
+	}
 
 	rproc_boot(rproc);
 
@@ -1710,6 +1718,13 @@ static int rproc_trigger_auto_boot(struct rproc *rproc)
 		dev_err(&rproc->dev, "request_firmware_nowait err: %d\n", ret);
 
 	return ret;
+}
+
+static void rproc_auto_boot_work(struct work_struct *work)
+{
+	struct rproc *rproc = container_of(work, struct rproc, auto_boot_work.work);
+
+	rproc_trigger_auto_boot(rproc);
 }
 
 static int rproc_stop(struct rproc *rproc, bool crashed)
@@ -2558,6 +2573,7 @@ struct rproc *rproc_alloc(struct device *dev, const char *name,
 	INIT_LIST_HEAD(&rproc->dump_segments);
 
 	INIT_WORK(&rproc->attach_work, rproc_attach_work);
+	INIT_DELAYED_WORK(&rproc->auto_boot_work, rproc_auto_boot_work);
 	INIT_WORK(&rproc->crash_handler, rproc_crash_handler_work);
 	spin_lock_init(&rproc->crash_handler_lock);
 
@@ -2634,6 +2650,8 @@ int rproc_del(struct rproc *rproc)
 
 	if (cancel_work_sync(&rproc->crash_handler))
 		pm_relax(rproc->dev.parent);
+
+	cancel_delayed_work_sync(&rproc->auto_boot_work);
 
 	__rproc_shutdown(rproc, true);
 

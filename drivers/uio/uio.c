@@ -1148,7 +1148,7 @@ static void __exit uio_exit(void)
 	idr_destroy(&uio_idr);
 }
 
-module_init(uio_init)
+subsys_initcall(uio_init)
 module_exit(uio_exit)
 MODULE_DESCRIPTION("Userspace IO core module");
 MODULE_LICENSE("GPL v2");

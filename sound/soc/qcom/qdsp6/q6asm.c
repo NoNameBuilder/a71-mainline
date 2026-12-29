@@ -1644,7 +1644,7 @@ static void q6asm_reset_buf_state(struct audio_client *ac)
 static int __q6asm_cmd(struct audio_client *ac, uint32_t stream_id, int cmd,
 		       bool wait)
 {
-	struct apr_pkt pkt;
+	struct apr_pkt pkt = {};
 	int rc;
 
 	q6asm_add_hdr(ac, &pkt.hdr, APR_HDR_SIZE, true, stream_id);

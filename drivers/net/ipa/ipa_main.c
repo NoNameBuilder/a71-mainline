@@ -611,7 +611,7 @@ static int ipa_firmware_load(struct device *dev)
 	ret = request_firmware(&fw, path, dev);
 	if (ret) {
 		dev_err(dev, "error %d requesting \"%s\"\n", ret, path);
-		return ret;
+		return ret == -ENOENT ? -EPROBE_DEFER : ret;
 	}
 
 	phys = res.start;

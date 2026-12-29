@@ -29,6 +29,20 @@
 #define GLINK_NAME_SIZE		32
 #define GLINK_VERSION_1		1
 
+static atomic_t glink_dbg_count = ATOMIC_INIT(0);
+static atomic_t glink_dbg_lpass_count = ATOMIC_INIT(0);
+static inline bool glink_dbg_ok(const char *label)
+{
+	if (!strcmp(label, "lpass"))
+		return atomic_inc_return(&glink_dbg_lpass_count) < 3000;
+	return atomic_inc_return(&glink_dbg_count) < 100;
+}
+#define glink_dbg(fmt, ...)						\
+	do {								\
+		if (glink_dbg_ok(glink->label))			\
+			pr_info("GLINKDBG " fmt, ##__VA_ARGS__);	\
+	} while (0)
+
 #define RPM_GLINK_CID_MIN	1
 #define RPM_GLINK_CID_MAX	65536
 
@@ -351,6 +365,9 @@ static int qcom_glink_tx(struct qcom_glink *glink,
 	if (tlen >= glink->tx_pipe->length)
 		return -EINVAL;
 
+	glink_dbg("tx[%s] enter tlen=%u wait=%d avail=%zu\n", glink->label,
+		  tlen, wait, qcom_glink_tx_avail(glink));
+
 	spin_lock_irqsave(&glink->tx_lock, flags);
 
 	if (glink->abort_tx) {
@@ -368,6 +385,9 @@ static int qcom_glink_tx(struct qcom_glink *glink,
 			ret = -EIO;
 			goto out;
 		}
+
+		glink_dbg("tx[%s] full, wait avail=%zu tlen=%u\n", glink->label,
+			  qcom_glink_tx_avail(glink), tlen);
 
 		if (!glink->sent_read_notify) {
 			glink->sent_read_notify = true;
@@ -391,6 +411,8 @@ static int qcom_glink_tx(struct qcom_glink *glink,
 
 out:
 	spin_unlock_irqrestore(&glink->tx_lock, flags);
+
+	glink_dbg("tx[%s] done ret=%d\n", glink->label, ret);
 
 	return ret;
 }
@@ -931,6 +953,10 @@ static int qcom_glink_rx_data(struct qcom_glink *glink, size_t avail)
 	channel = idr_find(&glink->rcids, rcid);
 	spin_unlock_irqrestore(&glink->idr_lock, flags);
 
+	glink_dbg("rx_data[%s] rcid=%u liid=%u chunk=%u left=%u ch=%s\n",
+		  glink->label, rcid, liid, chunk_size, left_size,
+		  channel ? channel->name : "none");
+
 	trace_qcom_glink_cmd_tx_data_rx(glink->label, channel ? channel->name : NULL,
 					channel ? channel->lcid : 0, rcid,
 					liid, chunk_size, left_size,
@@ -978,7 +1004,8 @@ static int qcom_glink_rx_data(struct qcom_glink *glink, size_t avail)
 		}
 	}
 
-	if (intent->size - intent->offset < chunk_size) {
+	if (intent->offset > intent->size ||
+	    intent->size - intent->offset < chunk_size) {
 		dev_err(glink->dev, "Insufficient space in intent\n");
 
 		/* The packet header lied, drop payload */
@@ -1021,7 +1048,7 @@ static void qcom_glink_rx_read_notif(struct qcom_glink *glink)
 	qcom_glink_tx_kick(glink);
 }
 
-static void qcom_glink_handle_intent(struct qcom_glink *glink,
+static int qcom_glink_handle_intent(struct qcom_glink *glink,
 				     unsigned int cid,
 				     unsigned int count,
 				     size_t avail)
@@ -1045,7 +1072,7 @@ static void qcom_glink_handle_intent(struct qcom_glink *glink,
 
 	if (avail < msglen) {
 		dev_dbg(glink->dev, "Not enough data in fifo\n");
-		return;
+		return -EAGAIN;
 	}
 
 	spin_lock_irqsave(&glink->idr_lock, flags);
@@ -1055,12 +1082,12 @@ static void qcom_glink_handle_intent(struct qcom_glink *glink,
 		trace_qcom_glink_cmd_intent_rx(glink->label, NULL, 0, cid, count, 0, 0);
 		dev_err(glink->dev, "intents for non-existing channel\n");
 		qcom_glink_rx_advance(glink, ALIGN(msglen, 8));
-		return;
+		return 0;
 	}
 
 	msg = kmalloc(msglen, GFP_ATOMIC);
 	if (!msg)
-		return;
+		return -ENOMEM;
 
 	qcom_glink_rx_peek(glink, msg, 0, msglen);
 
@@ -1091,6 +1118,8 @@ static void qcom_glink_handle_intent(struct qcom_glink *glink,
 
 	kfree(msg);
 	qcom_glink_rx_advance(glink, ALIGN(msglen, 8));
+
+	return 0;
 }
 
 static int qcom_glink_rx_open_ack(struct qcom_glink *glink, unsigned int lcid)
@@ -1177,11 +1206,21 @@ void qcom_glink_native_rx(struct qcom_glink *glink)
 	unsigned int avail;
 	unsigned int cmd;
 	int ret = 0;
+	int loops = 0;
 
 	/* To wakeup any blocking writers */
 	wake_up_all(&glink->tx_avail_notify);
 
+	glink_dbg("rx[%s] enter avail=%zu\n", glink->label,
+		  qcom_glink_rx_avail(glink));
+
 	for (;;) {
+		if (++loops > 8192) {
+			pr_err("GLINKDBG rx[%s] loop stuck cmd=%u p1=%u p2=%u avail=%u\n",
+			       glink->label, cmd, param1, param2, avail);
+			break;
+		}
+
 		avail = qcom_glink_rx_avail(glink);
 		if (avail < sizeof(msg))
 			break;
@@ -1191,6 +1230,9 @@ void qcom_glink_native_rx(struct qcom_glink *glink)
 		cmd = le16_to_cpu(msg.cmd);
 		param1 = le16_to_cpu(msg.param1);
 		param2 = le32_to_cpu(msg.param2);
+
+		glink_dbg("rx[%s] cmd=%u p1=%u p2=%u avail=%u\n", glink->label,
+			  cmd, param1, param2, avail);
 
 		switch (cmd) {
 		case GLINK_CMD_VERSION:
@@ -1215,7 +1257,7 @@ void qcom_glink_native_rx(struct qcom_glink *glink)
 			qcom_glink_rx_read_notif(glink);
 			break;
 		case GLINK_CMD_INTENT:
-			qcom_glink_handle_intent(glink, param1, param2, avail);
+			ret = qcom_glink_handle_intent(glink, param1, param2, avail);
 			break;
 		case GLINK_CMD_RX_DONE:
 			qcom_glink_handle_rx_done(glink, param1, param2, false);
@@ -1290,6 +1332,9 @@ static int qcom_glink_create_remote(struct qcom_glink *glink,
 {
 	int ret;
 
+	glink_dbg("create_remote[%s] name=%s lcid=%u rcid=%u\n", glink->label,
+		  channel->name, channel->lcid, channel->rcid);
+
 	qcom_glink_send_open_ack(glink, channel);
 
 	ret = qcom_glink_send_open_req(glink, channel);
@@ -1301,6 +1346,9 @@ static int qcom_glink_create_remote(struct qcom_glink *glink,
 		ret = -ETIMEDOUT;
 		goto close_link;
 	}
+
+	glink_dbg("create_remote[%s] name=%s open_ack done\n", glink->label,
+		  channel->name);
 
 	return 0;
 
@@ -1634,6 +1682,8 @@ static int qcom_glink_rx_open(struct qcom_glink *glink, unsigned int rcid,
 	int ret;
 	unsigned long flags;
 
+	glink_dbg("rx_open[%s] rcid=%u name=%s\n", glink->label, rcid, name);
+
 	spin_lock_irqsave(&glink->idr_lock, flags);
 	idr_for_each_entry(&glink->lcids, channel, lcid) {
 		if (!strcmp(channel->name, name))
@@ -1787,6 +1837,9 @@ static void qcom_glink_work(struct work_struct *work)
 		cmd = le16_to_cpu(msg->cmd);
 		param1 = le16_to_cpu(msg->param1);
 		param2 = le32_to_cpu(msg->param2);
+
+		glink_dbg("work[%s] cmd=%u p1=%u p2=%u\n", glink->label, cmd,
+			  param1, param2);
 
 		switch (cmd) {
 		case GLINK_CMD_VERSION:

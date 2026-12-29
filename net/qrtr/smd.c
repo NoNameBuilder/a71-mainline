@@ -9,6 +9,8 @@
 #include <linux/rpmsg.h>
 
 #include "qrtr.h"
+static atomic_t smd_dbg_cnt = ATOMIC_INIT(0);
+#define smd_dbg(fmt, ...) do { if (atomic_inc_return(&smd_dbg_cnt) < 400) pr_info("DBG " fmt, ##__VA_ARGS__); } while (0)
 
 struct qrtr_smd_dev {
 	struct qrtr_endpoint ep;
@@ -26,7 +28,9 @@ static int qcom_smd_qrtr_callback(struct rpmsg_device *rpdev,
 	if (!qdev)
 		return -EAGAIN;
 
+	smd_dbg("smd_qrtr_callback enter len=%d\n", len);
 	rc = qrtr_endpoint_post(&qdev->ep, data, len);
+	smd_dbg("smd_qrtr_callback exit rc=%d\n", rc);
 	if (rc == -EINVAL) {
 		dev_err(qdev->dev, "invalid ipcrouter packet\n");
 		/* return 0 to let smd drop the packet */
