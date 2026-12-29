@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    name: Build a71 mainline Image.gz + DTB (Wi-Fi Fixes + USB-C Dock + DisplayLink)
+    name: Build a71 mainline Image.gz + DTB + EVDI 1.15.1 (DisplayLink USB 3.0)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout a71-mainline
@@ -11,18 +11,27 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Checkout DisplayLink EVDI v1.15.1
+        uses: actions/checkout@v4
+        with:
+          repository: DisplayLink/evdi
+          ref: v1.15.1
+          path: evdi-src
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev gcc-aarch64-linux-gnu device-tree-compiler python3 gzip
 
-      - name: Configure and build Image.gz + DTBs
+      - name: Configure and build Image.gz + DTBs + evdi.ko
         run: |
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
           make a71_defconfig
           ./scripts/config --set-str EXTRA_FIRMWARE ""
           ./scripts/config --set-str EXTRA_FIRMWARE_DIR ""
+          # Enable loadable modules specifically for EVDI v1.15.1 DisplayLink kernel module
+          ./scripts/config -e MODULES -e MODULE_UNLOAD
           # USB-C Host / OTG Role Switch (for HP Docks, hubs, adapters, keyboards, mice, DisplayLink)
           ./scripts/config -e USB_XHCI_HCD -e USB_XHCI_PLATFORM -e USB_DWC3 -e USB_DWC3_DUAL_ROLE -e USB_ROLE_SWITCH
           # USB-C Dock Storage (Flash drives, external SSDs/HDDs, exFAT/NTFS/VFAT)
@@ -31,8 +40,8 @@ jobs:
           ./scripts/config -e USB_NET_DRIVERS -e USB_RTL8152 -e USB_USBNET -e USB_NET_CDCETHER -e USB_NET_CDC_NCM -e USB_NET_CDC_EEM -e USB_NET_AX88179_178A -e USB_NET_RNDIS_HOST
           # USB-C Dock Audio (3.5mm jack on dock, USB headsets, mics, DACs)
           ./scripts/config -e SND_USB -e SND_USB_AUDIO
-          # USB-C Dock DisplayLink External Monitor (USB 2.0 -> HDMI/DP on HP Universal Docks)
-          ./scripts/config -e DRM_UDL
+          # DisplayLink USB 2.0 (udl) + USB 3.0 EVDI prereqs (FB_IO/DRM_KMS_HELPER/DRM_GEM_SHMEM_HELPER)
+          ./scripts/config -e DRM_UDL -e DRM_KMS_HELPER -e DRM_GEM_SHMEM_HELPER -e FB_DEVICE -e I2C
           # USB-C Dock Keyboards, Mice, Dongles & Webcams
           ./scripts/config -e HID_GENERIC -e USB_HID -e HID_APPLE -e HID_LOGITECH -e HID_LOGITECH_DJ -e HID_LOGITECH_HIDPP -e HID_MICROSOFT -e HID_CHERRY -e HID_CHICONY -e HID_MULTITOUCH -e USB_VIDEO_CLASS
           # Bluetooth Audio & HID (keyboards, mice, headphones, controllers)
@@ -40,14 +49,19 @@ jobs:
           # Desktop Linux Namespaces & Sandboxing (systemd, Firefox/Chromium, Flatpak, Docker)
           ./scripts/config -e NAMESPACES -e UTS_NS -e IPC_NS -e USER_NS -e PID_NS -e NET_NS -e BINFMT_MISC -e POSIX_MQUEUE -e SECCOMP
           make olddefconfig
-          make -j$(nproc) Image.gz dtbs
+          make -j$(nproc) Image.gz dtbs modules_prepare
+          # Build EVDI v1.15.1 module directly against our exact 6.18.71 kernel!
+          make -C "$PWD" M="$PWD/evdi-src/module" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules
           mkdir -p out
           cp arch/arm64/boot/Image.gz out/
-          cp arch/arm64/boot/dts/qcom/sm7150-samsung-a71*.dtb out/
+          cp arch/arm64/boot/dts/qcom/sm7150-samsung-a71.dtb out/
+          cp evdi-src/module/evdi.ko out/
+          KREL=$(make -s kernelrelease)
+          echo "$KREL" > out/kernelrelease.txt
           ls -lh out/
 
-      - name: Upload kernel + DTBs
+      - name: Upload kernel + DTB + evdi.ko
         uses: actions/upload-artifact@v4
         with:
-          name: a71-mainline-kernel-wifi-dock
+          name: a71-mainline-kernel-evdi
           path: out/*
