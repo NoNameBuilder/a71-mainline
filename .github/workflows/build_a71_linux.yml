@@ -49,7 +49,7 @@ jobs:
           # Desktop Linux Namespaces & Sandboxing (systemd, Firefox/Chromium, Flatpak, Docker)
           ./scripts/config -e NAMESPACES -e UTS_NS -e IPC_NS -e USER_NS -e PID_NS -e NET_NS -e BINFMT_MISC -e POSIX_MQUEUE -e SECCOMP
           make olddefconfig
-          make -j$(nproc) Image.gz dtbs modules_prepare
+          make -j$(nproc) Image.gz dtbs modules
           # Build EVDI v1.15.1 module directly against our exact 6.18.71 kernel!
           make -C "$PWD" M="$PWD/evdi-src/module" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules
           mkdir -p out
