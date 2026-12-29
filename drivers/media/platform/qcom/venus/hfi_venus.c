@@ -1588,6 +1588,9 @@ static int venus_suspend_3xx(struct venus_core *core)
 	bool val;
 	int ret;
 
+	if (of_device_is_compatible(dev->of_node, "qcom,sm7150-venus"))
+		return 0;
+
 	if (!hdev->power_enabled || hdev->suspended)
 		return 0;
 
@@ -1612,19 +1615,12 @@ static int venus_suspend_3xx(struct venus_core *core)
 	 * 2. Send a command to prepare for power collapse.
 	 * 3. Check for WFI and PC_READY bits.
 	 */
-	/*
-	 * The downstream sm7150 sequence sends PC_PREP immediately without
-	 * waiting for the CPU/video core idle indication; waiting for it on
-	 * this firmware times out and makes the post-PC_PREP wait fail.
-	 */
-	if (!of_device_is_compatible(dev->of_node, "qcom,sm7150-venus")) {
-		ret = readx_poll_timeout(venus_cpu_and_video_core_idle, hdev,
-					 val, val, 1500, 100 * 1500);
-		if (ret) {
-			dev_err(dev, "wait for cpu and video core idle fail (%d)\n",
-				ret);
-			return ret;
-		}
+	ret = readx_poll_timeout(venus_cpu_and_video_core_idle, hdev,
+				 val, val, 1500, 100 * 1500);
+	if (ret) {
+		dev_err(dev, "wait for cpu and video core idle fail (%d)\n",
+			ret);
+		return ret;
 	}
 
 	ret = venus_prepare_power_collapse(hdev, false);
@@ -1633,12 +1629,8 @@ static int venus_suspend_3xx(struct venus_core *core)
 		return ret;
 	}
 
-	if (of_device_is_compatible(dev->of_node, "qcom,sm7150-venus"))
-		ret = readx_poll_timeout(venus_cpu_idle_and_pc_ready, hdev,
-					 val, val, 1500, 1000 * 1000);
-	else
-		ret = readx_poll_timeout(venus_cpu_idle_and_pc_ready, hdev,
-					 val, val, 1500, 100 * 1500);
+	ret = readx_poll_timeout(venus_cpu_idle_and_pc_ready, hdev, val, val,
+				 1500, 100 * 1500);
 	if (ret) {
 		dev_err(dev, "wait for pc ready fail (%d)\n", ret);
 		return ret;

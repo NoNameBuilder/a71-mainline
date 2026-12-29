@@ -590,7 +590,6 @@ static void qcom_glink_rx_done_work(struct work_struct *work)
 	bool reuse;
 	unsigned long flags;
 
-	pr_info("DBG glink_rx_done_work enter %s %s\n", glink->label, channel->name);
 	spin_lock_irqsave(&channel->intent_lock, flags);
 	list_for_each_entry_safe(intent, tmp, &channel->done_intents, node) {
 		list_del(&intent->node);

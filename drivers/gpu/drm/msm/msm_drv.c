@@ -202,7 +202,7 @@ static void load_gpu(struct drm_device *dev)
 	static DEFINE_MUTEX(init_lock);
 	struct msm_drm_private *priv = dev->dev_private;
 
-	if (msm_gpu_no_components())
+	if (msm_gpu_no_components() && priv->kms_init)
 		return;
 
 	mutex_lock(&init_lock);
