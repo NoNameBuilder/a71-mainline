@@ -1,0 +1,12 @@
+[Unit]
+Description=Enable Galaxy A71 S2MU106 USB Host Mode (5V OTG + MUIC D+/D- Switch)
+After=systemd-udev-settle.service
+Before=displaylink-driver.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/a71-s2mu106-usb-host.py
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

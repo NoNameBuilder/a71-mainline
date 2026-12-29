@@ -45,7 +45,7 @@ jobs:
           # DisplayLink USB 2.0 (udl) + USB 3.0 EVDI prereqs (FB_IO/DRM_KMS_HELPER/DRM_GEM_SHMEM_HELPER)
           ./scripts/config -e DRM_UDL -e DRM_KMS_HELPER -e DRM_GEM_SHMEM_HELPER -e FB_DEVICE -e I2C
           # USB-C Dock Keyboards, Mice, Dongles & Webcams
-          ./scripts/config -e HID_GENERIC -e USB_HID -e HID_APPLE -e HID_LOGITECH -e HID_LOGITECH_DJ -e HID_LOGITECH_HIDPP -e HID_MICROSOFT -e HID_CHERRY -e HID_CHICONY -e HID_MULTITOUCH -e USB_VIDEO_CLASS
+          ./scripts/config -e HID_GENERIC -e USB_HID -e HID_APPLE -m HID_MAGICMOUSE -e HID_LOGITECH -e HID_LOGITECH_DJ -e HID_LOGITECH_HIDPP -e HID_MICROSOFT -e HID_CHERRY -e HID_CHICONY -e HID_MULTITOUCH -e USB_VIDEO_CLASS
           # Bluetooth Audio & HID (keyboards, mice, headphones, controllers)
           ./scripts/config -e BT_RFCOMM -e BT_RFCOMM_TTY -e BT_HIDP -e UHID
           # Desktop Linux Namespaces & Sandboxing (systemd, Firefox/Chromium, Flatpak, Docker)
@@ -58,6 +58,11 @@ jobs:
           cp arch/arm64/boot/Image.gz out/
           cp arch/arm64/boot/dts/qcom/sm7150-samsung-a71.dtb out/
           cp evdi-src/module/evdi.ko out/
+          cp drivers/hid/hid-magicmouse.ko out/ || true
+          # Also output pre-patched USB Host Mode DTB for wired hubs & DisplayLink
+          dtc -I dtb -O dts -o /tmp/a71.dts arch/arm64/boot/dts/qcom/sm7150-samsung-a71.dtb
+          sed -i 's/dr_mode = "otg";/dr_mode = "host";/g' /tmp/a71.dts
+          dtc -I dts -O dtb -o out/sm7150-samsung-a71-usbhost.dtb /tmp/a71.dts
           KREL=$(make -s kernelrelease)
           echo "$KREL" > out/kernelrelease.txt
           ls -lh out/
