@@ -1633,10 +1633,16 @@ static int venus_suspend_3xx(struct venus_core *core)
 		return ret;
 	}
 
-	ret = readx_poll_timeout(venus_cpu_idle_and_pc_ready, hdev, val, val,
-				 1500, 100 * 1500);
-	if (ret)
+	if (of_device_is_compatible(dev->of_node, "qcom,sm7150-venus"))
+		ret = readx_poll_timeout(venus_cpu_idle_and_pc_ready, hdev,
+					 val, val, 1500, 1000 * 1000);
+	else
+		ret = readx_poll_timeout(venus_cpu_idle_and_pc_ready, hdev,
+					 val, val, 1500, 100 * 1500);
+	if (ret) {
+		dev_err(dev, "wait for pc ready fail (%d)\n", ret);
 		return ret;
+	}
 
 power_off:
 	mutex_lock(&hdev->lock);
