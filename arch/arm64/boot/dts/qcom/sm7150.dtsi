@@ -553,6 +553,18 @@
 			status = "disabled";
 		};
 
+		/* Stock dtbo @46 adds qcom,msm-cdc-pinctrl nodes and points
+		 * the downstream tx/rx macro qcom,*-swr-gpios properties at
+		 * them.  fw_devlink treats those as GPIO specifiers, so give
+		 * the merged nodes a #gpio-cells to avoid the OF warning. */
+		tx_swr_clk_data_pinctrl: tx_swr_clk_data_pinctrl {
+			#gpio-cells = <2>;
+		};
+
+		rx_swr_clk_data_pinctrl: rx_swr_clk_data_pinctrl {
+			#gpio-cells = <2>;
+		};
+
 		/* Remaining ABL overlay redirects: stock dtbo fragments that
 		 * would otherwise mutate modelled mainline nodes (thermal
 		 * zones, DPU, CCI masters, eSE SPI, NFC I2C) target these
