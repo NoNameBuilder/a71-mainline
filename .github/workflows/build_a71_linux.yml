@@ -32,6 +32,8 @@ jobs:
           ./scripts/config --set-str EXTRA_FIRMWARE_DIR ""
           # Enable loadable modules specifically for EVDI v1.15.1 DisplayLink kernel module
           ./scripts/config -e MODULES -e MODULE_UNLOAD
+          # Required built-in for qcom rmtfs_mem (upstream d509937)
+          ./scripts/config -e UIO
           # USB-C Host / OTG Role Switch (for HP Docks, hubs, adapters, keyboards, mice, DisplayLink)
           ./scripts/config -e USB_XHCI_HCD -e USB_XHCI_PLATFORM -e USB_DWC3 -e USB_DWC3_DUAL_ROLE -e USB_ROLE_SWITCH
           # USB-C Dock Storage (Flash drives, external SSDs/HDDs, exFAT/NTFS/VFAT)
