@@ -1,0 +1,42 @@
+name: Build hid-magicmouse.ko for A71 6.18.71
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout exact running kernel commit
+        uses: actions/checkout@v4
+        with:
+          ref: 94b9c98e693cd98758cf30bf6f7e04a7a39746c6
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev gcc-aarch64-linux-gnu python3
+
+      - name: Build hid-magicmouse.ko (~30s)
+        run: |
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          make a71_defconfig
+          ./scripts/config --set-str EXTRA_FIRMWARE ""
+          ./scripts/config --set-str EXTRA_FIRMWARE_DIR ""
+          ./scripts/config -e MODULES -e MODULE_UNLOAD -e UIO
+          ./scripts/config -d LOCALVERSION_AUTO
+          ./scripts/config --set-str LOCALVERSION "-g94b9c98e693c"
+          ./scripts/config -m HID_MAGICMOUSE
+          make olddefconfig
+          make -j$(nproc) modules_prepare
+          touch Module.symvers
+          make -j$(nproc) M=drivers/hid drivers/hid/hid-magicmouse.ko KBUILD_MODPOST_WARN=1
+          mkdir -p out
+          cp drivers/hid/hid-magicmouse.ko out/
+          modinfo out/hid-magicmouse.ko || strings out/hid-magicmouse.ko | grep vermagic
+
+      - name: Upload hid-magicmouse.ko
+        uses: actions/upload-artifact@v4
+        with:
+          name: hid-magicmouse-ko
+          path: out/hid-magicmouse.ko
