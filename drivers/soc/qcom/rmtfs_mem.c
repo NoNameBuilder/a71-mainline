@@ -13,6 +13,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
+#include <linux/uio_driver.h>
 #include <linux/io.h>
 #include <linux/firmware/qcom/qcom_scm.h>
 
@@ -32,6 +33,8 @@ struct qcom_rmtfs_mem {
 	unsigned int client_id;
 
 	u64 perms;
+
+	struct uio_info uio;
 };
 
 static ssize_t qcom_rmtfs_mem_show(struct device *dev,
@@ -278,6 +281,19 @@ static int qcom_rmtfs_mem_probe(struct platform_device *pdev)
 		}
 	}
 
+	rmtfs_mem->uio.name = "rmtfs";
+	rmtfs_mem->uio.version = "0.0.1";
+	rmtfs_mem->uio.mem[0].name = "rmtfs";
+	rmtfs_mem->uio.mem[0].addr = rmtfs_mem->addr;
+	rmtfs_mem->uio.mem[0].size = rmtfs_mem->size;
+	rmtfs_mem->uio.mem[0].memtype = UIO_MEM_PHYS;
+	rmtfs_mem->uio.irq = UIO_IRQ_NONE;
+	ret = uio_register_device(&pdev->dev, &rmtfs_mem->uio);
+	if (ret) {
+		dev_err(&pdev->dev, "failed to register UIO device: %d\n", ret);
+		goto remove_cdev;
+	}
+
 	dev_set_drvdata(&pdev->dev, rmtfs_mem);
 
 	return 0;
@@ -294,6 +310,8 @@ static void qcom_rmtfs_mem_remove(struct platform_device *pdev)
 {
 	struct qcom_rmtfs_mem *rmtfs_mem = dev_get_drvdata(&pdev->dev);
 	struct qcom_scm_vmperm perm;
+
+	uio_unregister_device(&rmtfs_mem->uio);
 
 	if (rmtfs_mem->perms) {
 		perm.vmid = QCOM_SCM_VMID_HLOS;

@@ -558,11 +558,11 @@
 		 * them.  fw_devlink treats those as GPIO specifiers, so give
 		 * the merged nodes a #gpio-cells to avoid the OF warning. */
 		tx_swr_clk_data_pinctrl: tx_swr_clk_data_pinctrl {
-			#gpio-cells = <2>;
+			#gpio-cells = <0>;
 		};
 
 		rx_swr_clk_data_pinctrl: rx_swr_clk_data_pinctrl {
-			#gpio-cells = <2>;
+			#gpio-cells = <0>;
 		};
 
 		/* Remaining ABL overlay redirects: stock dtbo fragments that
