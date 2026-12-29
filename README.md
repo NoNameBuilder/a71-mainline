@@ -19,6 +19,24 @@ Run **real, bare-metal Ubuntu 26.04.1 LTS (GNOME 50 Wayland)** dual-booted along
 
 ---
 
+---
+
+## 💖 Support This Project (Donations)
+
+If this saved you hours of work or brought your old Galaxy A71 back to life as a real Linux desktop, tips are hugely appreciated!
+
+| Coin | Address |
+| --- | --- |
+| **Bitcoin (BTC)** | `bc1qmr340n5gcwmpetfazegr8falz2lqzmhmpqjug8` |
+| **Litecoin (LTC)** | `LT8DYrTykWXr5fSwbv3tqZYXpVMoDZB61d` |
+
+```text
+BTC: bc1qmr340n5gcwmpetfazegr8falz2lqzmhmpqjug8
+LTC: LT8DYrTykWXr5fSwbv3tqZYXpVMoDZB61d
+```
+
+---
+
 ## Hardware Status (Tested Live on `SM-A715F` 8GB/128GB)
 
 | Feature | Status | Notes |
