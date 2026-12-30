@@ -510,12 +510,37 @@ static void wcd_mbhc_adc_detect_plug_type(struct wcd_mbhc *mbhc)
 	}
 }
 
+static int wcd_mbhc_pm_get(struct wcd_mbhc *mbhc)
+{
+	struct device *dev = mbhc->component->dev;
+	int ret;
+
+	ret = pm_runtime_get_sync(dev);
+	if (ret < 0 && ret != -EACCES) {
+		dev_err_ratelimited(dev,
+				    "pm_runtime_get_sync failed in %s, ret %d\n",
+				    __func__, ret);
+		pm_runtime_put_noidle(dev);
+		return ret;
+	}
+
+	return 0;
+}
+
+static void wcd_mbhc_pm_put(struct wcd_mbhc *mbhc)
+{
+	pm_runtime_put_autosuspend(mbhc->component->dev);
+}
+
 static void mbhc_plug_detect_fn(struct work_struct *work)
 {
 	struct wcd_mbhc *mbhc = container_of(work, struct wcd_mbhc, mbhc_plug_detect_work);
 	struct snd_soc_component *component = mbhc->component;
 	enum snd_jack_types jack_type;
 	bool detection_type;
+
+	if (wcd_mbhc_pm_get(mbhc))
+		return;
 
 	mutex_lock(&mbhc->lock);
 
@@ -579,6 +604,7 @@ static void mbhc_plug_detect_fn(struct work_struct *work)
 exit:
 	mbhc->in_swch_irq_handler = false;
 	mutex_unlock(&mbhc->lock);
+	wcd_mbhc_pm_put(mbhc);
 }
 
 static irqreturn_t wcd_mbhc_mech_plug_detect_irq(int irq, void *data)
@@ -673,6 +699,9 @@ static irqreturn_t wcd_mbhc_btn_press_handler(int irq, void *data)
 	int mask;
 	unsigned long msec_val;
 
+	if (wcd_mbhc_pm_get(mbhc))
+		return IRQ_HANDLED;
+
 	mutex_lock(&mbhc->lock);
 	wcd_cancel_btn_work(mbhc);
 	mbhc->is_btn_press = true;
@@ -696,6 +725,7 @@ static irqreturn_t wcd_mbhc_btn_press_handler(int irq, void *data)
 		WARN(1, "Button pressed twice without release event\n");
 done:
 	mutex_unlock(&mbhc->lock);
+	wcd_mbhc_pm_put(mbhc);
 	return IRQ_HANDLED;
 }
 
@@ -703,6 +733,9 @@ static irqreturn_t wcd_mbhc_btn_release_handler(int irq, void *data)
 {
 	struct wcd_mbhc *mbhc = data;
 	int ret;
+
+	if (wcd_mbhc_pm_get(mbhc))
+		return IRQ_HANDLED;
 
 	mutex_lock(&mbhc->lock);
 	if (mbhc->is_btn_press)
@@ -727,6 +760,7 @@ static irqreturn_t wcd_mbhc_btn_release_handler(int irq, void *data)
 	mbhc->buttons_pressed &= ~WCD_MBHC_JACK_BUTTON_MASK;
 exit:
 	mutex_unlock(&mbhc->lock);
+	wcd_mbhc_pm_put(mbhc);
 
 	return IRQ_HANDLED;
 }
@@ -738,8 +772,12 @@ static irqreturn_t wcd_mbhc_hph_ocp_irq(struct wcd_mbhc *mbhc, bool hphr)
 	dev_err(mbhc->dev, "MBHC Over Current on %s detected\n",
 		hphr ? "HPHR" : "HPHL");
 
+	if (wcd_mbhc_pm_get(mbhc))
+		return IRQ_HANDLED;
+
 	wcd_mbhc_write_field(mbhc, WCD_MBHC_OCP_FSM_EN, 0);
 	wcd_mbhc_write_field(mbhc, WCD_MBHC_OCP_FSM_EN, 1);
+	wcd_mbhc_pm_put(mbhc);
 
 	return IRQ_HANDLED;
 }
@@ -1327,6 +1365,9 @@ static irqreturn_t wcd_mbhc_adc_hs_rem_irq(int irq, void *data)
 	unsigned long timeout;
 	int adc_threshold, output_mv, retry = 0;
 
+	if (wcd_mbhc_pm_get(mbhc))
+		return IRQ_HANDLED;
+
 	mutex_lock(&mbhc->lock);
 	timeout = jiffies + msecs_to_jiffies(WCD_FAKE_REMOVAL_MIN_PERIOD_MS);
 	adc_threshold = wcd_mbhc_adc_get_hs_thres(mbhc);
@@ -1361,6 +1402,7 @@ static irqreturn_t wcd_mbhc_adc_hs_rem_irq(int irq, void *data)
 
 exit:
 	mutex_unlock(&mbhc->lock);
+	wcd_mbhc_pm_put(mbhc);
 	return IRQ_HANDLED;
 }
 
@@ -1370,6 +1412,9 @@ static irqreturn_t wcd_mbhc_adc_hs_ins_irq(int irq, void *data)
 	u8 clamp_state;
 	u8 clamp_retry = WCD_MBHC_FAKE_INS_RETRY;
 
+	if (wcd_mbhc_pm_get(mbhc))
+		return IRQ_HANDLED;
+
 	/*
 	 * ADC COMPLETE and ELEC_REM interrupts are both enabled for HEADPHONE,
 	 * need to reject the ADC COMPLETE interrupt which follows ELEC_REM one
@@ -1377,13 +1422,13 @@ static irqreturn_t wcd_mbhc_adc_hs_ins_irq(int irq, void *data)
 	 */
 	if (mbhc->extn_cable_hph_rem == true) {
 		mbhc->extn_cable_hph_rem = false;
-		return IRQ_HANDLED;
+		goto exit;
 	}
 
 	do {
 		clamp_state = wcd_mbhc_read_field(mbhc, WCD_MBHC_IN2P_CLAMP_STATE);
 		if (clamp_state)
-			return IRQ_HANDLED;
+			goto exit;
 		/*
 		 * check clamp for 120ms but at 30ms chunks to leave
 		 * room for other interrupts to be processed
@@ -1400,9 +1445,10 @@ static irqreturn_t wcd_mbhc_adc_hs_ins_irq(int irq, void *data)
 		disable_irq_nosync(mbhc->intr_ids->mbhc_hs_ins_intr);
 		wcd_mbhc_write_field(mbhc, WCD_MBHC_DETECTION_DONE, 1);
 		wcd_mbhc_find_plug_and_report(mbhc, MBHC_PLUG_TYPE_HEADSET);
-		return IRQ_HANDLED;
 	}
 
+exit:
+	wcd_mbhc_pm_put(mbhc);
 	return IRQ_HANDLED;
 }
 
