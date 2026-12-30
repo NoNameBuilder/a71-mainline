@@ -502,12 +502,6 @@ static void dpu_encoder_phys_cmd_enable(struct dpu_encoder_phys *phys_enc)
 
 	dpu_encoder_phys_cmd_enable_helper(phys_enc);
 
-	if (dpu_encoder_phys_cmd_is_sm7150(phys_enc)) {
-		/* Stop bootloader splash autorefresh before panel enable. */
-		dpu_encoder_phys_cmd_enable_te(phys_enc);
-		_dpu_encoder_phys_cmd_connect_te(phys_enc, false);
-	}
-
 	phys_enc->enable_state = DPU_ENC_ENABLED;
 }
 

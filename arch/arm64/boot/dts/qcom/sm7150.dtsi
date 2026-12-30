@@ -246,21 +246,41 @@
 
 			little_cpu_sleep_0: cpu-sleep-0-0 {
 				compatible = "arm,idle-state";
-				idle-state-name = "little-pc";
-				arm,psci-suspend-param = <0x41000013>;
+				idle-state-name = "little-power-collapse";
+				arm,psci-suspend-param = <0x40000003>;
 				entry-latency-us = <549>;
 				exit-latency-us = <901>;
 				min-residency-us = <1774>;
 				local-timer-stop;
 			};
 
+			little_cpu_sleep_1: cpu-sleep-0-1 {
+				compatible = "arm,idle-state";
+				idle-state-name = "little-rail-power-collapse";
+				arm,psci-suspend-param = <0x40000004>;
+				entry-latency-us = <702>;
+				exit-latency-us = <915>;
+				min-residency-us = <4001>;
+				local-timer-stop;
+			};
+
 			big_cpu_sleep_0: cpu-sleep-1-0 {
 				compatible = "arm,idle-state";
-				idle-state-name = "big-pc";
-				arm,psci-suspend-param = <0x41000013>;
+				idle-state-name = "big-power-collapse";
+				arm,psci-suspend-param = <0x40000003>;
 				entry-latency-us = <523>;
 				exit-latency-us = <1244>;
 				min-residency-us = <2207>;
+				local-timer-stop;
+			};
+
+			big_cpu_sleep_1: cpu-sleep-1-1 {
+				compatible = "arm,idle-state";
+				idle-state-name = "big-rail-power-collapse";
+				arm,psci-suspend-param = <0x40000004>;
+				entry-latency-us = <526>;
+				exit-latency-us = <1854>;
+				min-residency-us = <5555>;
 				local-timer-stop;
 			};
 		};
@@ -268,7 +288,23 @@
 		domain-idle-states {
 			cluster_sleep_0: cluster-sleep-0 {
 				compatible = "domain-idle-state";
-				arm,psci-suspend-param = <0x4100c244>;
+				arm,psci-suspend-param = <0x41000044>;
+				entry-latency-us = <2752>;
+				exit-latency-us = <3048>;
+				min-residency-us = <6118>;
+			};
+
+			cluster_sleep_1: cluster-sleep-1 {
+				compatible = "domain-idle-state";
+				arm,psci-suspend-param = <0x41001244>;
+				entry-latency-us = <3638>;
+				exit-latency-us = <4562>;
+				min-residency-us = <8467>;
+			};
+
+			cluster_sleep_2: cluster-sleep-2 {
+				compatible = "domain-idle-state";
+				arm,psci-suspend-param = <0x4100b244>;
 				entry-latency-us = <3263>;
 				exit-latency-us = <6562>;
 				min-residency-us = <9826>;
@@ -295,53 +331,54 @@
 		cpu_pd0: power-domain-cpu0 {
 			#power-domain-cells = <0>;
 			power-domains = <&cluster_pd>;
-			domain-idle-states = <&little_cpu_sleep_0>;
+			domain-idle-states = <&little_cpu_sleep_0 &little_cpu_sleep_1>;
 		};
 
 		cpu_pd1: power-domain-cpu1 {
 			#power-domain-cells = <0>;
 			power-domains = <&cluster_pd>;
-			domain-idle-states = <&little_cpu_sleep_0>;
+			domain-idle-states = <&little_cpu_sleep_0 &little_cpu_sleep_1>;
 		};
 
 		cpu_pd2: power-domain-cpu2 {
 			#power-domain-cells = <0>;
 			power-domains = <&cluster_pd>;
-			domain-idle-states = <&little_cpu_sleep_0>;
+			domain-idle-states = <&little_cpu_sleep_0 &little_cpu_sleep_1>;
 		};
 
 		cpu_pd3: power-domain-cpu3 {
 			#power-domain-cells = <0>;
 			power-domains = <&cluster_pd>;
-			domain-idle-states = <&little_cpu_sleep_0>;
+			domain-idle-states = <&little_cpu_sleep_0 &little_cpu_sleep_1>;
 		};
 
 		cpu_pd4: power-domain-cpu4 {
 			#power-domain-cells = <0>;
 			power-domains = <&cluster_pd>;
-			domain-idle-states = <&little_cpu_sleep_0>;
+			domain-idle-states = <&little_cpu_sleep_0 &little_cpu_sleep_1>;
 		};
 
 		cpu_pd5: power-domain-cpu5 {
 			#power-domain-cells = <0>;
 			power-domains = <&cluster_pd>;
-			domain-idle-states = <&little_cpu_sleep_0>;
+			domain-idle-states = <&little_cpu_sleep_0 &little_cpu_sleep_1>;
 		};
 
 		cpu_pd6: power-domain-cpu6 {
 			#power-domain-cells = <0>;
 			power-domains = <&cluster_pd>;
-			domain-idle-states = <&big_cpu_sleep_0>;
+			domain-idle-states = <&big_cpu_sleep_0 &big_cpu_sleep_1>;
 		};
 
 		cpu_pd7: power-domain-cpu7 {
 			#power-domain-cells = <0>;
 			power-domains = <&cluster_pd>;
-			domain-idle-states = <&big_cpu_sleep_0>;
+			domain-idle-states = <&big_cpu_sleep_0 &big_cpu_sleep_1>;
 		};
 
 		cluster_pd: power-domain-cluster {
 			#power-domain-cells = <0>;
+			domain-idle-states = <&cluster_sleep_0 &cluster_sleep_1 &cluster_sleep_2>;
 		};
 	};
 
@@ -363,8 +400,19 @@
 			no-map;
 		};
 
-		xbl_aop_mem: xbl-aop@85d00000 {
-			reg = <0 0x85d00000 0 0x2ff000>;
+		xbl_mem: xbl@85d00000 {
+			reg = <0 0x85d00000 0 0x200000>;
+			no-map;
+		};
+
+		aop_mem: aop@85f00000 {
+			reg = <0 0x85f00000 0 0x20000>;
+			no-map;
+		};
+
+		aop_cmd_db_mem: aop-cmd-db@85f20000 {
+			compatible = "qcom,cmd-db";
+			reg = <0 0x85f20000 0 0x20000>;
 			no-map;
 		};
 
@@ -375,12 +423,6 @@
 
 		smem_mem: smem@86000000 {
 			reg = <0 0x86000000 0 0x200000>;
-			no-map;
-		};
-
-		cmd_db_mem: cmd-db@c3f000c {
-			compatible = "qcom,sm7150-cmd-db", "qcom,cmd-db";
-			reg = <0 0x0c3f000c 0 0x8>;
 			no-map;
 		};
 
@@ -900,7 +942,9 @@
 					     "ife1",
 					     "top";
 
-			clocks = <&camcc CAMCC_CAMNOC_AXI_CLK>,
+			clocks = <&gcc GCC_CAMERA_HF_AXI_CLK>,
+				 <&gcc GCC_CAMERA_SF_AXI_CLK>,
+				 <&camcc CAMCC_CAMNOC_AXI_CLK>,
 				 <&camcc CAMCC_SLOW_AHB_CLK_SRC>,
 				 <&camcc CAMCC_CPAS_AHB_CLK>,
 				 <&camcc CAMCC_CPHY_RX_CLK_SRC>,
@@ -933,7 +977,9 @@
 				 <&camcc CAMCC_IFE_LITE_CSID_CLK_SRC>,
 				 <&camcc CAMCC_IFE_0_AXI_CLK>,
 				 <&camcc CAMCC_IFE_1_AXI_CLK>;
-			clock-names = "camnoc_axi",
+			clock-names = "gcc_axi_hf",
+				      "gcc_axi_sf",
+				      "camnoc_axi",
 				      "slow_ahb_src",
 				      "cpas_ahb",
 				      "cphy_rx_src",
@@ -3785,45 +3831,47 @@
 					#address-cells = <1>;
 					#size-cells = <0>;
 
-					/* Stock ADSP cbs 10-15, streams 0x1b23-0x1b28. */
-					compute-cb@10 {
+					compute-cb@3 {
 						compatible = "qcom,fastrpc-compute-cb";
-						reg = <10>;
+						reg = <3>;
 						iommus = <&apps_smmu 0x1b23 0x0>;
+						dma-coherent;
 					};
 
-					compute-cb@11 {
+					compute-cb@4 {
 						compatible = "qcom,fastrpc-compute-cb";
-						reg = <11>;
+						reg = <4>;
 						iommus = <&apps_smmu 0x1b24 0x0>;
+						dma-coherent;
 					};
 
-					compute-cb@12 {
+					compute-cb@5 {
 						compatible = "qcom,fastrpc-compute-cb";
-						reg = <12>;
+						reg = <5>;
 						iommus = <&apps_smmu 0x1b25 0x0>;
+						dma-coherent;
 					};
 
-					compute-cb@13 {
+					compute-cb@6 {
 						compatible = "qcom,fastrpc-compute-cb";
-						reg = <13>;
+						reg = <6>;
 						iommus = <&apps_smmu 0x1b26 0x0>;
+						dma-coherent;
 					};
 
-					compute-cb@14 {
+					compute-cb@7 {
 						compatible = "qcom,fastrpc-compute-cb";
-						reg = <14>;
+						reg = <7>;
 						iommus = <&apps_smmu 0x1b27 0x0>;
+						dma-coherent;
 					};
 
-					compute-cb@15 {
+					compute-cb@8 {
 						compatible = "qcom,fastrpc-compute-cb";
-						reg = <15>;
+						reg = <8>;
+						qcom,nsessions = <3>;
 						iommus = <&apps_smmu 0x1b28 0x0>;
-					};
-
-					qcom-sensors {
-						compatible = "qcom,adsp-sensors";
+						dma-coherent;
 					};
 				};
 			};
@@ -3886,6 +3934,7 @@
 					reg = <1>;
 					iommus = <&apps_smmu 0x1421 0x0>,
 						 <&apps_smmu 0x1441 0x0>;
+					dma-coherent;
 				};
 
 				compute-cb@2 {
@@ -3893,6 +3942,7 @@
 					reg = <2>;
 					iommus = <&apps_smmu 0x1422 0x0>,
 						 <&apps_smmu 0x1442 0x0>;
+					dma-coherent;
 				};
 
 				compute-cb@3 {
@@ -3900,6 +3950,7 @@
 					reg = <3>;
 					iommus = <&apps_smmu 0x1423 0x0>,
 						 <&apps_smmu 0x1443 0x0>;
+					dma-coherent;
 				};
 
 				compute-cb@4 {
@@ -3907,6 +3958,7 @@
 					reg = <4>;
 					iommus = <&apps_smmu 0x1424 0x0>,
 						 <&apps_smmu 0x1444 0x0>;
+					dma-coherent;
 				};
 
 				compute-cb@5 {
@@ -3914,12 +3966,14 @@
 					reg = <5>;
 					iommus = <&apps_smmu 0x1425 0x0>,
 						 <&apps_smmu 0x1445 0x0>;
+					dma-coherent;
 				};
 
 				compute-cb@6 {
 					compatible = "qcom,fastrpc-compute-cb";
 					reg = <6>;
 					iommus = <&apps_smmu 0x1406 0x60>;
+					dma-coherent;
 				};
 			};
 		};
@@ -3974,7 +4028,7 @@
 	vamacro: codec@62f20000 {
 		compatible = "qcom,sm7150-lpass-va-macro";
 		reg = <0 0x62f20000 0 0x1000>;
-		clocks = <&q6afecc LPASS_CLK_ID_VA_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+		clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 			 <&q6afecc LPASS_HW_MACRO_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
 		/* No DCODEC vote: A71 downstream never votes block 4 and this
 		 * DSP rejects it (ADSP_EUNSUPPORTED). Macro drivers get "dcodec"
@@ -4015,25 +4069,26 @@
 	swr2: soundwire@62ed0000 {
 		reg = <0 0x62ed0000 0 0x2000>;
 		compatible = "qcom,soundwire-v1.5.1";
-		interrupts = <GIC_SPI 296 IRQ_TYPE_LEVEL_HIGH>;
-		interrupt-names = "core";
+		interrupts = <GIC_SPI 296 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 500 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "core", "wakeup";
 		status = "disabled";
 
 		clocks = <&txmacro>;
 		clock-names = "iface";
 		label = "TX";
 
-		qcom,din-ports = <5>;
-		qcom,dout-ports = <0>;
-		qcom,ports-sinterval-low =	/bits/ 8 <0xff 0x01 0x01 0x03 0x03>;
-		qcom,ports-offset1 =		/bits/ 8 <0xff 0x01 0x00 0x02 0x00>;
-		qcom,ports-offset2 =		/bits/ 8 <0xff 0x00 0x00 0x00 0x00>;
-		qcom,ports-block-pack-mode =	/bits/ 8 <0xff 0xff 0xff 0xff 0xff>;
-		qcom,ports-hstart =		/bits/ 8 <0xff 0xff 0xff 0xff 0xff>;
-		qcom,ports-hstop =		/bits/ 8 <0xff 0xff 0xff 0xff 0xff>;
-		qcom,ports-word-length =	/bits/ 8 <0xff 0xff 0xff 0xff 0xff>;
-		qcom,ports-block-group-count =	/bits/ 8 <0xff 0xff 0xff 0xff 0xff>;
-		qcom,ports-lane-control =	/bits/ 8 <0xff 0x00 0x01 0x00 0x01>;
+		qcom,din-ports = <6>;
+		qcom,dout-ports = <1>;
+		qcom,ports-sinterval-low =	/bits/ 8 <0xff 0x01 0x01 0x03 0x03 0xff 0xff>;
+		qcom,ports-offset1 =		/bits/ 8 <0xff 0x01 0x00 0x01 0x00 0xff 0xff>;
+		qcom,ports-offset2 =		/bits/ 8 <0xff 0x00 0x00 0x00 0x00 0xff 0xff>;
+		qcom,ports-block-pack-mode =	/bits/ 8 <0xff 0xff 0xff 0xff 0xff 0xff 0xff>;
+		qcom,ports-hstart =		/bits/ 8 <0xff 0xff 0xff 0xff 0xff 0xff 0xff>;
+		qcom,ports-hstop =		/bits/ 8 <0xff 0xff 0xff 0xff 0xff 0xff 0xff>;
+		qcom,ports-word-length =	/bits/ 8 <0xff 0xff 0xff 0xff 0xff 0xff 0xff>;
+		qcom,ports-block-group-count =	/bits/ 8 <0xff 0xff 0xff 0xff 0xff 0xff 0xff>;
+		qcom,ports-lane-control =	/bits/ 8 <0xff 0x00 0x01 0x00 0x01 0xff 0xff>;
 		#sound-dai-cells = <1>;
 		#address-cells = <2>;
 		#size-cells = <0>;
@@ -4067,18 +4122,18 @@
 		clocks = <&rxmacro>;
 		clock-names = "iface";
 		label = "RX";
-		qcom,din-ports = <0>;
-		qcom,dout-ports = <5>;
+		qcom,din-ports = <1>;
+		qcom,dout-ports = <6>;
 
-		qcom,ports-sinterval-low =	/bits/ 8 <0x03 0x1f 0x1f 0x07 0x00>;
-		qcom,ports-offset1 =		/bits/ 8 <0x00 0x00 0x0b 0x01 0x00>;
-		qcom,ports-offset2 =		/bits/ 8 <0x00 0x00 0x0b 0x00 0x00>;
-		qcom,ports-hstart =		/bits/ 8 <0xff 0x03 0xff 0xff 0xff>;
-		qcom,ports-hstop =		/bits/ 8 <0xff 0x06 0xff 0xff 0xff>;
-		qcom,ports-word-length =	/bits/ 8 <0x01 0x07 0x04 0xff 0xff>;
-		qcom,ports-block-pack-mode =	/bits/ 8 <0xff 0x00 0x01 0xff 0xff>;
-		qcom,ports-lane-control =	/bits/ 8 <0x01 0x00 0x00 0x00 0x00>;
-		qcom,ports-block-group-count =	/bits/ 8 <0xff 0xff 0xff 0xff 0x00>;
+		qcom,ports-sinterval-low =	/bits/ 8 <0x03 0x1f 0x1f 0x07 0x00 0xff 0xff>;
+		qcom,ports-offset1 =		/bits/ 8 <0x00 0x00 0x0b 0x01 0x00 0xff 0xff>;
+		qcom,ports-offset2 =		/bits/ 8 <0x00 0x00 0x0b 0x00 0x00 0xff 0xff>;
+		qcom,ports-hstart =		/bits/ 8 <0xff 0x03 0xff 0xff 0xff 0xff 0xff>;
+		qcom,ports-hstop =		/bits/ 8 <0xff 0x06 0xff 0xff 0xff 0xff 0xff>;
+		qcom,ports-word-length =	/bits/ 8 <0x01 0x07 0x04 0xff 0xff 0xff 0xff>;
+		qcom,ports-block-pack-mode =	/bits/ 8 <0xff 0x00 0x01 0xff 0xff 0xff 0xff>;
+		qcom,ports-lane-control =	/bits/ 8 <0x01 0x00 0x00 0x00 0x00 0xff 0xff>;
+		qcom,ports-block-group-count =	/bits/ 8 <0xff 0xff 0xff 0xff 0x00 0xff 0xff>;
 
 		#sound-dai-cells = <1>;
 		#address-cells = <2>;
@@ -4139,6 +4194,9 @@
 		gpio-controller;
 		#gpio-cells = <2>;
 		gpio-ranges = <&lpass_tlmm 0 0 32>;
+		/* Pins 0-7 and 12-17 are not wired to audio; avoid reading the
+		 * first LPI TLMM page during gpiochip_add, which wedges the bus. */
+		gpio-reserved-ranges = <0 8>, <12 6>, <25 1>, <30 2>;
 
 		tx_swr_active: tx-swr-active-state {
 			clk-pins {
@@ -4336,7 +4394,7 @@
 			function = "gpio";
 			drive-strength = <16>;
 			bias-disable;
-			output-low;
+			output-high;
 		};
 	};
 

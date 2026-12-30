@@ -2419,6 +2419,22 @@ static int stall_checks(struct drm_crtc *crtc, bool nonblock)
 	return ret < 0 ? ret : 0;
 }
 
+static int stall_for_fake_commit(struct drm_device *dev,
+				 struct drm_crtc_commit *commit)
+{
+	long ret;
+
+	if (!commit || commit->crtc)
+		return 0;
+
+	ret = wait_for_completion_interruptible_timeout(&commit->hw_done,
+							10 * HZ);
+	if (ret == 0)
+		drm_err(dev, "fake commit hw_done timed out\n");
+
+	return ret < 0 ? ret : 0;
+}
+
 static void release_crtc_commit(struct completion *completion)
 {
 	struct drm_crtc_commit *commit = container_of(completion,
@@ -2455,6 +2471,7 @@ crtc_or_fake_commit(struct drm_atomic_state *state, struct drm_crtc *crtc)
 			return NULL;
 
 		init_commit(state->fake_commit, NULL);
+		complete_all(&state->fake_commit->flip_done);
 	}
 
 	return state->fake_commit;
@@ -2582,6 +2599,10 @@ int drm_atomic_helper_setup_commit(struct drm_atomic_state *state,
 			return -EBUSY;
 		}
 
+		ret = stall_for_fake_commit(state->dev, old_conn_state->commit);
+		if (ret)
+			return ret;
+
 		/* Always track connectors explicitly for e.g. link retraining. */
 		commit = crtc_or_fake_commit(state, new_conn_state->crtc ?: old_conn_state->crtc);
 		if (!commit)
@@ -2603,6 +2624,10 @@ int drm_atomic_helper_setup_commit(struct drm_atomic_state *state,
 
 			return -EBUSY;
 		}
+
+		ret = stall_for_fake_commit(state->dev, old_plane_state->commit);
+		if (ret)
+			return ret;
 
 		/* Always track planes explicitly for async pageflip support. */
 		commit = crtc_or_fake_commit(state, new_plane_state->crtc ?: old_plane_state->crtc);

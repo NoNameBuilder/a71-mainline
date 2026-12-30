@@ -279,7 +279,7 @@ static int qcom_pas_start(struct rproc *rproc)
 	struct qcom_pas *pas = rproc->priv;
 	int ret;
 
-	if (pas->qmp)
+	if (pas->qmp && strcmp(pas->info_name, "modem"))
 		qmp_send(pas->qmp, "{class: image, res: load_state, name: %s, val: on}",
 			 pas->info_name);
 
@@ -438,7 +438,7 @@ static int qcom_pas_stop(struct rproc *rproc)
 	if (pas->smem_host_id)
 		ret = qcom_smem_bust_hwspin_lock_by_host(pas->smem_host_id);
 
-	if (pas->qmp)
+	if (pas->qmp && strcmp(pas->info_name, "modem"))
 		qmp_send(pas->qmp, "{class: image, res: load_state, name: %s, val: off}",
 			 pas->info_name);
 
@@ -953,7 +953,7 @@ static const struct qcom_pas_data sm7150_adsp_resource = {
 	.pas_id = 1,
 	.smem_host_id = 2,
 	.minidump_id = 5,
-	.auto_boot = false,
+	.auto_boot = true,
 	.recovery_disabled = false,
 	.keep_proxy_pds = true,
 	.proxy_pd_names = (char*[]){

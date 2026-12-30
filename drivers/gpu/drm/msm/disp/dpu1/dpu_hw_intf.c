@@ -549,20 +549,27 @@ static void dpu_hw_intf_disable_autorefresh(struct dpu_hw_intf *intf,
 	dpu_hw_intf_connect_external_te(intf, false);
 	dpu_hw_intf_setup_autorefresh_config(intf, 0, false);
 
-	do {
-		udelay(DPU_ENC_MAX_POLL_TIMEOUT_US);
-		if ((trial * DPU_ENC_MAX_POLL_TIMEOUT_US)
-				> (KICKOFF_TIMEOUT_MS * USEC_PER_MSEC)) {
-			DPU_ERROR("enc%d intf%d disable autorefresh failed\n",
-				  encoder_id, intf->idx - INTF_0);
-			break;
-		}
+	/* SM7150 bootloader splash leaves INTF line count mid-frame when idle;
+	 * waiting for it to reach a boundary only times out. The autorefresh
+	 * config is already stopped, so reconnect TE and continue.
+	 */
+	if (!(intf->mdss_ver && intf->mdss_ver->core_major_ver == 5 &&
+	      intf->mdss_ver->core_minor_ver == 2)) {
+		do {
+			udelay(DPU_ENC_MAX_POLL_TIMEOUT_US);
+			if ((trial * DPU_ENC_MAX_POLL_TIMEOUT_US)
+					> (KICKOFF_TIMEOUT_MS * USEC_PER_MSEC)) {
+				DPU_ERROR("enc%d intf%d disable autorefresh failed\n",
+					  encoder_id, intf->idx - INTF_0);
+				break;
+			}
 
-		trial++;
+			trial++;
 
-		dpu_hw_intf_get_vsync_info(intf, &info);
-	} while (info.wr_ptr_line_count > 0 &&
-		 info.wr_ptr_line_count < vdisplay);
+			dpu_hw_intf_get_vsync_info(intf, &info);
+		} while (info.wr_ptr_line_count > 0 &&
+			 info.wr_ptr_line_count < vdisplay);
+	}
 
 	dpu_hw_intf_connect_external_te(intf, true);
 

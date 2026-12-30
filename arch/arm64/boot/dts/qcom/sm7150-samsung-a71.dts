@@ -13,6 +13,7 @@
 #include <dt-bindings/iio/qcom,spmi-vadc.h>
 #include <dt-bindings/input/linux-event-codes.h>
 #include <dt-bindings/media/video-interfaces.h>
+#include <dt-bindings/pwm/pwm.h>
 #include <dt-bindings/leds/common.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
 #include <dt-bindings/usb/pd.h>
@@ -72,14 +73,10 @@
 		};
 	};
 
-	/*
-	 * 6 GiB variant. The Samsung bootloader does not populate /memory, so
-	 * the size is stated here; the 8 GiB variants simply lose the last
-	 * 2 GiB instead of failing to boot.
-	 */
 	memory@80000000 {
 		device_type = "memory";
-		reg = <0 0x80000000 1 0x80000000>;
+		/* The bootloader fills in the actual memory ranges. */
+		reg = <0x0 0x80000000 0x0 0x0>;
 	};
 	thermal-zones {
 		aoss-0-thermal {
@@ -1036,7 +1033,7 @@
 		bias-disable;
 	};
 
-	/* Stock grip-sub interrupt: PM6150L GPIO6, normal input. */
+	/* Stock grip sub interrupt: PM6150L GPIO6, normal input. */
 	grip_sub_int_default: grip-sub-int-default-state {
 		pins = "gpio6";
 		function = "normal";
@@ -1241,9 +1238,8 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&charger_i2c_default>;
 
-		/* S2MU106 MFD at 0x3D on the charger I2C bus; IRQ on
-		 * TLMM68 active-low. Bus ACK and IRQ polarity are not
-		 * yet verified on hardware.
+		/* S2MU107 charger slave at 0x3D; IRQ on TLMM68 active-low.
+		 * The S2MU107 MFD/FLED block is at 0x3A below.
 		 */
 		s2mu106: s2mu106@3D {
 			compatible = "samsung,s2mu106mfd";
@@ -1257,35 +1253,28 @@
 				battery,chg_float_voltage = <4350>;
 				monitored-battery = <&battery_data>;
 			};
+		};
 
-			/*
-			 * S2MU106 FLED. Vendor leds-s2mu106 registers the
-			 * LED class from the MFD platform child and drives
-			 * FLED registers (0x53/0x54/0x5c...) through the
-			 * parent @0x3d i2c client. The stock 12c@13
-			 * flash_led node at reg 0x74 has no ACK on the
-			 * device (i2cget 0x74 fails; vendor i2c probe sees
-			 * g_fled_data already set and never touches 0x74).
-			 * Keep the standalone @0x74 node disabled; use this
-			 * shared-client platform child. Live register state
-			 * (0x53..0x67, 0x99) matches this S2MU106 path.
-			 */
-			s2mu106_fled: s2mu106-fled {
-				compatible = "qcom,s2mu106-fled";
-				flash-gpios = <&tlmm 22 GPIO_ACTIVE_HIGH>;
-				torch-gpios = <&tlmm 24 GPIO_ACTIVE_HIGH>;
-				pinctrl-names = "default", "sleep";
-				pinctrl-0 = <&cam_flash_active &cam_torch_active>;
-				pinctrl-1 = <&cam_flash_suspend &cam_torch_suspend>;
-				status = "okay";
+		/* S2MU107 FLED at 0x3A (7-bit address; the stock flash_led
+		 * node's 0x74 is the 8-bit address). The FLED registers live
+		 * on this client, not on the 0x3D charger slave.
+		 */
+		s2mu107_fled: s2mu107-fled@3A {
+			compatible = "qcom,s2mu107-fled";
+			reg = <0x3a>;
+			flash-gpios = <&tlmm 22 GPIO_ACTIVE_HIGH>;
+			torch-gpios = <&tlmm 24 GPIO_ACTIVE_HIGH>;
+			pinctrl-names = "default", "sleep";
+			pinctrl-0 = <&cam_flash_active &cam_torch_active>;
+			pinctrl-1 = <&cam_flash_suspend &cam_torch_suspend>;
+			status = "okay";
 
-				led-0 {
-					function = LED_FUNCTION_FLASH;
-					color = <LED_COLOR_ID_WHITE>;
-					function-enumerator = <0>;
-					led-max-microamp = <300000>;
-					flash-max-microamp = <1400000>;
-				};
+			led-0 {
+				function = LED_FUNCTION_FLASH;
+				color = <LED_COLOR_ID_WHITE>;
+				function-enumerator = <0>;
+				led-max-microamp = <320000>;
+				flash-max-microamp = <1400000>;
 			};
 		};
 
@@ -1800,10 +1789,11 @@
 
 &tlmm {
 	/*
-	 * GPIOs 0-3 are secure/masked on stock; 108-109 are not wired out.
-	 * Reserve them so gpiolib never touches their registers.
+	 * GPIOs 0-3, 59-62 and 83-84 are secure/masked on stock; 108-109 are
+	 * not wired out. Reserve them so gpiolib/pinctrl never touches their
+	 * registers (a non-secure read of the secure pins aborts).
 	 */
-	gpio-reserved-ranges = <0 4>, <108 2>;
+	gpio-reserved-ranges = <0 4>, <59 4>, <83 2>, <108 2>;
 
 	qup_uart0_default: qup-uart0-default-state {
 		tx-pins {
@@ -2401,8 +2391,11 @@
 };
 
 &ufs_mem_hc {
+	vdd-hba-supply = <&pm6150_l19>;
 	vcc-supply = <&pm6150_l19>;
+	vccq-supply = <&pm6150_l12>;
 	vccq2-supply = <&pm6150_l12>;
+	vccq-max-microamp = <0x927c0>;
 	/* Stock overlay values; silences ufshcd_populate_vreg warnings. */
 	vcc-max-microamp = <0x927c0>;
 	vccq2-max-microamp = <0x927c0>;
@@ -2420,7 +2413,7 @@
 /* Venus firmware comes from stock BL NON-HLOS (lib/firmware/qcom/venus-5.4/);
  * video_mem matches its ELF span. */
 &venus {
-	firmware-name = "qcom/venus-5.4/venus.mdt";
+	firmware-name = "qcom/venus-5.4/venus.mbn";
 	status = "okay";
 };
 
@@ -2629,11 +2622,9 @@
 	linux,code = <KEY_VOLUMEDOWN>;
 };
 
-/* Stock qpnp-vibrator-ldo @5300 on PM6150 (SID 1): the stock kernel
- * drives haptics through this VIB LDO (VSET/EN, 3.3 V nominal). The
- * PM6150L PWM path was unused and failed probe in stock due to the
- * grip_sub IRQ owning GPIO6. Use the mainline pmi632/pm6150 FF
- * vibrator driver, which drives the same LDO directly.
+/* Stock vibrator: PM6150 VIB LDO at 0x5300. Upstream pm8xxx-vibrator
+ * (qcom,pm6150-vib / qcom,pmi632-vib) drives the LDO voltage directly
+ * for FF intensity, matching the stock pmi632 register layout.
  */
 &pm6150_vib {
 	status = "okay";
@@ -3177,12 +3168,12 @@
 		ti,vmon-slot-no = <2>;
 
 		/*
-		 * Stock ti,reset-gpio and the touch reset are both TLMM8.
-		 * Mainline gpiod requests are exclusive: stmfts keeps TLMM8
-		 * (its probe fails hard on -EBUSY), so tas2562 gets no
-		 * shutdown gpio (driver tolerates NULL) and rides the
-		 * touch-controller reset pulses on the shared net.
+		 * Stock overlay provides ti,reset-gpio = <&tlmm 8 ...>;
+		 * mainline tas2562 uses the shutdown-gpios binding for the
+		 * same SDZ pin. Without driving it high the amp stays in
+		 * shutdown and all I2C register reads return -ENXIO.
 		 */
+		shutdown-gpios = <&tlmm 8 GPIO_ACTIVE_HIGH>;
 
 		/* No pinctrl here: MI2S mux owned by a71_snd (below).
 		 * Double-select of one state hard-fails -EINVAL for
@@ -3213,15 +3204,14 @@
 &q6asmdai {
 	dai@0 {
 		reg = <MSM_FRONTEND_DAI_MULTIMEDIA1>;
+		direction = <Q6ASM_DAI_RX>;
 	};
 
 	dai@1 {
 		reg = <MSM_FRONTEND_DAI_MULTIMEDIA2>;
+		direction = <Q6ASM_DAI_TX>;
 	};
 
-	dai@2 {
-		reg = <MSM_FRONTEND_DAI_MULTIMEDIA3>;
-	};
 };
 
 /*
@@ -3249,17 +3239,13 @@
 	status = "okay";
 
 	zap-shader {
-		firmware-name = "a615_zap.mdt";
+		firmware-name = "qcom/a615_zap.mdt";
 	};
 };
 
 &remoteproc_adsp {
 	firmware-name = "adsp.mdt";
 	status = "okay";
-};
-
-&fastrpc_adsp {
-	status = "disabled";
 };
 
 &apr_adsp {
@@ -3272,7 +3258,7 @@
 };
 
 &remoteproc_mpss {
-	firmware-name = "modem.mdt";
+	firmware-name = "qcom/sm7150/samsung/a71/modem.mdt";
 	status = "okay";
 };
 
@@ -3343,6 +3329,7 @@
 };
 
 &vamacro {
+	vdd-micb-supply = <&pm6150l_bob>;
 	status = "okay";
 };
 
@@ -3359,7 +3346,7 @@
 		 * entries and loops over this count unclamped (12-byte
 		 * upstream qcm6490 value writes 1 entry past the array).
 		 */
-		qcom,tx-channel-mapping = /bits/ 8 <1 2 1 1 2 3 3 4 1 2 3>;
+		qcom,tx-channel-mapping = /bits/ 8 <1 1 1 1 2 3 3 4 1 2 3>;
 	};
 };
 
@@ -3429,12 +3416,13 @@ a71_snd: sound {
 	pinctrl-names = "default", "sleep";
 	pinctrl-0 = <&sec_mi2s_active>;
 	pinctrl-1 = <&sec_mi2s_sleep>;
+
 	/*
-	 * Only routes whose widgets exist in mainline wcd937x
-	 * (AMIC1-4, MIC BIAS1-3, ADC1-3_OUTPUT, DMIC1-6_OUTPUT).
-	 * The sm8250/wcd938x template extras (AMIC5, MIC BIAS4,
-	 * ADC4_OUTPUT, DMIC7/8_OUTPUT) are not created by the
-	 * wcd937x driver and only produced dead-route warnings.
+	 * Routes for the WCD9370 widgets present on this A71 (AMIC1-3,
+	 * MIC BIAS1-3, ADC1-3_OUTPUT). AMIC4 and DMIC*_OUTPUT only exist
+	 * when the WCD9375 variant is detected at runtime; listing them
+	 * here makes snd_soc_bind_card() fail with -ENODEV and leaves the
+	 * whole card unregistered.
 	 */
 	audio-routing =
 		"IN1_HPHL", "HPHL_OUT",
@@ -3442,16 +3430,8 @@ a71_snd: sound {
 		"AMIC1", "MIC BIAS1",
 		"AMIC2", "MIC BIAS2",
 		"AMIC3", "MIC BIAS3",
-		"AMIC4", "MIC BIAS3",
 		"TX SWR_ADC0", "ADC1_OUTPUT",
-		"TX SWR_ADC1", "ADC2_OUTPUT",
-		"TX SWR_ADC2", "ADC3_OUTPUT",
-		"TX SWR_DMIC0", "DMIC1_OUTPUT",
-		"TX SWR_DMIC1", "DMIC2_OUTPUT",
-		"TX SWR_DMIC2", "DMIC3_OUTPUT",
-		"TX SWR_DMIC3", "DMIC4_OUTPUT",
-		"TX SWR_DMIC4", "DMIC5_OUTPUT",
-		"TX SWR_DMIC5", "DMIC6_OUTPUT";
+		"TX SWR_ADC2", "ADC2_OUTPUT";
 
 	mm1-dai-link {
 		link-name = "MultiMedia1";
@@ -3464,20 +3444,6 @@ a71_snd: sound {
 		link-name = "MultiMedia2";
 		cpu {
 			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
-		};
-	};
-
-	mm3-dai-link {
-		link-name = "MultiMedia3";
-		cpu {
-			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
-		};
-	};
-
-	voice-dai-link {
-		link-name = "VoiceMMode1";
-		cpu {
-			sound-dai = <&q6voicemvm 0>;
 		};
 	};
 
@@ -3501,7 +3467,7 @@ a71_snd: sound {
 		};
 
 		codec {
-			sound-dai = <&wcd937x 1>, <&swr2 0>, <&txmacro 0>;
+			sound-dai = <&wcd937x 1>, <&swr2 1>, <&txmacro 0>;
 		};
 		platform {
 			sound-dai = <&q6routing>;
@@ -3539,6 +3505,7 @@ a71_snd: sound {
 
 		codec {
 			sound-dai = <&tas2562>;
+			qcom,codec-node-path = "/soc/geniqup@8c0000/i2c@880000/tas2562@4c";
 		};
 	};
 
@@ -3554,6 +3521,7 @@ a71_snd: sound {
 
 		codec {
 			sound-dai = <&tas2562>;
+			qcom,codec-node-path = "/soc/geniqup@8c0000/i2c@880000/tas2562@4c";
 		};
 	};
 
@@ -3591,6 +3559,9 @@ a71_snd: sound {
 };
 
 &camss {
+	vdd-csiphy-0p9-supply = <&pm6150_l4>;
+	vdd-csiphy-1p2-supply = <&pm6150l_l3>;
+	refgen-supply = <&refgen>;
 	status = "okay";
 };
 
@@ -3691,6 +3662,8 @@ a71_snd: sound {
 		pinctrl-names = "default", "sleep";
 		pinctrl-0 = <&cam_sensor_mclk1_active &cam_sensor_front_active>;
 		pinctrl-1 = <&cam_sensor_mclk1_sleep &cam_sensor_front_sleep>;
+		/* Front module EEPROM (QSC calibration) sits on CCI1 master0. */
+		sony,qsc-i2c-bus = <&cci1_i2c0>;
 		rotation = <270>;
 
 		port {
@@ -3698,6 +3671,7 @@ a71_snd: sound {
 				remote-endpoint = <&camss_port1_ep>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
 				data-lanes = <0 1 2 3>;
+				link-frequencies = /bits/ 64 <1028000000 1108000000>;
 			};
 		};
 	};
@@ -3761,5 +3735,14 @@ a71_snd: sound {
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges;
+	};
+};
+
+&reserved_memory {
+	/* Stock DTBO fragment@97 adds a 600 MiB recyclable ION heap that
+	 * mainline has no user for; keep the node so the overlay merges,
+	 * but leave it disabled so the memory stays available to Linux. */
+	camera_mem_region {
+		status = "disabled";
 	};
 };

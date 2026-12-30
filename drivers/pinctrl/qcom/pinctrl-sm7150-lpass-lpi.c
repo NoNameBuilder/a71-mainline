@@ -62,6 +62,14 @@ static const struct pinctrl_pin_desc sm7150_lpi_pins[] = {
 	PINCTRL_PIN(31, "gpio31"),
 };
 
+static const char * const gpio_groups[] = {
+	"gpio0", "gpio1", "gpio2", "gpio3", "gpio4", "gpio5", "gpio6", "gpio7",
+	"gpio8", "gpio9", "gpio10", "gpio11", "gpio12", "gpio13", "gpio14",
+	"gpio15", "gpio16", "gpio17", "gpio18", "gpio19", "gpio20", "gpio21",
+	"gpio22", "gpio23", "gpio24", "gpio25", "gpio26", "gpio27", "gpio28",
+	"gpio29", "gpio30", "gpio31",
+};
+
 static const char * const dmic01_clk_groups[] = { "gpio26" };
 static const char * const dmic01_data_groups[] = { "gpio27" };
 static const char * const dmic23_clk_groups[] = { "gpio28" };
@@ -111,6 +119,7 @@ static const struct lpi_pingroup sm7150_groups[] = {
 };
 
 static const struct lpi_function sm7150_functions[] = {
+	LPI_FUNCTION(gpio),
 	LPI_FUNCTION(dmic01_clk),
 	LPI_FUNCTION(dmic01_data),
 	LPI_FUNCTION(dmic23_clk),

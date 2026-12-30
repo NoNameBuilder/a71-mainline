@@ -442,7 +442,7 @@ static void rpmh_regulator_round_fixed_voltage(struct rpmh_vreg *vreg,
 	if (nearest < 0 || nearest == voltage)
 		return;
 
-	dev_warn(vreg->dev, "%pOFn: fixed voltage %duV unsupported, using %duV\n",
+	dev_dbg(vreg->dev, "%pOFn: fixed voltage %duV unsupported, using %duV\n",
 		 dev_of_node(vreg->dev), voltage, nearest);
 	constraints->min_uV = nearest;
 	constraints->max_uV = nearest;

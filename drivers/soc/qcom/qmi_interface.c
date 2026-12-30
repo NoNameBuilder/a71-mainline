@@ -14,8 +14,7 @@
 #include <linux/workqueue.h>
 #include <trace/events/sock.h>
 #include <linux/soc/qcom/qmi.h>
-static atomic_t qmi_dbg_cnt = ATOMIC_INIT(0);
-#define qmi_dbg(fmt, ...) do { if (atomic_inc_return(&qmi_dbg_cnt) < 400) pr_info("DBG " fmt, ##__VA_ARGS__); } while (0)
+#define qmi_dbg(fmt, ...)	pr_debug(fmt, ##__VA_ARGS__)
 
 static struct socket *qmi_sock_create(struct qmi_handle *qmi,
 				      struct sockaddr_qrtr *sq);
@@ -50,6 +49,9 @@ static void qmi_recv_new_server(struct qmi_handle *qmi,
 	if (!svc)
 		return;
 
+	if (service == 0x45)
+		pr_info("QMI WLFW new server node=%u port=%u instance=%u\n",
+			node, port, instance);
 	svc->service = service;
 	svc->version = instance & 0xff;
 	svc->instance = instance >> 8;

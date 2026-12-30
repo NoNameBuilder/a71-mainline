@@ -295,7 +295,45 @@ int qcom_snd_parse_of(struct snd_soc_card *card)
 		}
 
 		if (codec) {
-			ret = snd_soc_of_get_dai_link_codecs(dev, codec, link);
+			const char *codec_path;
+
+			if (!of_property_read_string(codec, "qcom,codec-node-path",
+						     &codec_path)) {
+				struct snd_soc_dai_link_component *component;
+				struct of_phandle_args codec_args = {};
+				struct device_node *codec_np;
+
+				codec_np = of_find_node_by_path(codec_path);
+				if (!codec_np) {
+					ret = -ENODEV;
+					goto err;
+				}
+
+				component = devm_kcalloc(dev, 1, sizeof(*component),
+							 GFP_KERNEL);
+				if (!component) {
+					of_node_put(codec_np);
+					ret = -ENOMEM;
+					goto err;
+				}
+
+				codec_args.np = codec_np;
+				ret = snd_soc_get_dlc(&codec_args, component);
+				if (!ret)
+					component->dai_name = devm_kstrdup_const(dev,
+										 component->dai_name,
+										 GFP_KERNEL);
+				if (ret || !component->dai_name) {
+					of_node_put(codec_np);
+					ret = ret ?: -ENOMEM;
+					goto err;
+				}
+
+				link->codecs = component;
+				link->num_codecs = 1;
+			} else {
+				ret = snd_soc_of_get_dai_link_codecs(dev, codec, link);
+			}
 			if (ret < 0) {
 				dev_err_probe(card->dev, ret,
 					      "%s: codec dai not found\n", link->name);

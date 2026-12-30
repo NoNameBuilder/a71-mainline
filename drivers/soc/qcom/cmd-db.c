@@ -338,29 +338,6 @@ static const struct file_operations cmd_db_debugfs_ops = {
 	.release = single_release,
 };
 
-/*
- * SM7150 firmware exposes the Command DB base/size pair in the reserved
- * region instead of placing the header there directly (the downstream
- * cmd-db driver reads and remaps it the same way).
- */
-static void __iomem *cmd_db_map_indirect(struct device *dev,
-					 struct reserved_mem *rmem)
-{
-	void __iomem *ptr, *db;
-	u32 base, size;
-
-	ptr = devm_ioremap(dev, rmem->base, rmem->size);
-	if (!ptr)
-		return ERR_PTR(-ENOMEM);
-
-	base = readl_relaxed(ptr);
-	size = readl_relaxed(ptr + 4);
-	devm_iounmap(dev, ptr);
-
-	db = devm_memremap(dev, base, size, MEMREMAP_WC);
-	return db;
-}
-
 static int cmd_db_dev_probe(struct platform_device *pdev)
 {
 	struct reserved_mem *rmem;
@@ -372,11 +349,7 @@ static int cmd_db_dev_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
-	if (of_device_is_compatible(pdev->dev.of_node, "qcom,sm7150-cmd-db"))
-		cmd_db_header = cmd_db_map_indirect(&pdev->dev, rmem);
-	else
-		cmd_db_header = devm_memremap(&pdev->dev, rmem->base,
-					      rmem->size, MEMREMAP_WC);
+	cmd_db_header = devm_memremap(&pdev->dev, rmem->base, rmem->size, MEMREMAP_WC);
 	if (IS_ERR(cmd_db_header)) {
 		ret = PTR_ERR(cmd_db_header);
 		cmd_db_header = NULL;

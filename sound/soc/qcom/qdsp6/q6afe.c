@@ -970,7 +970,6 @@ static int q6afe_callback(struct apr_device *adev, struct apr_resp_pkt *data)
 	struct q6afe_port *port;
 	uint32_t *vote_res;
 
-	pr_info("DBG q6afe_callback opcode=0x%x payload=%u\n", hdr->opcode, data->payload_size);
 	if (!data->payload_size)
 		return 0;
 
@@ -1016,6 +1015,8 @@ static int q6afe_callback(struct apr_device *adev, struct apr_resp_pkt *data)
 				afe->result.status = res->status;
 				wake_up(&afe->wait);
 			}
+			break;
+		case AFE_CMD_REMOTE_LPASS_CORE_HW_DEVOTE_REQUEST:
 			break;
 		default:
 			dev_err(afe->dev, "Unknown cmd 0x%x\n",	res->opcode);
@@ -1073,19 +1074,15 @@ static int afe_apr_send_pkt(struct q6afe *afe, struct apr_pkt *pkt,
 	result->status = 0;
 	afe->clk_txn_active = !port && rsp_opcode == AFE_SVC_CMD_SET_PARAM;
 
-	pr_info("DBG afe_apr_send_pkt send opcode=0x%x rsp=0x%x\n", pkt->hdr.opcode, rsp_opcode);
 	ret = apr_send_pkt(afe->apr, pkt);
-	pr_info("DBG afe_apr_send_pkt sent ret=%d\n", ret);
 	if (ret < 0) {
 		dev_err(afe->dev, "packet not transmitted (%d)\n", ret);
 		ret = -EINVAL;
 		goto err;
 	}
 
-	pr_info("DBG afe_apr_send_pkt wait\n");
 	ret = wait_event_timeout(*wait, (result->opcode == rsp_opcode),
 				 msecs_to_jiffies(TIMEOUT_MS));
-	pr_info("DBG afe_apr_send_pkt waited ret=%d op=0x%x\n", ret, result->opcode);
 	if (!ret) {
 		ret = -ETIMEDOUT;
 	} else if (result->status > 0) {
@@ -1244,11 +1241,9 @@ int q6afe_set_lpass_clock(struct device *dev, int clk_id, int attri,
 	cset.clk_root = clk_root;
 	cset.enable = !!freq;
 
-	pr_info("DBG q6afe_set_lpass_clock enter id=%d freq=%u\n", clk_id, freq);
 	ret = q6afe_set_param(afe, NULL, &cset, AFE_PARAM_ID_CLOCK_SET,
 			       AFE_MODULE_CLOCK_SET, sizeof(cset),
 			       AFE_CLK_TOKEN);
-	pr_info("DBG q6afe_set_lpass_clock exit %d\n", ret);
 	return ret;
 }
 EXPORT_SYMBOL_GPL(q6afe_set_lpass_clock);
@@ -1883,7 +1878,6 @@ int q6afe_unvote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
 	struct apr_pkt *pkt;
 	int ret = 0;
 	int pkt_size;
-	int i;
 	void *p;
 
 	pkt_size = APR_HDR_SIZE + sizeof(*vote_cfg);
@@ -1945,16 +1939,13 @@ int q6afe_vote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
 	strscpy(vote_cfg->client_name, client_name,
 			sizeof(vote_cfg->client_name));
 
-	pr_info("DBG q6afe_vote_lpass_core_hw id=%u name=%s\n", hw_block_id, client_name);
 	for (i = 0; i < 60; i++) {
 		ret = afe_apr_send_pkt(afe, pkt, NULL,
 				       AFE_CMD_RSP_REMOTE_LPASS_CORE_HW_VOTE_REQUEST);
 		if (!ret)
 			break;
-		pr_info("DBG q6afe_vote_lpass_core_hw try=%d ret=%d\n", i, ret);
 		msleep(50);
 	}
-	pr_info("DBG q6afe_vote_lpass_core_hw ret=%d\n", ret);
 	if (ret)
 		dev_err(afe->dev, "AFE failed to vote (%d)\n", hw_block_id);
 	else

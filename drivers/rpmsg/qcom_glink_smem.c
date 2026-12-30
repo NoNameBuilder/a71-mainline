@@ -227,11 +227,7 @@ static irqreturn_t qcom_glink_smem_intr(int irq, void *data)
 {
 	struct qcom_glink_smem *smem = data;
 
-	if (smem->remote_pid == 2)
-		pr_info("DBG glink_smem_intr enter pid=%u\n", smem->remote_pid);
 	qcom_glink_native_rx(smem->glink);
-	if (smem->remote_pid == 2)
-		pr_info("DBG glink_smem_intr exit pid=%u\n", smem->remote_pid);
 
 	return IRQ_HANDLED;
 }

@@ -24,12 +24,7 @@ enum {
 #define GPR_DYNAMIC_PORT_START	0x10000000
 #define GPR_DYNAMIC_PORT_END	0x20000000
 
-static atomic_t apr_dbg_count = ATOMIC_INIT(0);
-#define apr_dbg(fmt, ...)						\
-	do {								\
-		if (atomic_inc_return(&apr_dbg_count) < 300)		\
-			pr_info("APRDBG " fmt, ##__VA_ARGS__);		\
-	} while (0)
+#define apr_dbg(fmt, ...)	pr_debug(fmt, ##__VA_ARGS__)
 
 struct packet_router {
 	struct rpmsg_endpoint *ch;
@@ -75,10 +70,8 @@ int apr_send_pkt(struct apr_device *adev, struct apr_pkt *pkt)
 	hdr->dest_domain = adev->domain_id;
 	hdr->dest_svc = adev->svc.id;
 
-	pr_info("DBG apr_send_pkt enter opcode=0x%x size=%u\n", hdr->opcode, hdr->pkt_size);
 	ret = rpmsg_trysend(apr->ch, pkt, hdr->pkt_size);
 	spin_unlock_irqrestore(&adev->svc.lock, flags);
-	pr_info("DBG apr_send_pkt exit ret=%d\n", ret);
 
 	return ret ? ret : hdr->pkt_size;
 }
@@ -623,13 +616,11 @@ static void apr_add_dev_work(struct work_struct *work)
 						 add_dev_work);
 	int ret;
 
-	apr_dbg("add_dev_work enter\n");
 	ret = of_apr_add_pd_lookups(apr->dev);
 	if (ret)
 		dev_err(apr->dev, "failed to add PD lookups: %d\n", ret);
 
 	of_register_apr_devices(apr->dev, NULL);
-	apr_dbg("add_dev_work done\n");
 }
 
 static int apr_probe(struct rpmsg_device *rpdev)

@@ -20,7 +20,6 @@
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 #include <linux/firmware/qcom/qcom_scm.h>
-#include <linux/soc/qcom/qcom_fastrpc.h>
 #include <uapi/misc/fastrpc.h>
 #include <linux/of_reserved_mem.h>
 
@@ -1843,114 +1842,6 @@ static int fastrpc_init_attach(struct fastrpc_user *fl, int pd)
 	return fastrpc_internal_invoke(fl, true, FASTRPC_INIT_HANDLE,
 				       sc, &args[0]);
 }
-
-/*
- * GAP-1: kernel-visible FastRPC client. No SNS wire constants here:
- * attach_sns reuses the existing SENSORS_PD init-attach semantics
- * (FASTRPC_IOCTL_INIT_ATTACH_SNS path); invoke() forwards handle/sc
- * verbatim with kernel=true for a future GAP-2 caller to fill from a
- * bench capture. Session-pool collision with userspace clients is
- * not solved here (GAP-3): alloc fails -EBUSY when the pool is full.
- */
-struct qcom_fastrpc_client {
-	struct fastrpc_user *fl;
-	bool attached;
-};
-
-struct qcom_fastrpc_client *qcom_fastrpc_client_alloc(struct device *dev)
-{
-	struct fastrpc_channel_ctx *cctx;
-	struct qcom_fastrpc_client *client;
-	struct fastrpc_user *fl;
-
-	if (!dev || !dev->parent)
-		return ERR_PTR(-ENODEV);
-
-	cctx = dev_get_drvdata(dev->parent);
-	if (!cctx)
-		return ERR_PTR(-EPROBE_DEFER);
-
-	fl = fastrpc_user_create(cctx, false);
-	if (IS_ERR(fl))
-		return ERR_CAST(fl);
-
-	client = kzalloc(sizeof(*client), GFP_KERNEL);
-	if (!client) {
-		fastrpc_user_destroy(fl, false);
-		return ERR_PTR(-ENOMEM);
-	}
-
-	client->fl = fl;
-
-	return client;
-}
-EXPORT_SYMBOL_GPL(qcom_fastrpc_client_alloc);
-
-void qcom_fastrpc_client_free(struct qcom_fastrpc_client *client)
-{
-	if (!client)
-		return;
-
-	if (client->fl)
-		fastrpc_user_destroy(client->fl, client->attached);
-
-	kfree(client);
-}
-EXPORT_SYMBOL_GPL(qcom_fastrpc_client_free);
-
-int qcom_fastrpc_client_attach_sns(struct qcom_fastrpc_client *client)
-{
-	int ret;
-
-	if (!client || !client->fl)
-		return -EINVAL;
-	if (client->attached)
-		return 0;
-
-	ret = fastrpc_init_attach(client->fl, SENSORS_PD);
-	if (!ret)
-		client->attached = true;
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(qcom_fastrpc_client_attach_sns);
-
-int qcom_fastrpc_client_detach(struct qcom_fastrpc_client *client)
-{
-	int ret;
-
-	if (!client || !client->fl)
-		return -EINVAL;
-	if (!client->attached)
-		return 0;
-
-	ret = fastrpc_release_current_dsp_process(client->fl);
-	/*
-	 * Force-clear the latch even on failure: detach is issued on
-	 * sensor-PD DOWN/SSR, where the DSP process state is being
-	 * torn down regardless of the release invoke's result.
-	 * Keeping attached=true would make the next UP's
-	 * attach_sns a false-success no-op (stale-attach latch) and
-	 * the PD would never be re-attached. The error is still
-	 * returned to the caller for logging.
-	 */
-	client->attached = false;
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(qcom_fastrpc_client_detach);
-
-int qcom_fastrpc_client_invoke(struct qcom_fastrpc_client *client, u32 handle,
-			       u32 sc, struct fastrpc_invoke_args *args)
-{
-	if (!client || !client->fl)
-		return -EINVAL;
-	if (!client->attached)
-		return -ENODEV;
-
-	return fastrpc_internal_invoke(client->fl, true, handle, sc, args);
-}
-EXPORT_SYMBOL_GPL(qcom_fastrpc_client_invoke);
 
 static int fastrpc_invoke(struct fastrpc_user *fl, char __user *argp)
 {

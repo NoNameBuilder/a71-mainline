@@ -74,8 +74,6 @@ static int q6core_callback(struct apr_device *adev, struct apr_resp_pkt *data)
 	struct apr_hdr *hdr = &data->hdr;
 
 	result = data->payload;
-	pr_info("Q6DBG callback opcode=0x%x len=%d\n", hdr->opcode,
-		data->payload_size);
 	switch (hdr->opcode) {
 	case APR_BASIC_RSP_RESULT:{
 		result = data->payload;
@@ -144,7 +142,6 @@ static int q6core_callback(struct apr_device *adev, struct apr_resp_pkt *data)
 		break;
 	}
 
-	pr_info("DBG q6core_callback opcode=0x%x\n", hdr->opcode);
 	if (core->resp_received)
 		wake_up(&core->wait);
 
@@ -163,14 +160,11 @@ static int q6core_get_fwk_versions(struct q6core *core)
 	pkt.hdr.opcode = AVCS_CMD_GET_FWK_VERSION;
 
 	rc = apr_send_pkt(adev, &pkt);
-	pr_info("Q6DBG get_fwk_versions send rc=%d\n", rc);
 	if (rc < 0)
 		return rc;
 
 	rc = wait_event_timeout(core->wait, (core->resp_received),
 				msecs_to_jiffies(Q6_READY_TIMEOUT_MS));
-	pr_info("Q6DBG get_fwk_versions wait rc=%d resp=%d\n", rc,
-		core->resp_received);
 	if (rc > 0 && core->resp_received) {
 		core->resp_received = false;
 

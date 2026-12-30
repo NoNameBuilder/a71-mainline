@@ -125,4 +125,8 @@ extern int s2mu106_write_reg(struct i2c_client *i2c, u8 reg, u8 value);
 extern int s2mu106_update_reg(struct i2c_client *i2c, u8 reg, u8 val, u8 mask);
 extern int s2mu106_bulk_read(struct i2c_client *i2c, u8 reg, int count, u8 *buf);
 
+struct power_supply;
+extern int s2mu106_charger_update_reg(struct power_supply *psy, u8 reg,
+				      u8 val, u8 mask);
+
 #endif /* __LINUX_MFD_S2MU106_PRIV_H */

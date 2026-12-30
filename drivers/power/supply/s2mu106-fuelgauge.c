@@ -212,6 +212,8 @@ static const enum power_supply_property s2mu106_fuelgauge_props[] = {
 	POWER_SUPPLY_PROP_TEMP_AMBIENT,
 	POWER_SUPPLY_PROP_CHARGE_COUNTER,
 	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
+	POWER_SUPPLY_PROP_CHARGE_FULL,
+	POWER_SUPPLY_PROP_CHARGE_NOW,
 	POWER_SUPPLY_PROP_STATE_OF_HEALTH,
 	POWER_SUPPLY_PROP_CYCLE_COUNT,
 	POWER_SUPPLY_PROP_PRESENT,
@@ -1714,12 +1716,27 @@ static int s2mu106_fg_get_property(struct power_supply *psy,
 		val->intval = ret;
 		break;
 	case POWER_SUPPLY_PROP_SCOPE:
-		/* constant: DS fuelgauge->mode is FG calc mode, not scope enum */
-		val->intval = POWER_SUPPLY_SCOPE_SYSTEM;
+		/* This is the fuel-gauge component; the sec-battery hub is
+		 * the system battery exposed to UPower/Android. */
+		val->intval = POWER_SUPPLY_SCOPE_DEVICE;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN:
 		val->intval = fuelgauge->pdata->capacity_full * 1000;
 		break;
+	case POWER_SUPPLY_PROP_CHARGE_FULL:
+		val->intval = fuelgauge->pdata->capacity_full * 1000;
+		break;
+	case POWER_SUPPLY_PROP_CHARGE_NOW: {
+		union power_supply_propval capacity;
+
+		ret = s2mu106_fg_get_property(psy, POWER_SUPPLY_PROP_CAPACITY,
+					      &capacity);
+		if (ret)
+			return ret;
+		val->intval = fuelgauge->pdata->capacity_full * 1000 *
+			      capacity.intval / 100;
+		break;
+	}
 	case POWER_SUPPLY_PROP_STATE_OF_HEALTH:
 		ret = s2mu106_get_soh(fuelgauge);
 		if (ret == S2MU106_FG_ERR)
@@ -1918,7 +1935,7 @@ static const struct of_device_id s2mu106_fuelgauge_match_table[] = {
 
 static const struct power_supply_desc s2mu106_fuelgauge_power_supply_desc = {
 	.name = "s2mu106-fuelgauge",
-	.type = POWER_SUPPLY_TYPE_BATTERY,
+	.type = POWER_SUPPLY_TYPE_UNKNOWN,
 	.properties = s2mu106_fuelgauge_props,
 	.num_properties = ARRAY_SIZE(s2mu106_fuelgauge_props),
 	.get_property = s2mu106_fg_get_property,

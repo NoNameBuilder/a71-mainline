@@ -771,7 +771,7 @@ static void msm_gpio_dbg_show_one(struct seq_file *s,
 		"pull up",
 	};
 
-	if (!gpiochip_line_is_valid(chip, offset))
+	if (!msm_pingroup_accessible(pctrl, offset))
 		return;
 
 	g = &pctrl->soc->groups[offset];

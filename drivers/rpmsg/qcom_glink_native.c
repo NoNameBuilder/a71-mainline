@@ -29,19 +29,7 @@
 #define GLINK_NAME_SIZE		32
 #define GLINK_VERSION_1		1
 
-static atomic_t glink_dbg_count = ATOMIC_INIT(0);
-static atomic_t glink_dbg_lpass_count = ATOMIC_INIT(0);
-static inline bool glink_dbg_ok(const char *label)
-{
-	if (!strcmp(label, "lpass"))
-		return atomic_inc_return(&glink_dbg_lpass_count) < 3000;
-	return atomic_inc_return(&glink_dbg_count) < 100;
-}
-#define glink_dbg(fmt, ...)						\
-	do {								\
-		if (glink_dbg_ok(glink->label))			\
-			pr_info("GLINKDBG " fmt, ##__VA_ARGS__);	\
-	} while (0)
+#define glink_dbg(fmt, ...)	pr_debug(fmt, ##__VA_ARGS__)
 
 #define RPM_GLINK_CID_MIN	1
 #define RPM_GLINK_CID_MAX	65536

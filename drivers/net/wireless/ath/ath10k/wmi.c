@@ -2728,6 +2728,9 @@ static void ath10k_wmi_event_chan_info_unpaired(struct ath10k *ar,
 	struct survey_info *survey;
 	int idx;
 
+	if (!params->freq)
+		return;
+
 	if (params->cmd_flags & WMI_CHAN_INFO_FLAG_COMPLETE) {
 		ath10k_dbg(ar, ATH10K_DBG_WMI, "chan info report completed\n");
 		return;
@@ -2763,6 +2766,9 @@ static void ath10k_wmi_event_chan_info_paired(struct ath10k *ar,
 {
 	struct survey_info *survey;
 	int idx;
+
+	if (!params->freq)
+		return;
 
 	idx = freq_to_idx(ar, params->freq);
 	if (idx >= ARRAY_SIZE(ar->survey)) {
@@ -5829,6 +5835,9 @@ static int ath10k_wmi_event_pdev_bss_chan_info(struct ath10k *ar,
 	ath10k_dbg(ar, ATH10K_DBG_WMI,
 		   "wmi event pdev bss chan info:\n freq: %d noise: %d cycle: busy %llu total %llu tx %llu rx %llu rx_bss %llu\n",
 		   freq, noise_floor, busy, total, tx, rx, rx_bss);
+
+	if (!freq)
+		return 0;
 
 	spin_lock_bh(&ar->data_lock);
 	idx = freq_to_idx(ar, freq);

@@ -654,7 +654,7 @@ static const struct reg_default tas2562_reg_defaults[] = {
 	{ TAS2562_TDM_CFG0, 0x09 },
 	{ TAS2562_TDM_CFG1, 0x02 },
 	{ TAS2562_DVC_CFG1, 0x40 },
-	{ TAS2562_DVC_CFG2, 0x40 },
+	{ TAS2562_DVC_CFG2, 0x00 },
 	{ TAS2562_DVC_CFG3, 0x00 },
 	{ TAS2562_DVC_CFG4, 0x00 },
 };
@@ -748,6 +748,8 @@ static int tas2562_probe(struct i2c_client *client)
 	data->client = client;
 	data->dev = &client->dev;
 	data->model_id = (uintptr_t)i2c_get_match_data(client);
+	/* DVC resets to 0 dB; the ALSA control uses 0..110 with 110 as 0 dB. */
+	data->volume_lvl = 110;
 
 	tas2562_parse_dt(data);
 

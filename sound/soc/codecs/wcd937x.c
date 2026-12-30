@@ -320,7 +320,7 @@ static int wcd937x_rx_clk_disable(struct snd_soc_component *component)
 	struct wcd937x_priv *wcd937x = snd_soc_component_get_drvdata(component);
 
 	if (!atomic_read(&wcd937x->rx_clk_cnt)) {
-		dev_err(component->dev, "clk already disabled\n");
+		dev_dbg(component->dev, "clk already disabled\n");
 		return 0;
 	}
 
@@ -1978,15 +1978,37 @@ static int wcd937x_hph_impedance_get(struct snd_kcontrol *kcontrol,
 }
 
 static const struct snd_kcontrol_new hph_type_detect_controls[] = {
-	SOC_SINGLE_EXT("HPH Type", 0, 0, WCD_MBHC_HPH_STEREO, 0,
-		       wcd937x_get_hph_type, NULL),
+	{
+		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+		.name = "HPH Type",
+		.access = SNDRV_CTL_ELEM_ACCESS_READ |
+			  SNDRV_CTL_ELEM_ACCESS_VOLATILE,
+		.info = snd_soc_info_volsw,
+		.get = wcd937x_get_hph_type,
+		.private_value = SOC_SINGLE_VALUE(0, 0, 0,
+						  WCD_MBHC_HPH_STEREO, 0, 0),
+	},
 };
 
 static const struct snd_kcontrol_new impedance_detect_controls[] = {
-	SOC_SINGLE_EXT("HPHL Impedance", 0, 0, INT_MAX, 0,
-		       wcd937x_hph_impedance_get, NULL),
-	SOC_SINGLE_EXT("HPHR Impedance", 0, 1, INT_MAX, 0,
-		       wcd937x_hph_impedance_get, NULL),
+	{
+		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+		.name = "HPHL Impedance",
+		.access = SNDRV_CTL_ELEM_ACCESS_READ |
+			  SNDRV_CTL_ELEM_ACCESS_VOLATILE,
+		.info = snd_soc_info_volsw,
+		.get = wcd937x_hph_impedance_get,
+		.private_value = SOC_SINGLE_VALUE(0, 0, 0, INT_MAX, 0, 0),
+	},
+	{
+		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+		.name = "HPHR Impedance",
+		.access = SNDRV_CTL_ELEM_ACCESS_READ |
+			  SNDRV_CTL_ELEM_ACCESS_VOLATILE,
+		.info = snd_soc_info_volsw,
+		.get = wcd937x_hph_impedance_get,
+		.private_value = SOC_SINGLE_VALUE(0, 1, 0, INT_MAX, 0, 0),
+	},
 };
 
 static int wcd937x_mbhc_init(struct snd_soc_component *component)
@@ -2902,7 +2924,6 @@ static int wcd937x_probe(struct platform_device *pdev)
 	struct wcd_mbhc_config *cfg;
 	int ret;
 
-	pr_info("DBG wcd937x_probe enter\n");
 	wcd937x = devm_kzalloc(dev, sizeof(*wcd937x), GFP_KERNEL);
 	if (!wcd937x)
 		return -ENOMEM;
@@ -2950,13 +2971,9 @@ static int wcd937x_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	pr_info("DBG wcd937x_probe reset\n");
 	wcd937x_reset(wcd937x);
-	pr_info("DBG wcd937x_probe reset done\n");
 
-	pr_info("DBG wcd937x_probe component_master_add\n");
 	ret = component_master_add_with_match(dev, &wcd937x_comp_ops, match);
-	pr_info("DBG wcd937x_probe component_master_add done %d\n", ret);
 	if (ret)
 		return ret;
 
@@ -2967,7 +2984,6 @@ static int wcd937x_probe(struct platform_device *pdev)
 	pm_runtime_enable(dev);
 	pm_runtime_idle(dev);
 
-	pr_info("DBG wcd937x_probe exit 0\n");
 	return 0;
 }
 

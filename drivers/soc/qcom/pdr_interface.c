@@ -254,13 +254,11 @@ static int pdr_send_indack_msg(struct pdr_handle *pdr, struct pdr_service *pds,
 	req.transaction_id = tid;
 	strscpy(req.service_path, pds->service_path, sizeof(req.service_path));
 
-	pr_info("DBG pdr_send_indack_msg send\n");
 	ret = qmi_send_request(&pdr->notifier_hdl, &pds->addr,
 			       &txn, SERVREG_SET_ACK_REQ,
 			       SERVREG_SET_ACK_REQ_LEN,
 			       servreg_set_ack_req_ei,
 			       &req);
-	pr_info("DBG pdr_send_indack_msg sent ret=%d\n", ret);
 
 	/* Skip waiting for response */
 	qmi_txn_cancel(&txn);
@@ -277,16 +275,13 @@ static void pdr_indack_work(struct work_struct *work)
 	list_for_each_entry_safe(ind, tmp, &pdr->indack_list, node) {
 		pds = ind->pds;
 
-		pr_info("PDRDBG indack status start %s\n", pds->service_path);
 		mutex_lock(&pdr->status_lock);
 		pds->state = ind->curr_state;
 		pdr->status(pds->state, pds->service_path, pdr->priv);
 		mutex_unlock(&pdr->status_lock);
-		pr_info("PDRDBG indack status done %s\n", pds->service_path);
 
 		/* Ack the indication after clients release the PD resources */
 		pdr_send_indack_msg(pdr, pds, ind->transaction_id);
-		pr_info("PDRDBG indack ack done %s\n", pds->service_path);
 
 		mutex_lock(&pdr->list_lock);
 		list_del(&ind->node);

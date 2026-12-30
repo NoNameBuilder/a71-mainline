@@ -29,8 +29,10 @@
 #include <linux/power_supply.h>
 #include <linux/property.h>
 
-#if IS_ENABLED(CONFIG_LEDS_S2MU106_FLASH)
+#if IS_ENABLED(CONFIG_LEDS_S2MU106_FLASH) || IS_ENABLED(CONFIG_CHARGER_S2MU106)
 #include <linux/mfd/samsung/s2mu106.h>
+#endif
+#if IS_ENABLED(CONFIG_LEDS_S2MU106_FLASH)
 #include <linux/platform_device.h>
 #endif
 
@@ -148,6 +150,18 @@ static int s2mu107_update_reg(struct s2mu107_priv *priv, u8 reg, u8 val, u8 mask
 	return ret < 0 ? ret : 0;
 }
 
+static int s2mu107_charger_update_reg(struct s2mu107_priv *priv, u8 reg,
+				      u8 val, u8 mask)
+{
+#if IS_ENABLED(CONFIG_CHARGER_S2MU106)
+	if (!priv->psy_chg)
+		return -ENODEV;
+	return s2mu106_charger_update_reg(priv->psy_chg, reg, val, mask);
+#else
+	return 0;
+#endif
+}
+
 static int s2mu107_set_flash_curr(struct s2mu107_priv *priv, u32 ma)
 {
 	u8 reg = priv->variant == S2MU107_VARIANT_106 ?
@@ -211,13 +225,23 @@ static int s2mu107_torch_brightness_set(struct led_classdev *lcdev,
 
 	if (brightness == LED_OFF) {
 		gpiod_set_value_cansleep(priv->torch_gpio, 0);
+		if (priv->variant == S2MU107_VARIANT_107 &&
+		    priv->torch_level != LED_OFF)
+			s2mu107_charger_update_reg(priv, 0x3C, 0x01, 0x03);
 		priv->torch_level = LED_OFF;
 		ret = s2mu107_set_operating_mode(priv,
 				priv->variant == S2MU107_VARIANT_106 ?
 				S2MU107_MODE_SYS : S2MU107_MODE_AUTO);
+	} else if (priv->torch_level != LED_OFF) {
+		ret = s2mu107_set_torch_curr(priv,
+					     brightness * S2MU107_TORCH_CURR_STEP_MA);
+		if (!ret)
+			priv->torch_level = brightness;
 	} else {
 		ret = s2mu107_set_torch_curr(priv,
 					     brightness * S2MU107_TORCH_CURR_STEP_MA);
+		if (!ret && priv->variant == S2MU107_VARIANT_107)
+			ret = s2mu107_charger_update_reg(priv, 0x3C, 0x03, 0x03);
 		if (!ret)
 			ret = s2mu107_set_operating_mode(priv, S2MU107_MODE_SYS);
 		if (!ret) {
@@ -266,12 +290,17 @@ static int s2mu107_strobe_set(struct led_classdev_flash *fled_cdev, bool state)
 	mutex_lock(&priv->lock);
 
 	if (state) {
-		ret = s2mu107_set_flash_boost(priv, true);
+		if (priv->variant == S2MU107_VARIANT_106)
+			ret = s2mu107_set_flash_boost(priv, true);
+		else
+			ret = s2mu107_charger_update_reg(priv, 0x8C, 0xF0, 0xF0);
 		if (!ret)
 			ret = s2mu107_set_flash_curr(priv,
 						     fled_cdev->brightness.val / UA_PER_MA);
 		if (!ret)
 			ret = s2mu107_set_operating_mode(priv, S2MU107_MODE_AUTO);
+		if (!ret && priv->variant == S2MU107_VARIANT_107)
+			ret = s2mu107_charger_update_reg(priv, 0x8C, 0xA0, 0xF0);
 		if (!ret) {
 			gpiod_set_value_cansleep(priv->flash_gpio, 1);
 			priv->flash_on = true;
@@ -377,9 +406,11 @@ static int s2mu107_init_107_locked(struct s2mu107_priv *priv)
 {
 	int ret;
 
-	ret = s2mu107_update_reg(priv, S2MU107_REG_TEST_CTRL,
-				 S2MU107_TEST_CTRL_VAL,
-				 S2MU107_TEST_CTRL_MASK);
+	ret = s2mu107_charger_update_reg(priv, 0x8C, 0xA0, 0xF0);
+	if (!ret)
+		ret = s2mu107_update_reg(priv, S2MU107_REG_TEST_CTRL,
+					 S2MU107_TEST_CTRL_VAL,
+					 S2MU107_TEST_CTRL_MASK);
 	if (!ret)
 		ret = s2mu107_update_reg(priv, S2MU107_REG_CTRL0,
 					 S2MU107_EN_FLED_PRE,
@@ -478,17 +509,14 @@ static int s2mu107_probe_common(struct device *dev, struct i2c_client *client,
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to get torch gpio\n");
 
-	if (priv->variant == S2MU107_VARIANT_106) {
-		priv->psy_chg = power_supply_get_by_name("s2mu106-charger");
-		if (!priv->psy_chg)
-			return dev_err_probe(dev, -EPROBE_DEFER,
-					     "s2mu106-charger not available\n");
-		ret = devm_add_action_or_reset(dev, s2mu107_put_psy,
-					       priv->psy_chg);
-		if (ret)
-			return dev_err_probe(dev, ret,
-					     "Failed to track charger supply\n");
-	}
+	priv->psy_chg = power_supply_get_by_name("s2mu106-charger");
+	if (!priv->psy_chg)
+		return dev_err_probe(dev, -EPROBE_DEFER,
+				     "s2mu106-charger not available\n");
+	ret = devm_add_action_or_reset(dev, s2mu107_put_psy, priv->psy_chg);
+	if (ret)
+		return dev_err_probe(dev, ret,
+				     "Failed to track charger supply\n");
 
 	child = fwnode_get_next_available_child_node(dev->fwnode, NULL);
 	if (!child)

@@ -143,17 +143,6 @@ static int et713_xfer(struct et713 *et, const void *tx, void *rx, size_t len)
 	return spi_sync(et->spi, &m);
 }
 
-static int et713_read_register(struct et713 *et, u8 addr, u8 *buf)
-{
-	u8 tx[] = { OP_REG_R, addr, 0x00 };
-	u8 rx[3] = { 0xff, 0xff, 0xff };
-	int ret = et713_xfer(et, tx, rx, sizeof(tx));
-
-	if (!ret)
-		*buf = rx[2];
-	return ret;
-}
-
 /* One-byte opcode + payload bulk transfers (efuse/frame/zavg/histogram). */
 static int et713_bulk(struct et713 *et, u8 op, bool read,
 		      void __user *ubuf, u32 len)
@@ -914,28 +903,6 @@ static struct gpio_desc *et713_get_gpio(struct device *dev, const char *name,
 	return gpio_to_desc(gpio);
 }
 
-/* Non-fatal: downstream only logs a failed type check and keeps probing. */
-static void et713_type_check(struct et713 *et)
-{
-	u8 b0 = 0, b1 = 0, b2 = 0;
-
-	if (et713_power(et, 1))
-		return;
-	msleep(20);
-	et713_read_register(et, 0x00, &b0);
-	et713_read_register(et, 0x01, &b1);
-	et713_read_register(et, 0x02, &b2);
-	et713_power(et, 0);
-
-	/* ET713A: 0x07/0x0D; ET711A and ET715 share this register layout. */
-	if (b0 == 0x07 && (b1 == 0x0d || b1 == 0x1d || b1 == 0x0b || b1 == 0x0f))
-		dev_dbg(&et->spi->dev, "ET713 type check ok: %02x/%02x/%02x\n",
-			b0, b1, b2);
-	else
-		dev_warn(&et->spi->dev, "ET713 type check failed: %02x/%02x/%02x\n",
-			 b0, b1, b2);
-}
-
 static int et713_probe(struct spi_device *spi)
 {
 	struct device *dev = &spi->dev;
@@ -987,7 +954,7 @@ static int et713_probe(struct spi_device *spi)
 		return ret;
 
 	spi_set_drvdata(spi, et);
-	dev_info(dev, "ET713 probed (type check deferred)\n");
+	dev_info(dev, "ET713 probed\n");
 
 	et->misc.minor = MISC_DYNAMIC_MINOR;
 	et->misc.name = "esfp0";
@@ -1017,11 +984,19 @@ static const struct of_device_id et713_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, et713_of_match);
 
+static const struct spi_device_id et713_id[] = {
+	{ "et713", 0 },
+	{ "et7xx", 0 },
+	{}
+};
+MODULE_DEVICE_TABLE(spi, et713_id);
+
 static struct spi_driver et713_driver = {
 	.driver = {
 		.name = "et713",
 		.of_match_table = et713_of_match,
 	},
+	.id_table = et713_id,
 	.probe = et713_probe,
 	.remove = et713_remove,
 };

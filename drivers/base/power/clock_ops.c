@@ -148,7 +148,6 @@ static inline void __pm_clk_enable(struct device *dev, struct pm_clock_entry *ce
 {
 	int ret;
 
-	if (strstr(dev_name(dev), "pinctrl")) pr_info("DBG __pm_clk_enable dev=%s status=%d\n", dev_name(dev), ce->status);
 	switch (ce->status) {
 	case PCE_STATUS_ACQUIRED:
 		ret = clk_prepare_enable(ce->clk);
@@ -182,11 +181,12 @@ static void pm_clk_acquire(struct device *dev, struct pm_clock_entry *ce)
 		/* we defer preparing the clock in that case */
 		ce->status = PCE_STATUS_ACQUIRED;
 		ce->enabled_when_prepared = true;
-	} else if (clk_prepare(ce->clk)) {
-		ce->status = PCE_STATUS_ERROR;
-		dev_err(dev, "clk_prepare() failed\n");
-		return;
 	} else {
+		if (clk_prepare(ce->clk)) {
+			ce->status = PCE_STATUS_ERROR;
+			dev_err(dev, "clk_prepare() failed\n");
+			return;
+		}
 		ce->status = PCE_STATUS_PREPARED;
 	}
 	dev_dbg(dev, "Clock %pC con_id %s managed by runtime PM.\n",
@@ -475,7 +475,6 @@ int pm_clk_suspend(struct device *dev)
 	unsigned long flags;
 	int ret;
 
-	if (strstr(dev_name(dev), "pinctrl")) pr_info("DBG pm_clk_resume dev=%s\n", dev_name(dev));
 	dev_dbg(dev, "%s()\n", __func__);
 
 	if (!psd)
@@ -514,7 +513,6 @@ int pm_clk_resume(struct device *dev)
 	unsigned long flags;
 	int ret;
 
-	dev_dbg(dev, "%s()\n", __func__);
 
 	if (!psd)
 		return 0;

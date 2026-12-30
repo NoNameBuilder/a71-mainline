@@ -13,8 +13,7 @@
 #include <net/sock.h>
 
 #include "qrtr.h"
-static atomic_t qrtr_dbg_cnt = ATOMIC_INIT(0);
-#define qrtr_dbg(fmt, ...) do { if (atomic_inc_return(&qrtr_dbg_cnt) < 400) pr_info("DBG " fmt, ##__VA_ARGS__); } while (0)
+#define qrtr_dbg(fmt, ...)	pr_debug(fmt, ##__VA_ARGS__)
 
 #define QRTR_PROTO_VER_1 1
 #define QRTR_PROTO_VER_2 3

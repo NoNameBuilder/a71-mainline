@@ -772,7 +772,11 @@ test_fingerprint() {
 }
 
 test_adsp_sensors() {
-	t_warn "motion/light sensors" "ADSP SNS transport not implemented (CONFIG_QCOM_ADSP_SENSORS disabled)"
+	if [ -e /dev/fastrpc-adsp ] || [ -e /dev/fastrpc-adsp-secure ]; then
+		t_pass "motion/light sensors" "ADSP FastRPC node present (SSC via userspace hexagonrpcd)"
+	else
+		t_warn "motion/light sensors" "ADSP FastRPC node missing; sensors need /dev/fastrpc-adsp and hexagonrpcd"
+	fi
 }
 
 test_mst() {

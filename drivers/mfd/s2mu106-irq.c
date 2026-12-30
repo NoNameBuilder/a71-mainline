@@ -234,7 +234,7 @@ int s2mu106_irq_init(struct s2mu106_dev *s2mu106)
 	u8 ipint_mask;
 
 	if (!s2mu106->irq) {
-		dev_warn(s2mu106->dev, "No interrupt specified.\n");
+		dev_dbg(s2mu106->dev, "No interrupt specified.\n");
 		return 0;
 	}
 

@@ -758,7 +758,7 @@ static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
 						ctrl->intr_mask);
 				break;
 			case SWRM_INTERRUPT_STATUS_READ_EN_RD_VALID_MISMATCH:
-				dev_err_ratelimited(ctrl->dev,
+				dev_dbg_ratelimited(ctrl->dev,
 					"%s: SWR read enable valid mismatch\n",
 					__func__);
 				ctrl->intr_mask &=
@@ -1229,7 +1229,6 @@ static int qcom_swrm_hw_params(struct snd_pcm_substream *substream,
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dai->dev);
 	struct sdw_stream_runtime *sruntime = ctrl->sruntime[dai->id];
 	int ret;
-
 	ret = qcom_swrm_stream_alloc_ports(ctrl, sruntime, params,
 					   substream->stream);
 	if (ret)
@@ -1243,7 +1242,6 @@ static int qcom_swrm_hw_free(struct snd_pcm_substream *substream,
 {
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dai->dev);
 	struct sdw_stream_runtime *sruntime = ctrl->sruntime[dai->id];
-
 	qcom_swrm_stream_free_ports(ctrl, sruntime);
 	sdw_stream_remove_master(&ctrl->bus, sruntime);
 
@@ -1272,7 +1270,6 @@ static int qcom_swrm_startup(struct snd_pcm_substream *substream,
 {
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dai->dev);
 	int ret;
-
 	ret = pm_runtime_get_sync(ctrl->dev);
 	if (ret < 0 && ret != -EACCES) {
 		dev_err_ratelimited(ctrl->dev,
@@ -1289,7 +1286,6 @@ static void qcom_swrm_shutdown(struct snd_pcm_substream *substream,
 			       struct snd_soc_dai *dai)
 {
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dai->dev);
-
 	swrm_wait_for_wr_fifo_done(ctrl);
 	pm_runtime_mark_last_busy(ctrl->dev);
 	pm_runtime_put_autosuspend(ctrl->dev);
@@ -1492,7 +1488,6 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 	int ret;
 	u32 val;
 
-	pr_info("DBG qcom_swrm_probe enter\n");
 	ctrl = devm_kzalloc(dev, sizeof(*ctrl), GFP_KERNEL);
 	if (!ctrl)
 		return -ENOMEM;
@@ -1541,9 +1536,7 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 		goto err_init;
 	}
 
-	pr_info("DBG qcom_swrm_probe clk hclk\n");
 	clk_prepare_enable(ctrl->hclk);
-	pr_info("DBG qcom_swrm_probe clk hclk done\n");
 
 	ctrl->dev = dev;
 	dev_set_drvdata(&pdev->dev, ctrl);
@@ -1608,21 +1601,16 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 		ctrl->bus.controller_id = val;
 	}
 
-	pr_info("DBG qcom_swrm_probe sdw_bus_master_add\n");
 	ret = sdw_bus_master_add(&ctrl->bus, dev, dev->fwnode);
-	pr_info("DBG qcom_swrm_probe sdw_bus_master_add done %d\n", ret);
 	if (ret) {
 		dev_err(dev, "Failed to register Soundwire controller (%d)\n",
 			ret);
 		goto err_clk;
 	}
 
-	pr_info("DBG qcom_swrm_probe init\n");
 	qcom_swrm_init(ctrl);
-	pr_info("DBG qcom_swrm_probe wait enumeration\n");
 	wait_for_completion_timeout(&ctrl->enumeration,
 				    msecs_to_jiffies(TIMEOUT_MS));
-	pr_info("DBG qcom_swrm_probe enumeration done\n");
 	ret = qcom_swrm_register_dais(ctrl);
 	if (ret)
 		goto err_master_add;
@@ -1637,7 +1625,6 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 	pm_runtime_set_active(dev);
 	pm_runtime_enable(dev);
 
-	pr_info("DBG qcom_swrm_probe exit 0\n");
 #ifdef CONFIG_DEBUG_FS
 	ctrl->debugfs = debugfs_create_dir("qualcomm-sdw", ctrl->bus.debugfs);
 	debugfs_create_file("qualcomm-registers", 0400, ctrl->debugfs, ctrl,

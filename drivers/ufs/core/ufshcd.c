@@ -8147,7 +8147,7 @@ static u32 ufshcd_get_max_icc_level(int sup_curr_uA, u32 start_scan,
 	}
 	if (i < 0) {
 		i = 0;
-		pr_err("%s: Couldn't find valid icc_level = %d", __func__, i);
+		pr_debug("%s: Couldn't find valid icc_level = %d", __func__, i);
 	}
 
 	return (u32)i;

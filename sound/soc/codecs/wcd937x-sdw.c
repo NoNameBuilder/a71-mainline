@@ -974,6 +974,8 @@ static int wcd9370_probe(struct sdw_slave *pdev,
 	if (!wcd)
 		return -ENOMEM;
 
+	pdev->prop.quirks |= SDW_SLAVE_QUIRKS_INVALID_INITIAL_PARITY;
+
 	/* Port map index starts at 0, however the data port for this codec start at index 1 */
 	if (of_property_present(dev->of_node, "qcom,tx-port-mapping")) {
 		wcd->is_tx = true;

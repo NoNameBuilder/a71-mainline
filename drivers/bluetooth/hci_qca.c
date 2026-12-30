@@ -81,6 +81,7 @@ enum qca_flags {
 	QCA_BT_OFF,
 	QCA_ROM_FW,
 	QCA_DEBUGFS_CREATED,
+	QCA_DISCARD_RX,
 };
 
 enum qca_capabilities {
@@ -1288,6 +1289,9 @@ static int qca_recv(struct hci_uart *hu, const void *data, int count)
 	if (!test_bit(HCI_UART_REGISTERED, &hu->flags))
 		return -EUNATCH;
 
+	if (test_bit(QCA_DISCARD_RX, &qca->flags))
+		return count;
+
 	qca->rx_skb = h4_recv_buf(hu, qca->rx_skb, data, count,
 				  qca_recv_pkts, ARRAY_SIZE(qca_recv_pkts));
 	if (IS_ERR(qca->rx_skb)) {
@@ -1441,7 +1445,7 @@ static int qca_send_power_pulse(struct hci_uart *hu, bool on)
 
 	/* Give to controller time to boot/shutdown */
 	if (on)
-		msleep(100);
+		msleep(200);
 	else
 		usleep_range(1000, 10000);
 
@@ -1814,6 +1818,10 @@ static int qca_regulator_init(struct hci_uart *hu)
 		if (ret)
 			return ret;
 
+		/* Let the WCN399x rails and 32 kHz clock settle before the
+		 * first UART boot pulse. */
+		msleep(20);
+
 		ret = qca_port_open(hu);
 		if (ret) {
 			bt_dev_err(hu->hdev, "failed to open port");
@@ -2001,9 +2009,11 @@ static int qca_setup(struct hci_uart *hu)
 	qca->memdump_state = QCA_MEMDUMP_IDLE;
 
 retry:
+	set_bit(QCA_DISCARD_RX, &qca->flags);
 	ret = qca_power_on(hdev);
 	if (ret)
 		goto out;
+	clear_bit(QCA_DISCARD_RX, &qca->flags);
 
 	clear_bit(QCA_SSR_TRIGGERED, &qca->flags);
 
@@ -2262,6 +2272,7 @@ static void qca_power_shutdown(struct hci_uart *hu)
 	 */
 	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
 	set_bit(QCA_IBS_DISABLED, &qca->flags);
+	set_bit(QCA_DISCARD_RX, &qca->flags);
 	qca_flush(hu);
 	spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
 

@@ -480,7 +480,6 @@ static void s2mu106_jeita_work(struct work_struct *work)
 			charger->jeita_tapered = taper;
 	}
 
-skip_poll:
 	if (!charger->jeita_stopping)
 		schedule_delayed_work(&charger->jeita_work,
 				      msecs_to_jiffies(S2MU106_JEITA_POLL_MS));
@@ -992,6 +991,24 @@ static int s2mu106_charger_parse_dt(struct device *dev,
 
 	return 0;
 }
+
+int s2mu106_charger_update_reg(struct power_supply *psy, u8 reg, u8 val, u8 mask)
+{
+	struct s2mu106_charger_data *charger;
+	int ret;
+
+	if (!psy)
+		return -ENODEV;
+	charger = power_supply_get_drvdata(psy);
+	if (!charger || !charger->i2c)
+		return -ENODEV;
+
+	mutex_lock(&charger->lock);
+	ret = s2mu106_update_reg(charger->i2c, reg, val, mask);
+	mutex_unlock(&charger->lock);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(s2mu106_charger_update_reg);
 
 static int s2mu106_charger_probe(struct platform_device *pdev)
 {

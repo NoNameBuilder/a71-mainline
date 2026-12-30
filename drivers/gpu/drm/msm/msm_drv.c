@@ -104,6 +104,8 @@ static int msm_drm_uninit(struct device *dev, const struct component_ops *gpu_op
 	return 0;
 }
 
+static void load_gpu(struct drm_device *dev);
+
 static int msm_drm_init(struct device *dev, const struct drm_driver *drv,
 			const struct component_ops *gpu_ops)
 {
@@ -179,6 +181,8 @@ static int msm_drm_init(struct device *dev, const struct drm_driver *drv,
 
 	if (priv->kms_init)
 		msm_drm_kms_post_init(dev);
+	else
+		load_gpu(ddev);
 
 	return 0;
 

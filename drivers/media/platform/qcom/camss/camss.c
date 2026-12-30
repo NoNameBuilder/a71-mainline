@@ -1321,7 +1321,7 @@ static const struct camss_subdev_resources vfe_res_845[] = {
 static const struct camss_subdev_resources csiphy_res_7150[] = {
 	/* CSIPHY0 */
 	{
-		.regulators = {},
+		.regulators = { "vdd-csiphy-0p9", "vdd-csiphy-1p2", "refgen" },
 		.clock = { "camnoc_axi", "slow_ahb_src", "cpas_ahb",
 			   "cphy_rx_src", "csiphy0", "csiphy0_timer_src",
 			   "csiphy0_timer" },
@@ -1338,11 +1338,11 @@ static const struct camss_subdev_resources csiphy_res_7150[] = {
 
 	/* CSIPHY1 */
 	{
-		.regulators = {},
+		.regulators = { "vdd-csiphy-0p9", "vdd-csiphy-1p2", "refgen" },
 		.clock = { "camnoc_axi", "slow_ahb_src", "cpas_ahb",
-			   "cphy_rx_src", "csiphy1", "csiphy1_timer_src",
-			   "csiphy1_timer" },
-		.clock_rate = { { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 },
+			   "cphy_rx_src", "csiphy0", "csiphy1",
+			   "csiphy1_timer_src", "csiphy1_timer" },
+		.clock_rate = { { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 },
 				{ 19200000, 300000000 } },
 		.reg = { "csiphy1" },
 		.interrupt = { "csiphy1" },
@@ -1355,11 +1355,11 @@ static const struct camss_subdev_resources csiphy_res_7150[] = {
 
 	/* CSIPHY2 */
 	{
-		.regulators = {},
+		.regulators = { "vdd-csiphy-0p9", "vdd-csiphy-1p2", "refgen" },
 		.clock = { "camnoc_axi", "slow_ahb_src", "cpas_ahb",
-			   "cphy_rx_src", "csiphy2", "csiphy2_timer_src",
-			   "csiphy2_timer" },
-		.clock_rate = { { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 },
+			   "cphy_rx_src", "csiphy0", "csiphy2",
+			   "csiphy2_timer_src", "csiphy2_timer" },
+		.clock_rate = { { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 },
 				{ 19200000, 300000000 } },
 		.reg = { "csiphy2" },
 		.interrupt = { "csiphy2" },
@@ -1372,11 +1372,11 @@ static const struct camss_subdev_resources csiphy_res_7150[] = {
 
 	/* CSIPHY3 */
 	{
-		.regulators = {},
+		.regulators = { "vdd-csiphy-0p9", "vdd-csiphy-1p2", "refgen" },
 		.clock = { "camnoc_axi", "slow_ahb_src", "cpas_ahb",
-			   "cphy_rx_src", "csiphy3", "csiphy3_timer_src",
-			   "csiphy3_timer" },
-		.clock_rate = { { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 },
+			   "cphy_rx_src", "csiphy0", "csiphy3",
+			   "csiphy3_timer_src", "csiphy3_timer" },
+		.clock_rate = { { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 }, { 0 },
 				{ 19200000, 300000000 } },
 		.reg = { "csiphy3" },
 		.interrupt = { "csiphy3" },
@@ -1469,8 +1469,9 @@ static const struct camss_subdev_resources vfe_res_7150[] = {
 		.regulators = {},
 		.clock = { "camnoc_axi", "cpas_ahb", "slow_ahb_src",
 			   "vfe0", "vfe0_axi", "vfe0_src", "csi0",
-			   "csi0_src" },
-		.clock_rate = { { 0 },
+			   "csi0_src", "gcc_axi_hf", "gcc_axi_sf" },
+		.clock_rate = { { 19200000, 150000000, 240000000, 320000000,
+				  400000000, 480000000 },
 				{ 0 },
 				{ 80000000 },
 				{ 380000000, 510000000, 637000000, 760000000 },
@@ -1478,7 +1479,9 @@ static const struct camss_subdev_resources vfe_res_7150[] = {
 				{ 380000000 },
 				{ 19200000, 75000000, 300000000, 384000000,
 				  400000000 },
-				{ 384000000 } },
+				{ 384000000 },
+				{ 0 },
+				{ 0 } },
 		.reg = { "vfe0" },
 		.interrupt = { "vfe0" },
 		.vfe = {
@@ -1496,8 +1499,9 @@ static const struct camss_subdev_resources vfe_res_7150[] = {
 		.regulators = {},
 		.clock = { "camnoc_axi", "cpas_ahb", "slow_ahb_src",
 			   "vfe1", "vfe1_axi", "vfe1_src", "csi1",
-			   "csi1_src" },
-		.clock_rate = { { 0 },
+			   "csi1_src", "gcc_axi_hf", "gcc_axi_sf" },
+		.clock_rate = { { 19200000, 150000000, 240000000, 320000000,
+				  400000000, 480000000 },
 				{ 0 },
 				{ 80000000 },
 				{ 380000000, 510000000, 637000000, 760000000 },
@@ -1505,7 +1509,9 @@ static const struct camss_subdev_resources vfe_res_7150[] = {
 				{ 380000000 },
 				{ 19200000, 75000000, 300000000, 384000000,
 				  400000000 },
-				{ 384000000 } },
+				{ 384000000 },
+				{ 0 },
+				{ 0 } },
 		.reg = { "vfe1" },
 		.interrupt = { "vfe1" },
 		.vfe = {
@@ -1522,15 +1528,19 @@ static const struct camss_subdev_resources vfe_res_7150[] = {
 	{
 		.regulators = {},
 		.clock = { "camnoc_axi", "cpas_ahb", "slow_ahb_src",
-			   "vfe_lite", "vfe_lite_src", "csi2", "csi2_src" },
-		.clock_rate = { { 0 },
+			   "vfe_lite", "vfe_lite_src", "csi2", "csi2_src",
+			   "gcc_axi_hf", "gcc_axi_sf" },
+		.clock_rate = { { 19200000, 150000000, 240000000, 320000000,
+				  400000000, 480000000 },
 				{ 0 },
 				{ 80000000 },
 				{ 320000000, 400000000, 480000000, 600000000 },
 				{ 320000000 },
 				{ 19200000, 75000000, 300000000, 384000000,
 				  400000000 },
-				{ 384000000 } },
+				{ 384000000 },
+				{ 0 },
+				{ 0 } },
 		.reg = { "vfe_lite" },
 		.interrupt = { "vfe_lite" },
 		.vfe = {
@@ -4645,7 +4655,7 @@ static const struct camss_resources sdm845_resources = {
 };
 
 static const struct camss_resources sm7150_resources = {
-	.version = CAMSS_845,
+	.version = CAMSS_7150,
 	.pd_name = "top",
 	.csiphy_res = csiphy_res_7150,
 	.csid_res = csid_res_7150,

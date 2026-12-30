@@ -119,9 +119,7 @@ static int lpi_gpio_set_mux(struct pinctrl_dev *pctldev, unsigned int function,
 	if (WARN_ON(i == g->nfuncs))
 		return -EINVAL;
 
-	pr_info("DBG lpi_gpio_set_mux enter pin=%d func=%u\n", pin, function);
 	ret = pm_runtime_resume_and_get(pctrl->dev);
-	pr_info("DBG lpi_gpio_set_mux resume %d\n", ret);
 	if (ret)
 		return ret;
 
@@ -260,9 +258,7 @@ static int lpi_config_set(struct pinctrl_dev *pctldev, unsigned int group,
 	int i, ret;
 	u32 val;
 
-	pr_info("DBG lpi_config_set enter group=%u\n", group);
 	ret = pm_runtime_resume_and_get(pctrl->dev);
-	pr_info("DBG lpi_config_set resume %d\n", ret);
 	if (ret)
 		return ret;
 
@@ -380,9 +376,7 @@ static int lpi_gpio_get(struct gpio_chip *chip, unsigned int pin)
 	int ret;
 	int value;
 
-	pr_info("DBG lpi_gpio_get enter pin=%u\n", pin);
 	ret = pm_runtime_resume_and_get(state->dev);
-	pr_info("DBG lpi_gpio_get resume %d\n", ret);
 	if (ret)
 		return ret;
 	value = lpi_gpio_read(state, pin, LPI_GPIO_VALUE_REG) &
@@ -454,6 +448,8 @@ static void lpi_gpio_dbg_show(struct seq_file *s, struct gpio_chip *chip)
 		return;
 
 	for (i = 0; i < chip->ngpio; i++, gpio++) {
+		if (!gpiochip_line_is_valid(chip, i))
+			continue;
 		lpi_gpio_dbg_show_one(s, NULL, chip, i, gpio);
 		seq_puts(s, "\n");
 	}
@@ -504,7 +500,6 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 	struct lpi_pinctrl *pctrl;
 	int ret;
 
-	pr_info("DBG lpi_pinctrl_probe enter\n");
 	pctrl = devm_kzalloc(dev, sizeof(*pctrl), GFP_KERNEL);
 	if (!pctrl)
 		return -ENOMEM;
@@ -522,7 +517,6 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 	pctrl->dev = &pdev->dev;
 
 	pctrl->tlmm_base = devm_platform_ioremap_resource(pdev, 0);
-	pr_info("DBG lpi_pinctrl_probe ioremap0 %d\n", IS_ERR(pctrl->tlmm_base) ? (int)PTR_ERR(pctrl->tlmm_base) : 0);
 	if (IS_ERR(pctrl->tlmm_base))
 		return dev_err_probe(dev, PTR_ERR(pctrl->tlmm_base),
 				     "TLMM resource not provided\n");
@@ -538,23 +532,17 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 	if (!dev->pm_domain) {
 		struct dev_pm_domain_list *pd_list;
 
-		pr_info("DBG lpi_pinctrl_probe pm_domain_attach_list\n");
 		ret = devm_pm_domain_attach_list(dev, NULL, &pd_list);
-		pr_info("DBG lpi_pinctrl_probe pm_domain_attach_list done %d\n", ret);
 		if (ret < 0)
 			return dev_err_probe(dev, ret,
 					     "failed to attach power domains\n");
 	}
 
-	pr_info("DBG lpi_pinctrl_probe pm_clk_create\n");
 	ret = devm_pm_clk_create(dev);
-	pr_info("DBG lpi_pinctrl_probe pm_clk_create done %d\n", ret);
 	if (ret)
 		return ret;
 
-	pr_info("DBG lpi_pinctrl_probe of_pm_clk_add_clks\n");
 	ret = of_pm_clk_add_clks(dev);
-	pr_info("DBG lpi_pinctrl_probe of_pm_clk_add_clks done %d\n", ret);
 	if (ret < 0 && ret != -ENODEV)
 		return ret;
 
@@ -566,9 +554,7 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 	 */
 	pm_runtime_set_autosuspend_delay(dev, 100);
 	pm_runtime_use_autosuspend(dev);
-	pr_info("DBG lpi_pinctrl_probe pm_runtime_enable\n");
 	ret = devm_pm_runtime_enable(dev);
-	pr_info("DBG lpi_pinctrl_probe pm_runtime_enable done %d\n", ret);
 	if (ret)
 		return ret;
 
@@ -588,30 +574,23 @@ int lpi_pinctrl_probe(struct platform_device *pdev)
 
 	mutex_init(&pctrl->lock);
 
-	pr_info("DBG lpi_pinctrl_probe pinctrl_register\n");
 	pctrl->ctrl = devm_pinctrl_register(dev, &pctrl->desc, pctrl);
-	pr_info("DBG lpi_pinctrl_probe pinctrl_register done %d\n", IS_ERR(pctrl->ctrl) ? (int)PTR_ERR(pctrl->ctrl) : 0);
 	if (IS_ERR(pctrl->ctrl)) {
 		ret = PTR_ERR(pctrl->ctrl);
 		dev_err(dev, "failed to add pin controller\n");
 		goto err_pinctrl;
 	}
 
-	pr_info("DBG lpi_pinctrl_probe build_groups\n");
 	ret = lpi_build_pin_desc_groups(pctrl);
-	pr_info("DBG lpi_pinctrl_probe build_groups done %d\n", ret);
 	if (ret)
 		goto err_pinctrl;
 
-	pr_info("DBG lpi_pinctrl_probe gpiochip_add\n");
 	ret = devm_gpiochip_add_data(dev, &pctrl->chip, pctrl);
-	pr_info("DBG lpi_pinctrl_probe gpiochip_add done %d\n", ret);
 	if (ret) {
 		dev_err(pctrl->dev, "can't add gpio chip\n");
 		goto err_pinctrl;
 	}
 
-	pr_info("DBG lpi_pinctrl_probe exit 0\n");
 	return 0;
 
 err_pinctrl:

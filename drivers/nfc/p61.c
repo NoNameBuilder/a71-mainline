@@ -329,11 +329,18 @@ static const struct of_device_id p61_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, p61_of_match);
 
+static const struct spi_device_id p61_id[] = {
+	{ "pn61", 0 },
+	{ }
+};
+MODULE_DEVICE_TABLE(spi, p61_id);
+
 static struct spi_driver p61_driver = {
 	.driver = {
 		.name = "p61",
 		.of_match_table = p61_of_match,
 	},
+	.id_table = p61_id,
 	.probe = p61_probe,
 	.remove = p61_remove,
 };

@@ -9,8 +9,7 @@
 #include <linux/rpmsg.h>
 
 #include "qrtr.h"
-static atomic_t smd_dbg_cnt = ATOMIC_INIT(0);
-#define smd_dbg(fmt, ...) do { if (atomic_inc_return(&smd_dbg_cnt) < 400) pr_info("DBG " fmt, ##__VA_ARGS__); } while (0)
+#define smd_dbg(fmt, ...)	pr_debug(fmt, ##__VA_ARGS__)
 
 struct qrtr_smd_dev {
 	struct qrtr_endpoint ep;
