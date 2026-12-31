@@ -1035,6 +1035,7 @@ static int s2mu106_charger_probe(struct platform_device *pdev)
 	static const struct power_supply_desc otg_desc = {
 		.name = "otg",
 		.type = POWER_SUPPLY_TYPE_USB,
+		.usb_types = BIT(POWER_SUPPLY_USB_TYPE_SDP),
 		.get_property = s2mu106_otg_get_property,
 		.set_property = s2mu106_otg_set_property,
 		.properties = s2mu106_otg_props,
