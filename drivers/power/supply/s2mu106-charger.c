@@ -137,6 +137,9 @@ static int s2mu106_enable_charger_switch(struct s2mu106_charger_data *charger,
 	if (charger->flash_active)
 		return 0;
 
+	if (charger->otg_on)
+		return s2mu106_set_mode(charger, REG_MODE_OTG | REG_MODE_BUCK);
+
 	if (onoff > 0) {
 		ret = s2mu106_set_mode(charger, REG_MODE_CHG | REG_MODE_BUCK);
 		if (ret)
@@ -721,8 +724,11 @@ static int s2mu106_charger_otg_control(struct s2mu106_charger_data *charger,
 	int ret;
 
 	mutex_lock(&charger->lock);
-	ret = s2mu106_set_mode(charger,
-			       enable ? (REG_MODE_OTG | REG_MODE_BUCK) : 0);
+	if (enable)
+		ret = s2mu106_set_mode(charger, REG_MODE_OTG | REG_MODE_BUCK);
+	else
+		ret = s2mu106_set_mode(charger, REG_MODE_BUCK |
+				       (charger->is_charging ? REG_MODE_CHG : 0));
 	if (!ret)
 		charger->otg_on = enable != 0;
 	mutex_unlock(&charger->lock);
