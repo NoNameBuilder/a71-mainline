@@ -1332,14 +1332,6 @@ config CGROUP_MISC
 	  For more information, please check misc cgroup section in
 	  /Documentation/admin-guide/cgroup-v2.rst.
 
-config SCHEDTUNE
-	bool "SchedTune cgroup controller stub"
-	default n
-	help
-	  Minimal schedtune cgroup v1 controller interface used by Android
-	  init task profiles.  The controller accepts boost/prefer_idle
-	  writes but does not affect scheduler placement.
-
 config CGROUP_DEBUG
 	bool "Debug controller"
 	default n

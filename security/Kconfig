@@ -284,8 +284,6 @@ config LSM
 
 	  If unsure, leave this as the default.
 
-source "security/mstdrv/Kconfig"
-
 source "security/Kconfig.hardening"
 
 endmenu

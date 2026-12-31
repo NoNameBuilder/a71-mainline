@@ -2933,12 +2933,6 @@
 			reg-names = "llcc0_base", "llcc1_base", "llcc_broadcast_base";
 		};
 
-		llcc_pmu: llcc-pmu@90cc000 {
-			compatible = "qcom,qcom-llcc-pmu";
-			reg = <0 0x090cc000 0 0x300>;
-			reg-names = "lagg-base";
-		};
-
 		spmi_bus: spmi@c440000 {
 			compatible = "qcom,spmi-pmic-arb";
 			reg = <0 0x0c440000 0 0x1100>,

@@ -1935,7 +1935,7 @@ static const struct of_device_id s2mu106_fuelgauge_match_table[] = {
 
 static const struct power_supply_desc s2mu106_fuelgauge_power_supply_desc = {
 	.name = "s2mu106-fuelgauge",
-	.type = POWER_SUPPLY_TYPE_UNKNOWN,
+	.type = POWER_SUPPLY_TYPE_BATTERY,
 	.properties = s2mu106_fuelgauge_props,
 	.num_properties = ARRAY_SIZE(s2mu106_fuelgauge_props),
 	.get_property = s2mu106_fg_get_property,

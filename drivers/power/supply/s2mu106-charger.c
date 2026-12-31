@@ -943,6 +943,7 @@ static int s2mu106_charger_is_writeable(struct power_supply *psy,
 
 static enum power_supply_property s2mu106_otg_props[] = {
 	POWER_SUPPLY_PROP_ONLINE,
+	POWER_SUPPLY_PROP_USB_TYPE,
 };
 
 static int s2mu106_otg_get_property(struct power_supply *psy,
@@ -954,6 +955,9 @@ static int s2mu106_otg_get_property(struct power_supply *psy,
 	switch (psp) {
 	case POWER_SUPPLY_PROP_ONLINE:
 		val->intval = charger->otg_on;
+		break;
+	case POWER_SUPPLY_PROP_USB_TYPE:
+		val->intval = POWER_SUPPLY_USB_TYPE_SDP;
 		break;
 	default:
 		return -EINVAL;
@@ -1018,7 +1022,7 @@ static int s2mu106_charger_probe(struct platform_device *pdev)
 	struct power_supply_config psy_cfg = {};
 	static const struct power_supply_desc chg_desc = {
 		.name = "s2mu106-charger",
-		.type = POWER_SUPPLY_TYPE_UNKNOWN,
+		.type = POWER_SUPPLY_TYPE_MAINS,
 		.get_property = s2mu106_chg_get_property,
 		.set_property = s2mu106_chg_set_property,
 		.property_is_writeable = s2mu106_charger_is_writeable,
@@ -1030,7 +1034,7 @@ static int s2mu106_charger_probe(struct platform_device *pdev)
 	};
 	static const struct power_supply_desc otg_desc = {
 		.name = "otg",
-		.type = POWER_SUPPLY_TYPE_USB_PD_DRP,
+		.type = POWER_SUPPLY_TYPE_USB,
 		.get_property = s2mu106_otg_get_property,
 		.set_property = s2mu106_otg_set_property,
 		.properties = s2mu106_otg_props,
