@@ -1,4 +1,0 @@
-# Hide internal UFS Android/bootloader partitions from GNOME Dock and Files.
-# External USB drives plugged into an OTG adapter or USB hub WILL still appear!
-SUBSYSTEM=="block", KERNEL=="sda[0-9]|sda[1-2][0-9]|sda3[0-3]", ENV{UDISKS_IGNORE}="1"
-SUBSYSTEM=="block", SUBSYSTEMS!="usb", KERNEL=="sd[b-f]|sd[b-f][0-9]*", ENV{UDISKS_IGNORE}="1"

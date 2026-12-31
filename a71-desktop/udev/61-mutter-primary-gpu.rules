@@ -1,2 +1,0 @@
-# Keep Adreno 618 (msm_dpu) as GNOME Mutter's primary GPU when DisplayLink EVDI (card0) is loaded
-SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="msm_dpu", TAG+="mutter-device-preferred-primary", TAG+="seat", TAG+="master-of-seat"
