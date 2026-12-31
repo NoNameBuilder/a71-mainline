@@ -2767,6 +2767,16 @@ static struct snd_soc_dai_driver wcd937x_dais[] = {
 	},
 };
 
+static u32 wcd937x_link_flags(struct device *consumer)
+{
+	u32 flags = DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME;
+
+	if (!pm_runtime_suspended(consumer))
+		flags |= DL_FLAG_RPM_ACTIVE;
+
+	return flags;
+}
+
 static int wcd937x_bind(struct device *dev)
 {
 	struct wcd937x_priv *wcd937x = dev_get_drvdata(dev);
@@ -2812,21 +2822,19 @@ static int wcd937x_bind(struct device *dev)
 	 * expicilty add the dependency link
 	 */
 	if (!device_link_add(wcd937x->rxdev, wcd937x->txdev,
-			     DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME)) {
+			     wcd937x_link_flags(wcd937x->rxdev))) {
 		dev_err(dev, "Could not devlink TX and RX\n");
 		ret = -EINVAL;
 		goto err_put_txdev;
 	}
 
-	if (!device_link_add(dev, wcd937x->txdev,
-			     DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME)) {
+	if (!device_link_add(dev, wcd937x->txdev, wcd937x_link_flags(dev))) {
 		dev_err(dev, "Could not devlink WCD and TX\n");
 		ret = -EINVAL;
 		goto err_remove_link1;
 	}
 
-	if (!device_link_add(dev, wcd937x->rxdev,
-			     DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME)) {
+	if (!device_link_add(dev, wcd937x->rxdev, wcd937x_link_flags(dev))) {
 		dev_err(dev, "Could not devlink WCD and RX\n");
 		ret = -EINVAL;
 		goto err_remove_link2;
