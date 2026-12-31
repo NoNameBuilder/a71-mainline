@@ -723,6 +723,7 @@ static int s2mu106_set_buck(struct s2mu106_charger_data *charger, int enable)
 static int s2mu106_charger_otg_control(struct s2mu106_charger_data *charger,
 				       int enable)
 {
+	u8 ctrl0, mode;
 	int ret;
 
 	mutex_lock(&charger->lock);
@@ -782,8 +783,17 @@ err_disable:
 		goto unlock;
 	}
 
-	ret = s2mu106_set_mode(charger, REG_MODE_BUCK |
-			       (charger->is_charging ? REG_MODE_CHG : 0));
+	mode = REG_MODE_BUCK | (charger->is_charging ? REG_MODE_CHG : 0);
+	ret = s2mu106_set_mode(charger, mode);
+	if (!ret) {
+		/*
+		 * Leaving OTG boost mode only sets BUCK on this PMIC;
+		 * re-issue the mode if the CHG bit did not stick.
+		 */
+		ret = s2mu106_read_reg(charger->i2c, S2MU106_CHG_CTRL0, &ctrl0);
+		if (!ret && (ctrl0 & REG_MODE_MASK) != mode)
+			ret = s2mu106_set_mode(charger, mode);
+	}
 	if (!ret)
 		charger->otg_on = false;
 	/* OTG fault debounce 100us */
