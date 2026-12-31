@@ -7804,6 +7804,9 @@ static int devm_tcpm_psy_register(struct tcpm_port *port)
 
 	snprintf(psy_name, psy_name_len, "%s%s", tcpm_psy_name_prefix,
 		 port_dev_name);
+	for (char *p = psy_name; *p; p++)
+		if (*p == ',')
+			*p = '_';
 	port->psy_desc.name = psy_name;
 	port->psy_desc.type = POWER_SUPPLY_TYPE_USB;
 	port->psy_desc.usb_types = BIT(POWER_SUPPLY_USB_TYPE_C)  |
