@@ -1048,7 +1048,7 @@ static int wcd937x_micbias_control(struct snd_soc_component *component,
 		break;
 	case MICB_PULLUP_DISABLE:
 		if (wcd937x->pullup_ref[micb_index] > 0)
-			wcd937x->pullup_ref[micb_index]++;
+			wcd937x->pullup_ref[micb_index]--;
 		if (wcd937x->pullup_ref[micb_index] == 0 &&
 		    wcd937x->micb_ref[micb_index] == 0)
 			snd_soc_component_update_bits(component, micb_reg,
@@ -1240,6 +1240,7 @@ static int wcd937x_rx_hph_mode_put(struct snd_kcontrol *kcontrol,
 	case CLS_H_ULP:
 	case CLS_AB_LP:
 	case CLS_AB_HIFI:
+	case CLS_AB_LOHIFI:
 		wcd937x->hph_mode = mode_val;
 		return 1;
 	}
@@ -1349,8 +1350,9 @@ static int wcd937x_set_swr_port(struct snd_kcontrol *kcontrol,
 }
 
 static const char * const rx_hph_mode_mux_text[] = {
-	"CLS_H_NORMAL", "CLS_H_INVALID", "CLS_H_HIFI", "CLS_H_LP", "CLS_AB",
-	"CLS_H_LOHIFI", "CLS_H_ULP", "CLS_AB_LP", "CLS_AB_HIFI",
+	"CLS_H_INVALID", "CLS_H_HIFI", "CLS_H_LP", "CLS_AB",
+	"CLS_H_LOHIFI", "CLS_H_ULP", "CLS_AB_HIFI", "CLS_AB_LP",
+	"CLS_AB_LOHIFI",
 };
 
 static const struct soc_enum rx_hph_mode_mux_enum =
@@ -1427,7 +1429,7 @@ static void wcd937x_mbhc_micb_ramp_control(struct snd_soc_component *component,
 {
 	if (enable) {
 		snd_soc_component_write_field(component, WCD937X_ANA_MICB2_RAMP,
-					      WCD937X_RAMP_SHIFT_CTRL_MASK, 0x0C);
+					      WCD937X_RAMP_SHIFT_CTRL_MASK, 0x03);
 		snd_soc_component_write_field(component, WCD937X_ANA_MICB2_RAMP,
 					      WCD937X_RAMP_EN_MASK, 1);
 	} else {
@@ -1519,10 +1521,10 @@ static int wcd937x_mbhc_micb_ctrl_threshold_mic(struct snd_soc_component *compon
 	 * voltage needed to detect threshold microphone, then do
 	 * not change the micbias, just return.
 	 */
-	if (wcd937x->common.micb_mv[2] >= WCD_MBHC_THR_HS_MICB_MV)
+	if (wcd937x->common.micb_mv[1] >= WCD_MBHC_THR_HS_MICB_MV)
 		return 0;
 
-	micb_mv = req_en ? WCD_MBHC_THR_HS_MICB_MV : wcd937x->common.micb_mv[2];
+	micb_mv = req_en ? WCD_MBHC_THR_HS_MICB_MV : wcd937x->common.micb_mv[1];
 
 	return wcd937x_mbhc_micb_adjust_voltage(component, micb_mv, MIC_BIAS_2);
 }
@@ -2517,6 +2519,8 @@ static int wcd937x_soc_codec_probe(struct snd_soc_component *component)
 	if (ret < 0)
 		return ret;
 
+	wcd937x_set_micbias_data(dev, wcd937x);
+
 	chipid = (snd_soc_component_read(component,
 					 WCD937X_DIGITAL_EFUSE_REG_0) & 0x1e) >> 1;
 	if (chipid != CHIPID_WCD9370 && chipid != CHIPID_WCD9375) {
@@ -2844,8 +2848,6 @@ static int wcd937x_bind(struct device *dev)
 	wcd937x->sdw_priv[AIF1_PB]->slave_irq = wcd937x->virq;
 	wcd937x->sdw_priv[AIF1_CAP]->slave_irq = wcd937x->virq;
 
-	wcd937x_set_micbias_data(dev, wcd937x);
-
 	ret = snd_soc_register_component(dev, &soc_codec_dev_wcd937x,
 					 wcd937x_dais, ARRAY_SIZE(wcd937x_dais));
 	if (ret) {
@@ -2960,7 +2962,7 @@ static int wcd937x_probe(struct platform_device *pdev)
 	cfg->anc_micbias = MIC_BIAS_2;
 	cfg->v_hs_max = WCD_MBHC_HS_V_MAX;
 	cfg->num_btn = WCD937X_MBHC_MAX_BUTTONS;
-	cfg->micb_mv = wcd937x->common.micb_mv[2];
+	cfg->micb_mv = wcd937x->common.micb_mv[1];
 	cfg->linein_th = 5000;
 	cfg->hs_thr = 1700;
 	cfg->hph_thr = 50;
