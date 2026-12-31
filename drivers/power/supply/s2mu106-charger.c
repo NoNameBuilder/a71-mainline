@@ -50,6 +50,7 @@
 #define S2MU106_CHG_CTRL5		0x1D
 #define S2MU106_CHG_CTRL7		0x1F
 #define S2MU106_CHG_CTRL8		0x20
+#define S2MU106_CHG_CTRL9		0x21
 #define S2MU106_CHG_CTRL10		0x22
 #define S2MU106_CHG_CTRL12		0x24
 #define S2MU106_CHG_CTRL13		0x25
@@ -59,6 +60,7 @@
 #define REG_MODE_BUCK		BIT(0)
 #define REG_MODE_CHG		BIT(1)
 #define REG_MODE_OTG		BIT(2)
+#define REG_MODE_OTG_BOOST	(REG_MODE_OTG | REG_MODE_CHG)
 
 #define CHGIN_STATUS_MASK	MASK(3, 0)
 #define BAT_STATUS_MASK		MASK(3, 1)
@@ -138,7 +140,7 @@ static int s2mu106_enable_charger_switch(struct s2mu106_charger_data *charger,
 		return 0;
 
 	if (charger->otg_on)
-		return s2mu106_set_mode(charger, REG_MODE_OTG | REG_MODE_BUCK);
+		return s2mu106_set_mode(charger, REG_MODE_OTG_BOOST);
 
 	if (onoff > 0) {
 		ret = s2mu106_set_mode(charger, REG_MODE_CHG | REG_MODE_BUCK);
@@ -183,7 +185,7 @@ static int s2mu106_set_flash_mode(struct s2mu106_charger_data *charger,
 		if (ret)
 			goto out;
 		if (charger->otg_on)
-			mode = REG_MODE_OTG | REG_MODE_BUCK;
+			mode = REG_MODE_OTG_BOOST;
 		else
 			mode = REG_MODE_BUCK |
 			       (charger->is_charging ? REG_MODE_CHG : 0);
@@ -724,13 +726,70 @@ static int s2mu106_charger_otg_control(struct s2mu106_charger_data *charger,
 	int ret;
 
 	mutex_lock(&charger->lock);
-	if (enable)
-		ret = s2mu106_set_mode(charger, REG_MODE_OTG | REG_MODE_BUCK);
-	else
-		ret = s2mu106_set_mode(charger, REG_MODE_BUCK |
-				       (charger->is_charging ? REG_MODE_CHG : 0));
+	if (charger->otg_on == enable) {
+		ret = 0;
+		goto unlock;
+	}
+
+	if (enable) {
+		/* 1. OCP 1.2A */
+		ret = s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL3,
+					 S2MU106_SET_OTG_TX_OCP_1200mA << 2,
+					 SET_OTG_OCP_MASK);
+		if (ret)
+			goto unlock;
+		/* 2. Keep OTG switches on */
+		ret = s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL3,
+					 0x20, 0x30);
+		if (ret)
+			goto unlock;
+		/* 3. Input current sense off */
+		ret = s2mu106_update_reg(charger->i2c, 0x3B, 0x00, 0x0C);
+		if (ret)
+			goto unlock;
+		msleep(30);
+		/* 4. Keep QBAT on even on BAT OCP */
+		ret = s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL9,
+					 0x00, 0x10);
+		if (ret)
+			goto unlock;
+		msleep(10);
+		/* 5. OTG boost enable */
+		ret = s2mu106_set_mode(charger, REG_MODE_OTG_BOOST);
+		if (ret)
+			goto unlock;
+		msleep(20);
+		/* 6. OTG fault debounce 15ms */
+		ret = s2mu106_update_reg(charger->i2c, 0x94, 0x0C, 0x0C);
+		if (ret)
+			goto err_disable;
+		/* 7. Restore OTG switch defaults */
+		ret = s2mu106_update_reg(charger->i2c, S2MU106_CHG_CTRL3,
+					 0x10, 0x30);
+		if (ret)
+			goto err_disable;
+		/* 8. Input current sense on */
+		ret = s2mu106_update_reg(charger->i2c, 0x3B, 0x04, 0x0C);
+		if (ret)
+			goto err_disable;
+		charger->otg_on = true;
+		goto unlock;
+
+err_disable:
+		s2mu106_set_mode(charger, REG_MODE_BUCK |
+				 (charger->is_charging ? REG_MODE_CHG : 0));
+		s2mu106_update_reg(charger->i2c, 0x94, 0x08, 0x0C);
+		goto unlock;
+	}
+
+	ret = s2mu106_set_mode(charger, REG_MODE_BUCK |
+			       (charger->is_charging ? REG_MODE_CHG : 0));
 	if (!ret)
-		charger->otg_on = enable != 0;
+		charger->otg_on = false;
+	/* OTG fault debounce 100us */
+	s2mu106_update_reg(charger->i2c, 0x94, 0x08, 0x0C);
+
+unlock:
 	mutex_unlock(&charger->lock);
 
 	if (!ret && charger->psy_otg)
