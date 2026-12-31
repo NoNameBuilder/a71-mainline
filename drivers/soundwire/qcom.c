@@ -1742,6 +1742,7 @@ static int __maybe_unused swrm_runtime_suspend(struct device *dev)
 			dev_err(dev, "bus clock stop failed %d", ret);
 			return ret;
 		}
+		usleep_range(100, 105);
 	}
 
 	disable_irq(ctrl->irq);

@@ -999,6 +999,10 @@ static int wcd_check_cross_conn(struct wcd_mbhc *mbhc)
 	int hphl_adc_res, hphr_adc_res;
 	bool is_cross_conn = false;
 
+	/* Switch level low means the plug is still seating */
+	if (wcd_mbhc_read_field(mbhc, WCD_MBHC_SWCH_LEVEL_REMOVE))
+		return -EINVAL;
+
 	/* If PA is enabled, dont check for cross-connection */
 	if (wcd_mbhc_read_field(mbhc, WCD_MBHC_HPH_PA_EN))
 		return -EINVAL;
