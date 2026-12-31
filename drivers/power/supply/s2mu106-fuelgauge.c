@@ -1107,7 +1107,13 @@ static int s2mu106_get_rawsoc(struct s2mu106_fuelgauge_data *fuelgauge)
 	if (curr == S2MU106_FG_ERR)
 		return -EIO;
 	prev_is_charging = fuelgauge->is_charging;
-	fuelgauge->is_charging = (curr > 0);
+	/* Ignore the few mA of noise around zero: changing the charging
+	 * flag in a getter would emit an event, which makes UPower read the
+	 * property again, toggling it forever. */
+	if (curr > 30)
+		fuelgauge->is_charging = true;
+	else if (curr < -30)
+		fuelgauge->is_charging = false;
 	if (prev_is_charging != fuelgauge->is_charging && fuelgauge->psy_fg)
 		power_supply_changed(fuelgauge->psy_fg);
 
