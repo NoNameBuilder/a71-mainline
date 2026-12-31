@@ -530,6 +530,22 @@ const struct csid_format_info *csid_get_fmt_entry(const struct csid_format_info 
 	return &formats[0];
 }
 
+static u32 csid_get_lane_assign(struct csiphy_lanes_cfg *lane_cfg);
+
+static void csid_update_phy_config(struct csid_device *csid)
+{
+	struct csiphy_csi2_cfg *csi2;
+	struct csiphy_lanes_cfg *lane_cfg;
+
+	csi2 = msm_csiphy_get_csi2(&csid->camss->csiphy[csid->phy.csiphy_id]);
+	if (!csi2)
+		return;
+
+	lane_cfg = &csi2->lane_cfg;
+	csid->phy.lane_cnt = lane_cfg->num_data;
+	csid->phy.lane_assign = csid_get_lane_assign(lane_cfg);
+}
+
 /*
  * csid_set_clock_rates - Calculate and set clock rates on CSID module
  * @csiphy: CSID device
@@ -541,6 +557,8 @@ static int csid_set_clock_rates(struct csid_device *csid)
 	s64 link_freq;
 	int i, j;
 	int ret;
+
+	csid_update_phy_config(csid);
 
 	fmt = csid_get_fmt_entry(csid->res->formats->formats, csid->res->formats->nformats,
 				 csid->fmt[MSM_CSIPHY_PAD_SINK].code);
@@ -761,6 +779,7 @@ static int csid_set_stream(struct v4l2_subdev *sd, int enable)
 	int ret;
 
 	if (enable) {
+		csid_update_phy_config(csid);
 		if (csid->testgen.nmodes != CSID_PAYLOAD_MODE_DISABLED) {
 			ret = v4l2_ctrl_handler_setup(&csid->ctrls);
 			if (ret < 0) {
@@ -832,7 +851,7 @@ static void csid_try_format(struct csid_device *csid,
 		if (i >= csid->res->formats->nformats)
 			fmt->code = MEDIA_BUS_FMT_UYVY8_1X16;
 
-		fmt->width = clamp_t(u32, fmt->width, 1, 8191);
+		fmt->width = clamp_t(u32, fmt->width, 1, 16383);
 		fmt->height = clamp_t(u32, fmt->height, 1, 8191);
 
 		fmt->field = V4L2_FIELD_NONE;
@@ -1265,6 +1284,7 @@ static int csid_link_setup(struct media_entity *entity,
 		struct v4l2_subdev *sd;
 		struct csid_device *csid;
 		struct csiphy_device *csiphy;
+		struct csiphy_csi2_cfg *csi2;
 		struct csiphy_lanes_cfg *lane_cfg;
 
 		sd = media_entity_to_v4l2_subdev(entity);
@@ -1281,12 +1301,13 @@ static int csid_link_setup(struct media_entity *entity,
 
 		/* If a sensor is not linked to CSIPHY */
 		/* do no allow a link from CSIPHY to CSID */
-		if (!csiphy->cfg.csi2)
+		csi2 = msm_csiphy_get_csi2(csiphy);
+		if (!csi2)
 			return -EPERM;
 
 		csid->phy.csiphy_id = csiphy->id;
 
-		lane_cfg = &csiphy->cfg.csi2->lane_cfg;
+		lane_cfg = &csi2->lane_cfg;
 		csid->phy.lane_cnt = lane_cfg->num_data;
 		csid->phy.lane_assign = csid_get_lane_assign(lane_cfg);
 	}

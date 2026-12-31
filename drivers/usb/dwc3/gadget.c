@@ -2478,7 +2478,7 @@ static int dwc3_gadget_wakeup(struct usb_gadget *g)
 	int			ret;
 
 	if (!dwc->wakeup_configured) {
-		dev_err(dwc->dev, "remote wakeup not configured\n");
+		dev_dbg(dwc->dev, "remote wakeup not configured\n");
 		return -EINVAL;
 	}
 
@@ -2488,7 +2488,7 @@ static int dwc3_gadget_wakeup(struct usb_gadget *g)
 		return -ESHUTDOWN;
 	}
 	if (!dwc->gadget->wakeup_armed) {
-		dev_err(dwc->dev, "not armed for remote wakeup\n");
+		dev_dbg(dwc->dev, "not armed for remote wakeup\n");
 		spin_unlock_irqrestore(&dwc->lock, flags);
 		return -EINVAL;
 	}
@@ -2509,7 +2509,7 @@ static int dwc3_gadget_func_wakeup(struct usb_gadget *g, int intf_id)
 	int			link_state;
 
 	if (!dwc->wakeup_configured) {
-		dev_err(dwc->dev, "remote wakeup not configured\n");
+		dev_dbg(dwc->dev, "remote wakeup not configured\n");
 		return -EINVAL;
 	}
 

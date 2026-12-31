@@ -3684,6 +3684,72 @@ void camss_disable_clocks(int nclocks, struct camss_clock *clock)
 		clk_disable_unprepare(clock[i].clk);
 }
 
+static bool camss_format_matches(const struct v4l2_mbus_framefmt *a,
+				 const struct v4l2_mbus_framefmt *b)
+{
+	return a->width == b->width && a->height == b->height &&
+	       a->code == b->code;
+}
+
+/*
+ * camss_get_remote_pad - Find the active remote pad on an enabled link
+ * @pad: Local pad
+ *
+ * When a pad has more than one enabled link (for example a CSIPHY shared
+ * between two sensors), pick the remote pad whose format matches the local
+ * pad format. Fall back to the first enabled link otherwise.
+ */
+struct media_pad *camss_get_remote_pad(const struct media_pad *pad)
+{
+	struct v4l2_subdev_format local_fmt, remote_fmt;
+	struct media_pad *first = NULL;
+	struct v4l2_subdev *local_sd;
+	struct media_link *link;
+	bool have_local = false;
+
+	if (is_media_entity_v4l2_subdev(pad->entity)) {
+		local_sd = media_entity_to_v4l2_subdev(pad->entity);
+		memset(&local_fmt, 0, sizeof(local_fmt));
+		local_fmt.which = V4L2_SUBDEV_FORMAT_ACTIVE;
+		local_fmt.pad = pad->index;
+		if (!v4l2_subdev_call(local_sd, pad, get_fmt, NULL,
+				      &local_fmt))
+			have_local = true;
+	}
+
+	for_each_media_entity_data_link(pad->entity, link) {
+		struct media_pad *remote;
+
+		if (!(link->flags & MEDIA_LNK_FL_ENABLED))
+			continue;
+
+		if (link->source == pad)
+			remote = link->sink;
+		else if (link->sink == pad)
+			remote = link->source;
+		else
+			continue;
+
+		if (!first)
+			first = remote;
+
+		if (!have_local ||
+		    !is_media_entity_v4l2_subdev(remote->entity))
+			continue;
+
+		memset(&remote_fmt, 0, sizeof(remote_fmt));
+		remote_fmt.which = V4L2_SUBDEV_FORMAT_ACTIVE;
+		remote_fmt.pad = remote->index;
+		if (!v4l2_subdev_call(media_entity_to_v4l2_subdev(remote->entity),
+				      pad, get_fmt, NULL, &remote_fmt) &&
+		    camss_format_matches(&local_fmt.format,
+					 &remote_fmt.format))
+			return remote;
+	}
+
+	return first;
+}
+
 /*
  * camss_find_sensor_pad - Find the media pad via which the sensor is linked
  * @entity: Media entity to start searching from
@@ -3699,7 +3765,7 @@ struct media_pad *camss_find_sensor_pad(struct media_entity *entity)
 		if (!(pad->flags & MEDIA_PAD_FL_SINK))
 			return NULL;
 
-		pad = media_pad_remote_pad_first(pad);
+		pad = camss_get_remote_pad(pad);
 		if (!pad || !is_media_entity_v4l2_subdev(pad->entity))
 			return NULL;
 
@@ -4222,10 +4288,9 @@ static int camss_subdev_notifier_bound(struct v4l2_async_notifier *async,
 	u8 id = csd->interface.csiphy_id;
 	struct csiphy_device *csiphy = &camss->csiphy[id];
 
-	csiphy->cfg.csi2 = &csd->interface.csi2;
 	subdev->host_priv = csiphy;
 
-	return 0;
+	return msm_csiphy_add_sensor(csiphy, subdev, &csd->interface.csi2);
 }
 
 static int camss_subdev_notifier_complete(struct v4l2_async_notifier *async)
@@ -4258,7 +4323,9 @@ static int camss_subdev_notifier_complete(struct v4l2_async_notifier *async)
 
 		ret = media_create_pad_link(sensor, i, input,
 					    MSM_CSIPHY_PAD_SINK,
-					    MEDIA_LNK_FL_IMMUTABLE | MEDIA_LNK_FL_ENABLED);
+					    list_is_singular(&csiphy->sensors) ?
+					    MEDIA_LNK_FL_IMMUTABLE | MEDIA_LNK_FL_ENABLED :
+					    MEDIA_LNK_FL_ENABLED);
 		if (ret < 0) {
 			camss_link_err(camss, sensor->name, input->name, ret);
 			return ret;

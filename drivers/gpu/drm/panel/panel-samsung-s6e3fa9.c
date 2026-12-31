@@ -12,13 +12,20 @@
 
 #include <linux/backlight.h>
 #include <linux/delay.h>
+#include <linux/device.h>
+#include <linux/fp_illumination.h>
+#include <linux/fs.h>
 #include <linux/gpio/consumer.h>
 #include <linux/init.h>
+#include <linux/miscdevice.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/uaccess.h>
 #include <linux/of.h>
 #include <linux/of_gpio.h>
 #include <linux/regulator/consumer.h>
 #include <linux/string.h>
+#include <linux/sysfs.h>
 #include <linux/gpio.h>
 
 #include <video/mipi_display.h>
@@ -27,14 +34,27 @@
 #include <drm/drm_modes.h>
 #include <drm/drm_panel.h>
 
+#define S6E3FA9_FP_ILLUM_MAX_MS	30000
+
 struct s6e3fa9_panel {
 	struct drm_panel panel;
 	struct mipi_dsi_device *dsi;
 	struct gpio_desc *reset_gpio;
 	struct regulator_bulk_data supplies[2];
+	struct mutex lock;
+	struct miscdevice illum_misc;
 	u16 brightness;
+	u16 saved_brightness;
 	bool is_uk01;
+	bool panel_on;
+	bool hbm_on;
+	bool finger_mask;
+	u8 cell_id[11];
+	bool cell_id_valid;
+	struct device *lcd_dev;
 };
+
+static struct class *s6e3fa9_lcd_class;
 
 static inline struct s6e3fa9_panel *to_s6e3fa9_panel(struct drm_panel *panel)
 {
@@ -212,6 +232,18 @@ static const struct s6e3fa9_cmd s6e3fa9_self_mask_on_cmds[] = {
 	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
 };
 
+static const struct s6e3fa9_cmd s6e3fa9_green_circle_on_cmds[] = {
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 0, 0x7a, 0x21),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+};
+
+static const struct s6e3fa9_cmd s6e3fa9_green_circle_off_cmds[] = {
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0x5a, 0x5a),
+	S6E3FA9_CMD(0x29, 0, 0x7a, 0x23),
+	S6E3FA9_CMD(0x29, 0, 0xf0, 0xa5, 0xa5),
+};
+
 static void s6e3fa9_panel_reset(struct s6e3fa9_panel *ctx)
 {
 	/* Stock reset sequence: low 10 ms, high, wait 10 ms. */
@@ -277,11 +309,19 @@ static int s6e3fa9_panel_unprepare(struct drm_panel *panel)
 static int s6e3fa9_panel_disable(struct drm_panel *panel)
 {
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
+	int ret;
+
+	mutex_lock(&ctx->lock);
+	ctx->panel_on = false;
+	ctx->hbm_on = false;
+	ctx->finger_mask = false;
+	mutex_unlock(&ctx->lock);
 
 	/* UM06 off-command-state is dsi_lp_mode; UK01 is dsi_hs_mode. */
-	return s6e3fa9_tx_cmd_set(ctx, s6e3fa9_off_cmds,
-				  ARRAY_SIZE(s6e3fa9_off_cmds),
-				  !ctx->is_uk01);
+	ret = s6e3fa9_tx_cmd_set(ctx, s6e3fa9_off_cmds,
+				 ARRAY_SIZE(s6e3fa9_off_cmds),
+				 !ctx->is_uk01);
+	return ret;
 }
 
 static const struct drm_display_mode s6e3fa9_panel_mode = {
@@ -1101,6 +1141,71 @@ static int s6e3fa9_self_mask_img_write(struct s6e3fa9_panel *ctx)
 static int s6e3fa9_send_brightness_packet(struct s6e3fa9_panel *ctx,
 					  unsigned int brightness);
 
+static int s6e3fa9_read_cell_id(struct s6e3fa9_panel *ctx)
+{
+	const struct mipi_dsi_host_ops *ops = ctx->dsi->host->ops;
+	struct mipi_dsi_msg msg = {
+		.channel = ctx->dsi->channel,
+		.type = MIPI_DSI_DCS_READ,
+		.flags = MIPI_DSI_MSG_USE_LPM,
+		.rx_len = sizeof(ctx->cell_id),
+		.rx_buf = ctx->cell_id,
+	};
+	u8 reg = 0xa1;
+	ssize_t ret;
+
+	if (!ops || !ops->transfer)
+		return -ENOSYS;
+
+	msg.tx_len = 1;
+	msg.tx_buf = &reg;
+
+	ret = s6e3fa9_tx_cmd_set(ctx, s6e3fa9_level1_enable_cmds,
+				 ARRAY_SIZE(s6e3fa9_level1_enable_cmds), false);
+	if (ret)
+		return ret;
+
+	ret = ops->transfer(ctx->dsi->host, &msg);
+	s6e3fa9_tx_cmd_set(ctx, s6e3fa9_level1_disable_cmds,
+			   ARRAY_SIZE(s6e3fa9_level1_disable_cmds), false);
+	if (ret < 0)
+		return ret;
+
+	/* Panel A1h read returns 4 bytes of M-DNIE white point
+	 * coordinates followed by the 7-byte cell ID. Stock sysfs
+	 * exposes the cell ID first, then the coordinates.
+	 */
+	{
+		u8 id[11];
+		u8 *p = ctx->cell_id;
+
+		memcpy(id, p + 4, 7);
+		memcpy(id + 7, p, 4);
+		memcpy(p, id, sizeof(id));
+	}
+	ctx->cell_id_valid = true;
+
+	dev_info(&ctx->dsi->dev,
+		 "cell_id %*phN\n", (int)sizeof(ctx->cell_id), ctx->cell_id);
+	return 0;
+}
+
+static ssize_t cell_id_show(struct device *dev,
+			    struct device_attribute *attr, char *buf)
+{
+	struct s6e3fa9_panel *ctx = dev_get_drvdata(dev);
+
+	if (!ctx->cell_id_valid)
+		return -ENODATA;
+
+	return sysfs_emit(buf, "%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x\n",
+			  ctx->cell_id[0], ctx->cell_id[1], ctx->cell_id[2],
+			  ctx->cell_id[3], ctx->cell_id[4], ctx->cell_id[5],
+			  ctx->cell_id[6], ctx->cell_id[7], ctx->cell_id[8],
+			  ctx->cell_id[9], ctx->cell_id[10]);
+}
+static DEVICE_ATTR_RO(cell_id);
+
 static int s6e3fa9_panel_enable(struct drm_panel *panel)
 {
 	struct s6e3fa9_panel *ctx = to_s6e3fa9_panel(panel);
@@ -1114,6 +1219,13 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 	if (ret < 0)
 		return ret;
 
+	if (!ctx->cell_id_valid) {
+		ret = s6e3fa9_read_cell_id(ctx);
+		if (ret < 0)
+			dev_warn(&ctx->dsi->dev, "failed to read cell_id: %zd\n",
+				 (ssize_t)ret);
+	}
+
 	/* UM06 writes the self-mask image and enables self-mask output
 	 * before brightness and FFC. UK01 has no self-display.
 	 */
@@ -1126,15 +1238,30 @@ static int s6e3fa9_panel_enable(struct drm_panel *panel)
 			return ret;
 	}
 
-	brightness = ctx->panel.backlight ?
-		     ctx->panel.backlight->props.brightness : ctx->brightness;
+	mutex_lock(&ctx->lock);
+	ctx->panel_on = true;
+	if (ctx->hbm_on) {
+		ret = s6e3fa9_tx_cmd_set(ctx, s6e3fa9_green_circle_on_cmds,
+					 ARRAY_SIZE(s6e3fa9_green_circle_on_cmds),
+					 false);
+		if (ret < 0) {
+			mutex_unlock(&ctx->lock);
+			return ret;
+		}
+	}
+	brightness = ctx->hbm_on ? (ctx->is_uk01 ? 365 : 425) :
+		     (ctx->panel.backlight ?
+		      ctx->panel.backlight->props.brightness : ctx->brightness);
 	if (brightness > (ctx->is_uk01 ? 365 : 425))
 		brightness = ctx->is_uk01 ? 365 : 425;
 	if (brightness > 0) {
 		ret = s6e3fa9_send_brightness_packet(ctx, brightness);
-		if (ret < 0)
+		if (ret < 0) {
+			mutex_unlock(&ctx->lock);
 			return ret;
+		}
 	}
+	mutex_unlock(&ctx->lock);
 
 	/* Downstream sends TX_FFC only for UM06 with dynamic MIPI clock;
 	 * UK01 has a fixed 1.2 Gbps link.
@@ -1308,8 +1435,10 @@ static int s6e3fa9_send_brightness_packet(struct s6e3fa9_panel *ctx,
 		cd = s6e3fa9_cd_by_level[brightness];
 	}
 
-	acl = brightness <= 255 ? (ctx->is_uk01 ? 0x03 : 0x02) : 0x01;
-	p53 = brightness <= 255 ? 0x28 : 0xe8;
+	acl = ctx->hbm_on ? 0x00 :
+	      (brightness <= 255 ? (ctx->is_uk01 ? 0x03 : 0x02) : 0x01);
+	p53 = brightness <= 255 ? (ctx->finger_mask ? 0x20 : 0x28) :
+	      (ctx->finger_mask ? 0xe0 : 0xe8);
 	b5_2 = ctx->is_uk01 ? 0x89 : 0x8d;
 	elvss = brightness <= 255 ? 0x10 :
 		(ctx->is_uk01 ? s6e3fa9_uk01_elvss(cd) :
@@ -1348,16 +1477,93 @@ static int s6e3fa9_send_brightness_packet(struct s6e3fa9_panel *ctx,
 	return 0;
 }
 
+static int s6e3fa9_hbm_set_locked(struct s6e3fa9_panel *ctx, bool on)
+{
+	unsigned int max_brightness = ctx->is_uk01 ? 365 : 425;
+	int ret;
+
+	if (ctx->hbm_on == on)
+		return 0;
+
+	if (on) {
+		ctx->saved_brightness = ctx->panel.backlight ?
+			ctx->panel.backlight->props.brightness : ctx->brightness;
+		ctx->hbm_on = true;
+		ctx->finger_mask = true;
+		if (ctx->panel_on) {
+			ret = s6e3fa9_tx_cmd_set(ctx,
+						 s6e3fa9_green_circle_on_cmds,
+						 ARRAY_SIZE(s6e3fa9_green_circle_on_cmds),
+						 false);
+			if (ret) {
+				ctx->hbm_on = false;
+				ctx->finger_mask = false;
+				return ret;
+			}
+			ret = s6e3fa9_send_brightness_packet(ctx, max_brightness);
+			if (ret) {
+				s6e3fa9_tx_cmd_set(ctx,
+						   s6e3fa9_green_circle_off_cmds,
+						   ARRAY_SIZE(s6e3fa9_green_circle_off_cmds),
+						   false);
+				ctx->hbm_on = false;
+				ctx->finger_mask = false;
+				return ret;
+			}
+		}
+	} else {
+		ctx->hbm_on = false;
+		ctx->finger_mask = false;
+		if (ctx->panel_on) {
+			ret = s6e3fa9_tx_cmd_set(ctx,
+						 s6e3fa9_green_circle_off_cmds,
+						 ARRAY_SIZE(s6e3fa9_green_circle_off_cmds),
+						 false);
+			if (ret)
+				return ret;
+			if (ctx->saved_brightness) {
+				ret = s6e3fa9_send_brightness_packet(ctx,
+								     ctx->saved_brightness);
+				if (ret)
+					return ret;
+			}
+		}
+	}
+
+	return 0;
+}
+
+static int s6e3fa9_hbm_set(struct s6e3fa9_panel *ctx, bool on)
+{
+	int ret;
+
+	mutex_lock(&ctx->lock);
+	ret = s6e3fa9_hbm_set_locked(ctx, on);
+	mutex_unlock(&ctx->lock);
+
+	return ret;
+}
+
 static int s6e3fa9_panel_bl_update_status(struct backlight_device *bl)
 {
 	struct mipi_dsi_device *dsi = bl_get_data(bl);
 	struct s6e3fa9_panel *ctx = mipi_dsi_get_drvdata(dsi);
 	unsigned int brightness = backlight_get_brightness(bl);
+	int ret;
 
 	if (backlight_is_blank(bl))
 		return 0;
 
-	return s6e3fa9_send_brightness_packet(ctx, brightness);
+	mutex_lock(&ctx->lock);
+	if (ctx->hbm_on) {
+		ctx->saved_brightness = brightness;
+		ret = 0;
+	} else {
+		ret = s6e3fa9_send_brightness_packet(ctx, brightness);
+	}
+	mutex_unlock(&ctx->lock);
+
+	return ret;
 }
 
 static int s6e3fa9_panel_bl_get_brightness(struct backlight_device *bl)
@@ -1388,6 +1594,120 @@ s6e3fa9_panel_create_backlight(struct s6e3fa9_panel *ctx)
 					      &s6e3fa9_panel_bl_ops, &props);
 }
 
+static ssize_t local_hbm_mode_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
+{
+	struct backlight_device *bl = to_backlight_device(dev);
+	struct s6e3fa9_panel *ctx =
+		mipi_dsi_get_drvdata(bl_get_data(bl));
+
+	return sysfs_emit(buf, "%u\n", ctx->hbm_on ? 1 : 0);
+}
+
+static ssize_t local_hbm_mode_store(struct device *dev,
+				    struct device_attribute *attr,
+				    const char *buf, size_t count)
+{
+	struct backlight_device *bl = to_backlight_device(dev);
+	struct s6e3fa9_panel *ctx =
+		mipi_dsi_get_drvdata(bl_get_data(bl));
+	unsigned int val;
+	int ret;
+
+	ret = kstrtouint(buf, 0, &val);
+	if (ret)
+		return ret;
+
+	ret = s6e3fa9_hbm_set(ctx, val != 0);
+	if (ret)
+		return ret;
+
+	return count;
+}
+static DEVICE_ATTR_RW(local_hbm_mode);
+
+static ssize_t local_hbm_max_timeout_show(struct device *dev,
+					  struct device_attribute *attr,
+					  char *buf)
+{
+	return sysfs_emit(buf, "%u\n", S6E3FA9_FP_ILLUM_MAX_MS);
+}
+static DEVICE_ATTR_RO(local_hbm_max_timeout);
+
+static const struct attribute_group s6e3fa9_bl_group = {
+	.attrs = (struct attribute *[]) {
+		&dev_attr_local_hbm_mode.attr,
+		&dev_attr_local_hbm_max_timeout.attr,
+		NULL,
+	},
+};
+
+static long s6e3fa9_illum_ioctl(struct file *file, unsigned int cmd,
+				unsigned long arg)
+{
+	struct miscdevice *misc = file->private_data;
+	struct s6e3fa9_panel *ctx =
+		container_of(misc, struct s6e3fa9_panel, illum_misc);
+
+	switch (cmd) {
+	case FP_ILLUMINATION_GET_INFO: {
+		struct fp_illumination_info info = {};
+
+		info.version = 1;
+		info.panel_width = 1080;
+		info.panel_height = 2400;
+		info.max_duration_ms = S6E3FA9_FP_ILLUM_MAX_MS;
+		info.enabled = 0;
+		info.panel_on = ctx->panel_on ? 1 : 0;
+		strscpy(info.compatible,
+			ctx->is_uk01 ? "samsung,s6e3fa9-ams667uk01" :
+				       "samsung,s6e3fa9-amb667um06",
+			sizeof(info.compatible));
+		if (copy_to_user((void __user *)arg, &info, sizeof(info)))
+			return -EFAULT;
+		return 0;
+	}
+	case FP_ILLUMINATION_SET: {
+		u32 value;
+
+		if (copy_from_user(&value, (void __user *)arg, sizeof(value)))
+			return -EFAULT;
+		if (value > 1)
+			return -EINVAL;
+		return s6e3fa9_hbm_set(ctx, value != 0);
+	}
+	default:
+		return -ENOTTY;
+	}
+}
+
+static const struct file_operations s6e3fa9_illum_fops = {
+	.owner = THIS_MODULE,
+	.unlocked_ioctl = s6e3fa9_illum_ioctl,
+#ifdef CONFIG_COMPAT
+	.compat_ioctl = s6e3fa9_illum_ioctl,
+#endif
+	.llseek = noop_llseek,
+};
+
+static void s6e3fa9_unregister_illum(void *data)
+{
+	struct s6e3fa9_panel *ctx = data;
+
+	misc_deregister(&ctx->illum_misc);
+}
+
+static void s6e3fa9_unregister_lcd(void *data)
+{
+	struct s6e3fa9_panel *ctx = data;
+
+	if (!ctx->lcd_dev)
+		return;
+	device_remove_file(ctx->lcd_dev, &dev_attr_cell_id);
+	device_destroy(s6e3fa9_lcd_class, ctx->lcd_dev->devt);
+	ctx->lcd_dev = NULL;
+}
+
 static int s6e3fa9_panel_probe(struct mipi_dsi_device *dsi)
 {
 	struct device *dev = &dsi->dev;
@@ -1413,6 +1733,7 @@ static int s6e3fa9_panel_probe(struct mipi_dsi_device *dsi)
 				     "Failed to get reset-gpios\n");
 
 	ctx->dsi = dsi;
+	mutex_init(&ctx->lock);
 	mipi_dsi_set_drvdata(dsi, ctx);
 
 	dsi->lanes = 4;
@@ -1444,6 +1765,46 @@ static int s6e3fa9_panel_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx->panel.backlight))
 		return dev_err_probe(dev, PTR_ERR(ctx->panel.backlight),
 				     "Failed to create backlight\n");
+
+	ret = devm_device_add_group(&ctx->panel.backlight->dev,
+				    &s6e3fa9_bl_group);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to add HBM attributes\n");
+
+	ctx->illum_misc.minor = MISC_DYNAMIC_MINOR;
+	ctx->illum_misc.name = "fp_illumination";
+	ctx->illum_misc.fops = &s6e3fa9_illum_fops;
+	ctx->illum_misc.mode = 0600;
+	ret = misc_register(&ctx->illum_misc);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to register fp_illumination\n");
+	ret = devm_add_action_or_reset(dev, s6e3fa9_unregister_illum, ctx);
+	if (ret)
+		return ret;
+
+	if (!s6e3fa9_lcd_class) {
+		s6e3fa9_lcd_class = class_create("lcd");
+		if (IS_ERR(s6e3fa9_lcd_class)) {
+			ret = PTR_ERR(s6e3fa9_lcd_class);
+			s6e3fa9_lcd_class = NULL;
+			return dev_err_probe(dev, ret, "Failed to create lcd class\n");
+		}
+	}
+	ctx->lcd_dev = device_create(s6e3fa9_lcd_class, dev, 0, ctx, "panel");
+	if (IS_ERR(ctx->lcd_dev)) {
+		ret = PTR_ERR(ctx->lcd_dev);
+		ctx->lcd_dev = NULL;
+		return dev_err_probe(dev, ret, "Failed to create lcd panel device\n");
+	}
+	ret = device_create_file(ctx->lcd_dev, &dev_attr_cell_id);
+	if (ret) {
+		device_destroy(s6e3fa9_lcd_class, ctx->lcd_dev->devt);
+		ctx->lcd_dev = NULL;
+		return dev_err_probe(dev, ret, "Failed to create cell_id attribute\n");
+	}
+	ret = devm_add_action_or_reset(dev, s6e3fa9_unregister_lcd, ctx);
+	if (ret)
+		return ret;
 
 	drm_panel_add(&ctx->panel);
 

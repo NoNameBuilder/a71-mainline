@@ -235,8 +235,14 @@ static int s2mu107_torch_brightness_set(struct led_classdev *lcdev,
 	} else if (priv->torch_level != LED_OFF) {
 		ret = s2mu107_set_torch_curr(priv,
 					     brightness * S2MU107_TORCH_CURR_STEP_MA);
+		if (!ret && priv->variant == S2MU107_VARIANT_107)
+			ret = s2mu107_charger_update_reg(priv, 0x3C, 0x03, 0x03);
 		if (!ret)
+			ret = s2mu107_set_operating_mode(priv, S2MU107_MODE_SYS);
+		if (!ret) {
+			gpiod_set_value_cansleep(priv->torch_gpio, 1);
 			priv->torch_level = brightness;
+		}
 	} else {
 		ret = s2mu107_set_torch_curr(priv,
 					     brightness * S2MU107_TORCH_CURR_STEP_MA);

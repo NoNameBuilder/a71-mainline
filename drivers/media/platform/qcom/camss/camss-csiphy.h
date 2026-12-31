@@ -12,6 +12,7 @@
 
 #include <linux/clk.h>
 #include <linux/interrupt.h>
+#include <linux/list.h>
 #include <media/media-entity.h>
 #include <media/v4l2-device.h>
 #include <media/v4l2-mediabus.h>
@@ -92,6 +93,12 @@ struct csiphy_device_regs {
 	u32 offset;
 };
 
+struct csiphy_sensor_cfg {
+	struct list_head list;
+	struct v4l2_subdev *sd;
+	struct csiphy_csi2_cfg csi2;
+};
+
 struct csiphy_device {
 	struct camss *camss;
 	u8 id;
@@ -108,6 +115,7 @@ struct csiphy_device {
 	struct regulator_bulk_data *supplies;
 	int num_supplies;
 	struct csiphy_config cfg;
+	struct list_head sensors;
 	struct v4l2_mbus_framefmt fmt[MSM_CSIPHY_PADS_NUM];
 	const struct csiphy_subdev_resources *res;
 	struct csiphy_device_regs *regs;
@@ -118,6 +126,11 @@ struct camss_subdev_resources;
 int msm_csiphy_subdev_init(struct camss *camss,
 			   struct csiphy_device *csiphy,
 			   const struct camss_subdev_resources *res, u8 id);
+
+int msm_csiphy_add_sensor(struct csiphy_device *csiphy,
+			  struct v4l2_subdev *sd,
+			  const struct csiphy_csi2_cfg *csi2);
+struct csiphy_csi2_cfg *msm_csiphy_get_csi2(struct csiphy_device *csiphy);
 
 int msm_csiphy_register_entity(struct csiphy_device *csiphy,
 			       struct v4l2_device *v4l2_dev);

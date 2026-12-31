@@ -4,15 +4,17 @@
  *
  * Ported from the downstream Samsung ET7xx driver
  * (drivers/fingerprint/et7xx-spi.c + et7xx-spi_data_transfer.c),
- * non-SECURE (non-TZ) build only: probe + the vendor ioctl ABI on
- * /dev/esfp0.  Template matching stays in the TZ applet / userspace
- * HAL; this driver only moves registers and images over SPI.
+ * SECURE (TZ) build ABI: probe + the vendor ioctl ABI on /dev/esfp0.
+ * The stock A71 HAL expects the ENABLE_SENSORS_FPRINT_SECURE opcode set
+ * (CPU speed-up, sensor type, clock disable, lockscreen/wakeup no-ops);
+ * matching and image handling stay in the TZ applet / userspace HAL.
  *
  * A71 wiring: SE6 GENI-SPI at 20 MHz, reset on TLMM GPIO58, supply
  * pm6150l_l7, no DRDY line (polling only).
  */
 
 #include <linux/delay.h>
+#include <linux/device.h>
 #include <linux/gpio.h>
 #include <linux/gpio/consumer.h>
 #include <linux/interrupt.h>
@@ -60,12 +62,14 @@
 #define FP_CIS_REGISTER_READ		0x08
 #define FP_CIS_REGISTER_WRITE		0x09
 #define FP_CIS_PRE_CAPTURE		0x0A
-#define FP_EFUSE_READ			0x10
-#define FP_EFUSE_WRITE			0x11
+#define FP_DISABLE_SPI_CLOCK		0x10
+#define FP_CPU_SPEEDUP			0x11
 #define FP_GET_IMG			0x12
 #define FP_WRITE_IMG			0x13
-#define FP_GET_ZAVG			0x14
+#define FP_SET_SENSOR_TYPE		0x14
 #define FP_GET_HSTG			0x15
+#define FP_SET_LOCKSCREEN		0x16
+#define FP_SET_WAKE_UP_SIGNAL		0x17
 #define FP_SENSOR_ORIENT		0x19
 #define FP_SPI_VALUE			0x1a
 #define FP_IOCTL_RESERVED_01		0x1b
@@ -126,11 +130,13 @@ struct et713 {
 	bool powered;
 	u32 orient;
 	char model_info[16];
+	int sensor_type;
 	u32 spi_value;
 	wait_queue_head_t wq;
 	bool finger_on;
 	int int_count;
 	struct miscdevice misc;
+	struct device *fp_dev;
 };
 
 static int et713_xfer(struct et713 *et, const void *tx, void *rx, size_t len)
@@ -705,14 +711,6 @@ static long et713_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	case FP_REGISTER_BWRITE_BACKWARD:
 		ret = et713_io_burst(et, false, true, ioc);
 		break;
-	case FP_EFUSE_READ:
-		ret = et713_bulk(et, OP_EF_R, true,
-				 (void __user *)(uintptr_t)ioc->rx_buf, ioc->len);
-		break;
-	case FP_EFUSE_WRITE:
-		ret = et713_bulk(et, OP_EF_W, false,
-				 (void __user *)(uintptr_t)ioc->tx_buf, ioc->len);
-		break;
 	case FP_GET_IMG:
 		ret = et713_bulk(et, OP_FB_R, true,
 				 (void __user *)(uintptr_t)ioc->rx_buf, ioc->len);
@@ -720,10 +718,6 @@ static long et713_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	case FP_WRITE_IMG:
 		ret = et713_bulk(et, OP_FB_W, false,
 				 (void __user *)(uintptr_t)ioc->tx_buf, ioc->len);
-		break;
-	case FP_GET_ZAVG:
-		ret = et713_bulk(et, OP_ZAVG_R, true,
-				 (void __user *)(uintptr_t)ioc->rx_buf, ioc->len);
 		break;
 	case FP_GET_HSTG:
 		ret = et713_bulk(et, OP_HSTG_R, true,
@@ -789,7 +783,7 @@ static long et713_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		break;
 	case FP_SET_SPI_CLOCK:
 		et->spi->max_speed_hz = ioc->speed_hz;
-		ret = spi_setup(et->spi);
+		ret = 0;
 		break;
 	case INT_TRIGGER_INIT:
 		ret = et713_irq_init(et, ioc->pad[0]);
@@ -810,10 +804,22 @@ static long et713_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		et->spi_value = ioc->len;
 		ret = 0;
 		break;
+	case FP_DISABLE_SPI_CLOCK:
+	case FP_CPU_SPEEDUP:
+	case FP_SET_LOCKSCREEN:
+	case FP_SET_WAKE_UP_SIGNAL:
+		ret = 0;
+		break;
+	case FP_SET_SENSOR_TYPE:
+		if ((int)ioc->len >= -2 && (int)ioc->len < 10)
+			et->sensor_type = (int)ioc->len;
+		else
+			et->sensor_type = -1;
+		ret = 0;
+		break;
 	case FP_MODEL_INFO:
 		ret = copy_to_user((u8 __user *)(uintptr_t)ioc->rx_buf,
-				   et->model_info,
-				   min_t(size_t, 10, strlen(et->model_info) + 1)) ? -EFAULT : 0;
+				   et->model_info, 10) ? -EFAULT : 0;
 		break;
 	case FP_IOCTL_RESERVED_01:
 	case FP_IOCTL_RESERVED_02:
@@ -855,6 +861,73 @@ static const struct file_operations et713_fops = {
 	.compat_ioctl	= et713_compat_ioctl,
 	.poll		= et713_poll,
 	.llseek		= noop_llseek,
+};
+
+
+static ssize_t et713_fp_type_check_show(struct device *dev,
+					struct device_attribute *attr, char *buf)
+{
+	struct et713 *et = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", et->sensor_type);
+}
+static DEVICE_ATTR(type_check, 0444, et713_fp_type_check_show, NULL);
+
+static ssize_t et713_fp_vendor_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "EGISTEC\n");
+}
+static DEVICE_ATTR(vendor, 0444, et713_fp_vendor_show, NULL);
+
+static ssize_t et713_fp_name_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "ET713\n");
+}
+static DEVICE_ATTR(name, 0444, et713_fp_name_show, NULL);
+
+static ssize_t et713_fp_adm_show(struct device *dev,
+				 struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "1\n");
+}
+static DEVICE_ATTR(adm, 0444, et713_fp_adm_show, NULL);
+
+static ssize_t et713_fp_position_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf,
+		"14.42,0.00,9.10,9.10,14.80,14.80,12.00,12.00,5.00\n");
+}
+static DEVICE_ATTR(position, 0444, et713_fp_position_show, NULL);
+
+static ssize_t et713_fp_rb_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "555,-1,-1\n");
+}
+static DEVICE_ATTR(rb, 0444, et713_fp_rb_show, NULL);
+
+static ssize_t et713_fp_bfs_values_show(struct device *dev,
+					struct device_attribute *attr, char *buf)
+{
+	struct et713 *et = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "\"FP_SPICLK\":\"%u\"\n",
+			  et && et->spi ? et->spi->max_speed_hz : ET713_SLOW_HZ);
+}
+static DEVICE_ATTR(bfs_values, 0444, et713_fp_bfs_values_show, NULL);
+
+static struct device_attribute *et713_fp_attrs[] = {
+	&dev_attr_type_check,
+	&dev_attr_vendor,
+	&dev_attr_name,
+	&dev_attr_adm,
+	&dev_attr_position,
+	&dev_attr_rb,
+	&dev_attr_bfs_values,
+	NULL,
 };
 
 static void et713_free_legacy_gpio(void *data)
@@ -903,6 +976,8 @@ static struct gpio_desc *et713_get_gpio(struct device *dev, const char *name,
 	return gpio_to_desc(gpio);
 }
 
+static struct class *et713_fp_class;
+
 static int et713_probe(struct spi_device *spi)
 {
 	struct device *dev = &spi->dev;
@@ -938,6 +1013,7 @@ static int et713_probe(struct spi_device *spi)
 	    of_property_read_string(dev->of_node, "etspi-modelinfo", &model))
 		model = "A715";
 	strscpy(et->model_info, model, sizeof(et->model_info));
+	et->sensor_type = -1;
 
 	et->spi = spi;
 	mutex_init(&et->lock);
@@ -964,13 +1040,43 @@ static int et713_probe(struct spi_device *spi)
 	if (ret)
 		return ret;
 
+	if (!et713_fp_class) {
+		et713_fp_class = class_create("fingerprint");
+		if (IS_ERR(et713_fp_class)) {
+			ret = PTR_ERR(et713_fp_class);
+			et713_fp_class = NULL;
+			misc_deregister(&et->misc);
+			return ret;
+		}
+	}
+	et->fp_dev = device_create(et713_fp_class, dev, 0, et, "fingerprint");
+	if (IS_ERR(et->fp_dev)) {
+		ret = PTR_ERR(et->fp_dev);
+		et->fp_dev = NULL;
+		misc_deregister(&et->misc);
+		return ret;
+	}
+	{
+		int i;
+
+		for (i = 0; et713_fp_attrs[i]; i++)
+			device_create_file(et->fp_dev, et713_fp_attrs[i]);
+	}
+
 	return 0;
 }
 
 static void et713_remove(struct spi_device *spi)
 {
 	struct et713 *et = spi_get_drvdata(spi);
+	int i;
 
+	if (et->fp_dev) {
+		for (i = 0; et713_fp_attrs[i]; i++)
+			device_remove_file(et->fp_dev, et713_fp_attrs[i]);
+		device_destroy(et713_fp_class, et->fp_dev->devt);
+		et->fp_dev = NULL;
+	}
 	misc_deregister(&et->misc);
 	et713_irq_free(et);
 	et713_power(et, 0);

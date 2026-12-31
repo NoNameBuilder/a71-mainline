@@ -1051,6 +1051,50 @@
 		bias-disable;
 	};
 
+	/* Rear macro GC5035 power/reset controls: PM6150L GPIO10 (vdig),
+	 * GPIO11 (reset), GPIO12 (vana). */
+	cam_sensor_rear4sw_active: cam-sensor-rear4sw-active-state {
+		pins = "gpio11";
+		function = "normal";
+		power-source = <1>;
+		bias-disable;
+	};
+
+	cam_sensor_rear4sw_sleep: cam-sensor-rear4sw-sleep-state {
+		pins = "gpio11";
+		function = "normal";
+		power-source = <1>;
+		bias-pull-down;
+	};
+
+	cam_sensor_rear4_pwr_active: cam-sensor-rear4-pwr-active-state {
+		pins = "gpio12";
+		function = "normal";
+		power-source = <0>;
+		bias-disable;
+	};
+
+	cam_sensor_rear4_pwr_sleep: cam-sensor-rear4-pwr-sleep-state {
+		pins = "gpio12";
+		function = "normal";
+		power-source = <0>;
+		bias-pull-down;
+	};
+
+	cam_sensor_rear4_digital_active: cam-sensor-rear4-digital-active-state {
+		pins = "gpio10";
+		function = "normal";
+		power-source = <0>;
+		bias-disable;
+	};
+
+	cam_sensor_rear4_digital_sleep: cam-sensor-rear4-digital-sleep-state {
+		pins = "gpio10";
+		function = "normal";
+		power-source = <0>;
+		bias-pull-down;
+	};
+
 };
 
 &soc {
@@ -1238,8 +1282,11 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&charger_i2c_default>;
 
-		/* S2MU107 charger slave at 0x3D; IRQ on TLMM68 active-low.
-		 * The S2MU107 MFD/FLED block is at 0x3A below.
+		/* S2MU106 MFD at 0x3D; IRQ on TLMM68 active-low. The
+		 * charger and FLED blocks share this i2c client. The
+		 * stock S2MU107 FLED node at 0x3A is not wired to the
+		 * A71 rear LED: the working CH1 FLED is the S2MU106
+		 * 0x53..0x67 block behind this MFD.
 		 */
 		s2mu106: s2mu106@3D {
 			compatible = "samsung,s2mu106mfd";
@@ -1253,53 +1300,22 @@
 				battery,chg_float_voltage = <4350>;
 				monitored-battery = <&battery_data>;
 			};
-		};
 
-		/* S2MU107 FLED at 0x3A (7-bit address; the stock flash_led
-		 * node's 0x74 is the 8-bit address). The FLED registers live
-		 * on this client, not on the 0x3D charger slave.
-		 */
-		s2mu107_fled: s2mu107-fled@3A {
-			compatible = "qcom,s2mu107-fled";
-			reg = <0x3a>;
-			flash-gpios = <&tlmm 22 GPIO_ACTIVE_HIGH>;
-			torch-gpios = <&tlmm 24 GPIO_ACTIVE_HIGH>;
-			pinctrl-names = "default", "sleep";
-			pinctrl-0 = <&cam_flash_active &cam_torch_active>;
-			pinctrl-1 = <&cam_flash_suspend &cam_torch_suspend>;
-			status = "okay";
+			fled: fled {
+				compatible = "qcom,s2mu106-fled";
+				flash-gpios = <&tlmm 22 GPIO_ACTIVE_HIGH>;
+				torch-gpios = <&tlmm 24 GPIO_ACTIVE_HIGH>;
+				pinctrl-names = "default", "sleep";
+				pinctrl-0 = <&cam_flash_active &cam_torch_active>;
+				pinctrl-1 = <&cam_flash_suspend &cam_torch_suspend>;
 
-			led-0 {
-				function = LED_FUNCTION_FLASH;
-				color = <LED_COLOR_ID_WHITE>;
-				function-enumerator = <0>;
-				led-max-microamp = <320000>;
-				flash-max-microamp = <1400000>;
-			};
-		};
-
-		/*
-		 * Stock 12c@13 flash_led node at reg 0x74: address does
-		 * not ACK. Vendor only creates it as an inert second
-		 * client; all FLED registers live on the MFD @0x3d
-		 * client. Keep disabled.
-		 */
-		flash_led_s2mu: flash_led {
-			compatible = "qcom,s2mu106-fled";
-			reg = <0x74>;
-			flash-gpios = <&tlmm 22 GPIO_ACTIVE_HIGH>;
-			torch-gpios = <&tlmm 24 GPIO_ACTIVE_HIGH>;
-			pinctrl-names = "default", "sleep";
-			pinctrl-0 = <&cam_flash_active &cam_torch_active>;
-			pinctrl-1 = <&cam_flash_suspend &cam_torch_suspend>;
-			status = "disabled";
-
-			led-0 {
-				function = LED_FUNCTION_FLASH;
-				color = <LED_COLOR_ID_WHITE>;
-				function-enumerator = <0>;
-				led-max-microamp = <300000>;
-				flash-max-microamp = <1400000>;
+				led-0 {
+					function = LED_FUNCTION_FLASH;
+					color = <LED_COLOR_ID_WHITE>;
+					function-enumerator = <0>;
+					led-max-microamp = <320000>;
+					flash-max-microamp = <1400000>;
+				};
 			};
 		};
 	};
@@ -2317,13 +2333,27 @@
 		bias-pull-down;
 	};
 
+	cam_sensor_rear_sub2_active: cam-sensor-rear-sub2-active-state {
+		pins = "gpio67";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_sensor_rear_sub2_sleep: cam-sensor-rear-sub2-sleep-state {
+		pins = "gpio67";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
 	/* Stock cam_mipi_sel: selects UW/macro shared CSIPHY2 path. */
 	cam_mipi_sel_active: cam-mipi-sel-active-state {
 		pins = "gpio51";
 		function = "gpio";
 		drive-strength = <2>;
 		bias-disable;
-		output-high;
+		output-low;
 	};
 
 	cam_mipi_sel_sleep: cam-mipi-sel-sleep-state {
@@ -3611,6 +3641,7 @@ a71_snd: sound {
 				remote-endpoint = <&camss_port0_ep>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
 				data-lanes = <0 1 2 3>;
+				link-frequencies = /bits/ 64 <1062400000>;
 			};
 		};
 	};
@@ -3629,8 +3660,8 @@ a71_snd: sound {
 		clock-names = "xvclk";
 		reset-gpios = <&tlmm 53 GPIO_ACTIVE_LOW>;
 		pinctrl-names = "default", "sleep";
-		pinctrl-0 = <&cam_sensor_mclk2_active &cam_sensor_rear3sw_active &cam_rear3_pwr_active &cam_mipi_sel_active>;
-		pinctrl-1 = <&cam_sensor_mclk2_sleep &cam_sensor_rear3sw_sleep &cam_rear3_pwr_sleep &cam_mipi_sel_sleep>;
+		pinctrl-0 = <&cam_sensor_mclk2_active &cam_sensor_rear3sw_active &cam_rear3_pwr_active>;
+		pinctrl-1 = <&cam_sensor_mclk2_sleep &cam_sensor_rear3sw_sleep &cam_rear3_pwr_sleep>;
 		vana-gpios = <&tlmm 4 GPIO_ACTIVE_HIGH>;
 		rotation = <90>;
 
@@ -3639,6 +3670,61 @@ a71_snd: sound {
 				remote-endpoint = <&camss_port2_ep>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
 				data-lanes = <0 1 2 3>;
+				link-frequencies = /bits/ 64 <732000000 915000000>;
+			};
+		};
+	};
+};
+
+&cci0_i2c1 {
+	/* Rear depth GC5035 @0x37: csiphy3 -> camss port@3. */
+	sensor_depth: sensor@37 {
+		compatible = "galaxycore,gc5035";
+		reg = <0x37>;
+		vio-supply = <&pm6150_l13>;
+		vdig-supply = <&s2mpb03_l4>;
+		vana-supply = <&pm6150_l18>;
+		clocks = <&camcc CAMCC_MCLK3_CLK>;
+		clock-names = "xvclk";
+		reset-gpios = <&tlmm 67 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&cam_sensor_mclk3_active &cam_sensor_rear_sub2_active>;
+		pinctrl-1 = <&cam_sensor_mclk3_sleep &cam_sensor_rear_sub2_sleep>;
+		rotation = <270>;
+
+		port {
+			sensor_depth_ep: endpoint {
+				remote-endpoint = <&camss_port3_ep>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1>;
+				link-frequencies = /bits/ 64 <438000000>;
+			};
+		};
+	};
+
+	/* Rear macro GC5035 @0x3f: csiphy2 shared with HI1336 through
+	 * MIPI_SEL TLMM51 (low = UW, high = macro). */
+	sensor_macro: sensor@3f {
+		compatible = "galaxycore,gc5035";
+		reg = <0x3f>;
+		vio-supply = <&pm6150_l13>;
+		vdig-gpios = <&pm6150l_gpios 10 GPIO_ACTIVE_HIGH>;
+		vana-gpios = <&pm6150l_gpios 12 GPIO_ACTIVE_HIGH>;
+		custom1-gpios = <&tlmm 51 GPIO_ACTIVE_HIGH>;
+		clocks = <&camcc CAMCC_MCLK2_CLK>;
+		clock-names = "xvclk";
+		reset-gpios = <&pm6150l_gpios 11 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&cam_sensor_rear4sw_active &cam_sensor_rear4_pwr_active &cam_sensor_rear4_digital_active &cam_mipi_sel_active>;
+		pinctrl-1 = <&cam_sensor_rear4sw_sleep &cam_sensor_rear4_pwr_sleep &cam_sensor_rear4_digital_sleep &cam_mipi_sel_sleep>;
+		rotation = <270>;
+
+		port {
+			sensor_macro_ep: endpoint {
+				remote-endpoint = <&camss_port2_macro_ep>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1>;
+				link-frequencies = /bits/ 64 <438000000>;
 			};
 		};
 	};
@@ -3696,10 +3782,29 @@ a71_snd: sound {
 		};
 
 		port@2 {
-			camss_port2_ep: endpoint {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			camss_port2_ep: endpoint@0 {
+				reg = <0>;
 				remote-endpoint = <&sensor_uw_ep>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
 				data-lanes = <0 1 2 3>;
+			};
+
+			camss_port2_macro_ep: endpoint@1 {
+				reg = <1>;
+				remote-endpoint = <&sensor_macro_ep>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1>;
+			};
+		};
+
+		port@3 {
+			camss_port3_ep: endpoint {
+				remote-endpoint = <&sensor_depth_ep>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				data-lanes = <0 1>;
 			};
 		};
 	};

@@ -141,9 +141,14 @@ static int csiphy_set_clock_rates(struct csiphy_device *csiphy)
 	int i, j;
 	int ret;
 
+	struct csiphy_csi2_cfg *csi2 = msm_csiphy_get_csi2(csiphy);
 	u8 bpp = csiphy_get_bpp(csiphy->res->formats->formats, csiphy->res->formats->nformats,
 				csiphy->fmt[MSM_CSIPHY_PAD_SINK].code);
-	u8 num_lanes = csiphy->cfg.csi2->lane_cfg.num_data;
+	u8 num_lanes;
+
+	if (!csi2)
+		return -EINVAL;
+	num_lanes = csi2->lane_cfg.num_data;
 
 	link_freq = camss_get_link_freq(&csiphy->subdev.entity, bpp, num_lanes);
 	if (link_freq < 0)
@@ -265,12 +270,20 @@ static int csiphy_set_power(struct v4l2_subdev *sd, int on)
 static int csiphy_stream_on(struct csiphy_device *csiphy)
 {
 	struct csiphy_config *cfg = &csiphy->cfg;
+	struct csiphy_csi2_cfg *csi2 = msm_csiphy_get_csi2(csiphy);
 	s64 link_freq;
-	u8 lane_mask = csiphy->res->hw_ops->get_lane_mask(&cfg->csi2->lane_cfg);
+	u8 lane_mask;
 	u8 bpp = csiphy_get_bpp(csiphy->res->formats->formats, csiphy->res->formats->nformats,
 				csiphy->fmt[MSM_CSIPHY_PAD_SINK].code);
-	u8 num_lanes = csiphy->cfg.csi2->lane_cfg.num_data;
+	u8 num_lanes;
 	u8 val;
+
+	if (!csi2)
+		return -EINVAL;
+
+	cfg->csi2 = csi2;
+	lane_mask = csiphy->res->hw_ops->get_lane_mask(&cfg->csi2->lane_cfg);
+	num_lanes = cfg->csi2->lane_cfg.num_data;
 
 	link_freq = camss_get_link_freq(&csiphy->subdev.entity, bpp, num_lanes);
 
@@ -381,7 +394,7 @@ static void csiphy_try_format(struct csiphy_device *csiphy,
 		if (i >= csiphy->res->formats->nformats)
 			fmt->code = MEDIA_BUS_FMT_UYVY8_1X16;
 
-		fmt->width = clamp_t(u32, fmt->width, 1, 8191);
+		fmt->width = clamp_t(u32, fmt->width, 1, 16383);
 		fmt->height = clamp_t(u32, fmt->height, 1, 8191);
 
 		fmt->field = V4L2_FIELD_NONE;
@@ -571,6 +584,89 @@ csiphy_match_clock_name(const char *clock_name, const char *format, ...)
 	return !strcmp(clock_name, name);
 }
 
+int msm_csiphy_add_sensor(struct csiphy_device *csiphy,
+			  struct v4l2_subdev *sd,
+			  const struct csiphy_csi2_cfg *csi2)
+{
+	struct csiphy_sensor_cfg *cfg;
+
+	cfg = devm_kzalloc(csiphy->camss->dev, sizeof(*cfg), GFP_KERNEL);
+	if (!cfg)
+		return -ENOMEM;
+
+	cfg->sd = sd;
+	cfg->csi2 = *csi2;
+	list_add_tail(&cfg->list, &csiphy->sensors);
+	return 0;
+}
+
+static bool csiphy_sensor_format_matches(struct csiphy_device *csiphy,
+					 struct v4l2_subdev *sd)
+{
+	struct v4l2_subdev_format fmt = {
+		.which = V4L2_SUBDEV_FORMAT_ACTIVE,
+	};
+	unsigned int i;
+
+	for (i = 0; i < sd->entity.num_pads; i++) {
+		if (sd->entity.pads[i].flags & MEDIA_PAD_FL_SOURCE) {
+			fmt.pad = i;
+			break;
+		}
+	}
+	if (i == sd->entity.num_pads)
+		return false;
+
+	if (v4l2_subdev_call(sd, pad, get_fmt, NULL, &fmt))
+		return false;
+
+	return fmt.format.width == csiphy->fmt[MSM_CSIPHY_PAD_SINK].width &&
+	       fmt.format.height == csiphy->fmt[MSM_CSIPHY_PAD_SINK].height &&
+	       fmt.format.code == csiphy->fmt[MSM_CSIPHY_PAD_SINK].code;
+}
+
+static struct csiphy_sensor_cfg *
+msm_csiphy_get_active_sensor(struct csiphy_device *csiphy)
+{
+	struct csiphy_sensor_cfg *cfg, *first = NULL;
+	struct media_link *link;
+
+	if (list_is_singular(&csiphy->sensors))
+		return list_first_entry(&csiphy->sensors,
+					struct csiphy_sensor_cfg, list);
+
+	for_each_media_entity_data_link(&csiphy->subdev.entity, link) {
+		struct v4l2_subdev *sd;
+
+		if (!(link->flags & MEDIA_LNK_FL_ENABLED))
+			continue;
+		if (link->sink != &csiphy->pads[MSM_CSIPHY_PAD_SINK])
+			continue;
+		if (!is_media_entity_v4l2_subdev(link->source->entity))
+			continue;
+
+		sd = media_entity_to_v4l2_subdev(link->source->entity);
+		list_for_each_entry(cfg, &csiphy->sensors, list) {
+			if (cfg->sd != sd)
+				continue;
+			if (!first)
+				first = cfg;
+			if (csiphy_sensor_format_matches(csiphy, sd))
+				return cfg;
+		}
+	}
+
+	return first;
+}
+
+struct csiphy_csi2_cfg *msm_csiphy_get_csi2(struct csiphy_device *csiphy)
+{
+	struct csiphy_sensor_cfg *cfg;
+
+	cfg = msm_csiphy_get_active_sensor(csiphy);
+	return cfg ? &cfg->csi2 : NULL;
+}
+
 /*
  * msm_csiphy_subdev_init - Initialize CSIPHY device structure and resources
  * @csiphy: CSIPHY device
@@ -591,6 +687,7 @@ int msm_csiphy_subdev_init(struct camss *camss,
 	csiphy->camss = camss;
 	csiphy->id = id;
 	csiphy->cfg.combo_mode = 0;
+	INIT_LIST_HEAD(&csiphy->sensors);
 	csiphy->res = &res->csiphy;
 
 	ret = csiphy->res->hw_ops->init(csiphy);
@@ -778,9 +875,36 @@ static const struct v4l2_subdev_internal_ops csiphy_v4l2_internal_ops = {
 	.open = csiphy_init_formats,
 };
 
+static int csiphy_link_validate(struct media_link *link)
+{
+	struct csiphy_device *csiphy;
+	struct csiphy_sensor_cfg *active;
+	struct v4l2_subdev *sink_sd, *source_sd;
+
+	if (!is_media_entity_v4l2_subdev(link->sink->entity) ||
+	    !is_media_entity_v4l2_subdev(link->source->entity))
+		return v4l2_subdev_link_validate(link);
+
+	sink_sd = media_entity_to_v4l2_subdev(link->sink->entity);
+	csiphy = v4l2_get_subdevdata(sink_sd);
+	if (link->sink != &csiphy->pads[MSM_CSIPHY_PAD_SINK] ||
+	    list_is_singular(&csiphy->sensors))
+		return v4l2_subdev_link_validate(link);
+
+	active = msm_csiphy_get_active_sensor(csiphy);
+	if (!active)
+		return -EPIPE;
+
+	source_sd = media_entity_to_v4l2_subdev(link->source->entity);
+	if (active->sd != source_sd)
+		return 0;
+
+	return v4l2_subdev_link_validate(link);
+}
+
 static const struct media_entity_operations csiphy_media_ops = {
 	.link_setup = csiphy_link_setup,
-	.link_validate = v4l2_subdev_link_validate,
+	.link_validate = csiphy_link_validate,
 };
 
 /*

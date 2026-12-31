@@ -17,11 +17,15 @@
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 
-/* Charger platform cell; FLED is instantiated standalone at 0x3A. */
+/* Charger and FLED platform cells sharing the @0x3D register space. */
 static const struct mfd_cell s2mu106_devs[] = {
 #if IS_ENABLED(CONFIG_CHARGER_S2MU106)
 	{ .name = "s2mu106-charger",
 	  .of_compatible = "samsung,s2mu106-charger" },
+#endif
+#if IS_ENABLED(CONFIG_LEDS_S2MU106_FLASH)
+	{ .name = "leds-s2mu106",
+	  .of_compatible = "qcom,s2mu106-fled" },
 #endif
 };
 
